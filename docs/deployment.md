@@ -14,7 +14,7 @@ node scripts/verify-delivery.mjs staging
 node scripts/verify-delivery.mjs production
 ```
 
-[架空環境の例](../config/delivery.example.json) は合成値のみ。Worker・D1・レート枠が環境別で、二つの組を厳密に検査して、選択の誤り・値の入れ替え・欠落・余分なキー・ローカル既定値の混入を拒否します。スクリプトの唯一の Wrangler 呼び出しは、検証用の一時HOME/作業ディレクトリ、資格情報を引き継がない環境、合成値、`--dry-run` に固定。利用者の資格情報や `.dev.vars` を与えず、URLやルート、リモートバインディングを生成しません。ログの `--dry-run: exiting now`、バインディング名、終了値を確認してください。この結果は設定・資材のローカル検査で、Cloudflare が設定を受け入れることや運用上の経路を証明しません。
+[架空環境の例](../config/delivery.example.json) は合成値のみ。検証は [追跡Wrangler設定](../wrangler.jsonc) を固定版Wranglerで直接解釈し、DB・資材・レート枠のバインディング、Worker優先、移行ディレクトリ、互換日付、プレビューとルートの制約を照合します。契約と異なる設定や追加キーがあればdry-run前に停止します。追跡設定のアカウント値を架空設定に継承することはありません。Worker・D1・レート枠が環境別で、二つの組を厳密に検査して、選択の誤り・値の入れ替え・欠落・余分なキー・ローカル既定値の混入を拒否します。スクリプトの唯一の Wrangler 呼び出しは、検証用の一時HOME/作業ディレクトリ、資格情報を引き継がない環境、合成値、`--dry-run` に固定。利用者の資格情報や `.dev.vars` を与えず、URLやルート、リモートバインディングを生成しません。ログの `--dry-run: exiting now`、バインディング名、終了値を確認してください。この結果は設定・資材のローカル検査で、Cloudflare が設定を受け入れることや運用上の経路を証明しません。
 
 [検証専用workflow](../.github/workflows/deploy.yml) は手動入力 `staging` / `production` のみ、`contents: read`、固定SHAのActionを使用します。Secrets、OIDC、環境への紐付け、成果物配信、D1リモート適用はありません。既存のPR CIとも独立です。push・PR・merge・手動起動のいずれにもライブジョブがありません。Environment未設定や資格情報の不存在だけを防壁にしないでください。GitHub上の手動実行はこの作業では行いません。
 

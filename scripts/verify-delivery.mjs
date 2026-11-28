@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { experimental_readRawConfig } from 'wrangler';
 
 const root = new URL('../', import.meta.url);
 // Deliberate hard allowlist: real account, host and resource input is unsupported.
@@ -22,39 +23,71 @@ const fixtures = {
   },
 };
 
-export function makeConfig(target, descriptors, paths) {
+// One safety contract feeds both the tracked-config comparison and the dry-run.
+// Resource identities and emitted artifact paths intentionally differ.
+const runtimeContract = {
+  compatibility_date: '2026-03-01',
+  workers_dev: false,
+  preview_urls: false,
+  assets: {
+    binding: 'ASSETS',
+    run_worker_first: true,
+    not_found_handling: 'single-page-application',
+  },
+};
+const databaseContract = { binding: 'DB', migrations_dir: 'migrations' };
+const limiterContract = {
+  name: 'API_RATE_LIMITER',
+  simple: { limit: 120, period: 60 },
+};
+const trackedContract = {
+  ...runtimeContract,
+  $schema: 'node_modules/wrangler/config-schema.json',
+  name: 'musasabi-schedule',
+  main: 'src/server/index.ts',
+  d1_databases: [
+    {
+      ...databaseContract,
+      database_name: 'musasabi-local',
+      database_id: '00000000-0000-0000-0000-000000000001',
+    },
+  ],
+  ratelimits: [{ ...limiterContract, namespace_id: '1001' }],
+};
+
+export function readTrackedConfig() {
+  return experimental_readRawConfig(
+    {
+      config: fileURLToPath(new URL('wrangler.jsonc', root)),
+    },
+    { useRedirectIfAvailable: false },
+  ).rawConfig;
+}
+
+export function makeConfig(target, descriptors, paths, tracked) {
   if (!Object.hasOwn(fixtures, target))
     throw new Error('Invalid target; select staging or production.');
   if (!isDeepStrictEqual(descriptors, fixtures))
     throw new Error('Invalid synthetic environment descriptors.');
+  if (!isDeepStrictEqual(tracked, trackedContract))
+    throw new Error(
+      'Unexpected tracked Wrangler configuration; reconcile the delivery safety contract before dry-run.',
+    );
   const selected = fixtures[target];
   return {
+    ...runtimeContract,
     name: selected.worker,
     main: paths.main,
-    compatibility_date: '2026-03-01',
-    workers_dev: false,
-    preview_urls: false,
-    assets: {
-      directory: paths.assets,
-      binding: 'ASSETS',
-      run_worker_first: true,
-      not_found_handling: 'single-page-application',
-    },
+    assets: { ...runtimeContract.assets, directory: paths.assets },
     d1_databases: [
       {
-        binding: 'DB',
+        ...databaseContract,
         database_id: selected.databaseId,
         database_name: selected.database,
         migrations_dir: paths.migrations,
       },
     ],
-    ratelimits: [
-      {
-        name: 'API_RATE_LIMITER',
-        namespace_id: selected.namespace,
-        simple: { limit: 120, period: 60 },
-      },
-    ],
+    ratelimits: [{ ...limiterContract, namespace_id: selected.namespace }],
   };
 }
 
@@ -66,10 +99,10 @@ function validate(target) {
     Object.entries({
       main: 'dist/musasabi_schedule/index.js',
       assets: 'dist/client',
-      migrations: 'migrations',
+      migrations: databaseContract.migrations_dir,
     }).map(([key, path]) => [key, fileURLToPath(new URL(path, root))]),
   );
-  const config = makeConfig(target, data, paths);
+  const config = makeConfig(target, data, paths, readTrackedConfig());
   if (
     !statSync(paths.main).isFile() ||
     !statSync(join(paths.assets, 'index.html')).isFile() ||

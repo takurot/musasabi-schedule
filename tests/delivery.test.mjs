@@ -68,16 +68,18 @@ test('the CLI rejects config or remote overrides before invoking Wrangler', () =
   }
 });
 
+const paths = {
+  main: '/fixture/worker.js',
+  assets: '/fixture/assets',
+  migrations: '/fixture/migrations',
+};
+
 test('validates distinct synthetic environments and produces no public route', async () => {
-  const { makeConfig } = await verifier();
+  const { makeConfig, readTrackedConfig } = await verifier();
   const data = await fixture();
-  const paths = {
-    main: '/fixture/worker.js',
-    assets: '/fixture/assets',
-    migrations: '/fixture/migrations',
-  };
-  const stage = makeConfig('staging', data, paths);
-  const prod = makeConfig('production', data, paths);
+  const tracked = readTrackedConfig();
+  const stage = makeConfig('staging', data, paths, tracked);
+  const prod = makeConfig('production', data, paths, tracked);
   for (const config of [stage, prod]) {
     assert.equal(config.workers_dev, false);
     assert.equal(config.preview_urls, false);
@@ -101,15 +103,11 @@ test('validates distinct synthetic environments and produces no public route', a
 });
 
 test('fails closed on wrong target, swapped records, next-best fallback or extra keys', async () => {
-  const { makeConfig } = await verifier();
-  const paths = {
-    main: '/fixture/worker.js',
-    assets: '/fixture/assets',
-    migrations: '/fixture/migrations',
-  };
+  const { makeConfig, readTrackedConfig } = await verifier();
+  const tracked = readTrackedConfig();
   const data = await fixture();
   for (const input of [undefined, '', '--remote', 'PRODUCTION', 'local']) {
-    assert.throws(() => makeConfig(input, data, paths), /target/i);
+    assert.throws(() => makeConfig(input, data, paths, tracked), /target/i);
   }
   for (const mutate of [
     (input) => {
@@ -139,6 +137,67 @@ test('fails closed on wrong target, swapped records, next-best fallback or extra
   ]) {
     const invalid = structuredClone(data);
     mutate(invalid);
-    assert.throws(() => makeConfig('staging', invalid, paths), /synthetic/i);
+    assert.throws(
+      () => makeConfig('staging', invalid, paths, tracked),
+      /synthetic/i,
+    );
+  }
+});
+
+test('rejects drift in the tracked runtime config rather than validating the fixtures alone', async () => {
+  const { makeConfig, readTrackedConfig } = await verifier();
+  const tracked = readTrackedConfig();
+  const data = await fixture();
+  assert.doesNotThrow(() => makeConfig('production', data, paths, tracked));
+  for (const mutate of [
+    (x) => {
+      x.assets.binding = 'WRONG_ASSETS';
+    },
+    (x) => {
+      x.assets.run_worker_first = false;
+    },
+    (x) => {
+      x.assets.not_found_handling = 'none';
+    },
+    (x) => {
+      x.d1_databases[0].binding = 'WRONG_DB';
+    },
+    (x) => {
+      x.d1_databases[0].migrations_dir = 'other-migrations';
+    },
+    (x) => {
+      x.d1_databases[0].remote = true;
+    },
+    (x) => {
+      x.ratelimits[0].name = 'WRONG_LIMITER';
+    },
+    (x) => {
+      x.ratelimits[0].simple.limit = 999;
+    },
+    (x) => {
+      x.main = 'other.js';
+    },
+    (x) => {
+      x.compatibility_date = '2026-06-01';
+    },
+    (x) => {
+      x.workers_dev = true;
+    },
+    (x) => {
+      x.preview_urls = true;
+    },
+    (x) => {
+      x.routes = [];
+    },
+    (x) => {
+      x.env = {};
+    },
+  ]) {
+    const drift = structuredClone(tracked);
+    mutate(drift);
+    assert.throws(
+      () => makeConfig('production', data, paths, drift),
+      /tracked wrangler configuration/i,
+    );
   }
 });
