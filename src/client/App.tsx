@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { api, Rejected, type Session } from './api/client';
 import { setActiveTeam } from './hooks/device-settings';
@@ -19,7 +19,14 @@ export function App() {
   const [mode, setMode] = useState(readMode);
   const [session, setSession] = useState<Session | null>();
   const [unavailable, setUnavailable] = useState(false);
+  const sessionChannel = useRef<BroadcastChannel | null>(null);
+  const notifySessionChanged = () => sessionChannel.current?.postMessage(null);
   useEffect(() => {
+    const channel =
+      typeof window.BroadcastChannel === 'function'
+        ? new BroadcastChannel('musasabi:session-changed')
+        : null;
+    sessionChannel.current = channel;
     let epoch = 0;
     const check = async () => {
       const id = ++epoch;
@@ -43,17 +50,17 @@ export function App() {
       ++epoch;
       setSession(null);
     };
+    const recheck = () => {
+      setActiveTeam();
+      setSession(undefined);
+      void check();
+    };
+    if (channel) channel.onmessage = recheck;
     const visibility = () => {
-      if (document.visibilityState === 'visible') {
-        setSession(undefined);
-        void check();
-      }
+      if (document.visibilityState === 'visible') recheck();
     };
     const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        setSession(undefined);
-        void check();
-      }
+      if (event.persisted) recheck();
     };
     void check();
     window.addEventListener('musasabi:unauthorized', invalidate);
@@ -61,6 +68,8 @@ export function App() {
     document.addEventListener('visibilitychange', visibility);
     return () => {
       ++epoch;
+      channel?.close();
+      sessionChannel.current = null;
       window.removeEventListener('musasabi:unauthorized', invalidate);
       window.removeEventListener('pageshow', restore);
       document.removeEventListener('visibilitychange', visibility);
@@ -83,6 +92,7 @@ export function App() {
                 history.replaceState(null, '', '/');
               setActiveTeam(value.teamId);
               setSession(value);
+              notifySessionChanged();
             }}
           />
         )}
@@ -144,6 +154,8 @@ export function App() {
                       error instanceof Rejected && error.code === 'UNAUTHORIZED'
                     ),
                   );
+                } finally {
+                  notifySessionChanged();
                 }
               }}
             />
