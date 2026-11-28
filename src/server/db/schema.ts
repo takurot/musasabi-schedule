@@ -3,6 +3,7 @@ import {
   check,
   foreignKey,
   index,
+  uniqueIndex,
   integer,
   primaryKey,
   sqliteTable,
@@ -265,12 +266,18 @@ export const auditLogs = sqliteTable(
     beforeJson: text('before_json', { mode: 'json' }),
     afterJson: text('after_json', { mode: 'json' }),
     createdAt: timestamp('created_at'),
+    operationKey: text('operation_key'),
   },
   (t) => [
     foreignKey({
       columns: [t.teamId, t.loginId],
       foreignColumns: [teamLogins.teamId, teamLogins.id],
     }),
+    uniqueIndex('audit_logs_operation_key').on(
+      t.teamId,
+      t.loginId,
+      t.operationKey,
+    ),
     index('audit_logs_team_created').on(t.teamId, t.createdAt),
     index('audit_logs_team_entity').on(t.teamId, t.entityType, t.entityId),
   ],

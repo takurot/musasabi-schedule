@@ -29,8 +29,8 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
     return failure(c, 'VALIDATION_ERROR');
   const pending = await operation(c, event);
   if (pending.error) return pending.error;
-  const { id: receipt, fingerprint } = pending;
-  return withOperation(c, receipt, fingerprint, async () => {
+  const { auditId, operationKey, fingerprint } = pending;
+  return withOperation(c, operationKey, fingerprint, async () => {
     const filter = targetFilter ? JSON.stringify(targetFilter) : null;
     const team = actor.teamId;
     const db = c.env.DB,
@@ -38,7 +38,7 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
       at = new Date(now).toISOString();
     const id = crypto.randomUUID();
     const identity = sessionBindings(actor, now);
-    const [active, targetCount, created, , , audit] = await db.batch<{
+    const [active, targetCount, staged, created, , , , audit] = await db.batch<{
       active?: number;
       matches?: number;
     }>([
@@ -48,10 +48,30 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
         .bind(team, targetType, filter),
       db
         .prepare(
-          `INSERT INTO events(id,team_id,title,event_type,event_date,meeting_time,start_time,end_time,location,map_url,opponent,description,response_deadline,carpool_enabled,lunch_enabled,target_type,target_filter,status,created_by,created_at,updated_at)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${currentSession}
-      AND (SELECT count(*) FROM members m WHERE m.team_id=? AND m.status='active')<=500
+          `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,created_at,operation_key)
+       SELECT ?,?,?,?,'create','event',?,?,? WHERE ${currentSession}
+       AND (SELECT count(*) FROM members m WHERE m.team_id=? AND m.status='active')<=500
        AND (? != 'members' OR (SELECT count(*) FROM members WHERE team_id=? AND status='active' AND id IN (SELECT value FROM json_each(?)))=?)`,
+        )
+        .bind(
+          auditId,
+          team,
+          actor.loginId,
+          names ?? '（未設定）',
+          id,
+          at,
+          operationKey,
+          ...identity,
+          team,
+          targetType,
+          team,
+          filter,
+          targetFilter?.length ?? 0,
+        ),
+      db
+        .prepare(
+          `INSERT INTO events(id,team_id,title,event_type,event_date,meeting_time,start_time,end_time,location,map_url,opponent,description,response_deadline,carpool_enabled,lunch_enabled,target_type,target_filter,status,created_by,created_at,updated_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
         )
         .bind(
           id,
@@ -75,45 +95,42 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
           actor.loginId,
           at,
           at,
-          ...identity,
-          team,
-          targetType,
-          team,
-          filter,
-          targetFilter?.length ?? 0,
+          auditId,
         ),
+      db
+        .prepare(
+          "SELECT CASE WHEN changes()!=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?) THEN json('invalid') END",
+        )
+        .bind(auditId),
       db
         .prepare(
           `INSERT INTO event_participants(team_id,event_id,member_id)
-      SELECT m.team_id,?4,m.id FROM members m WHERE ${eligible} AND EXISTS(SELECT 1 FROM events WHERE id=?4 AND team_id=?1)`,
+      SELECT m.team_id,?4,m.id FROM members m WHERE ${eligible} AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?5)`,
         )
-        .bind(team, targetType, filter, id),
+        .bind(team, targetType, filter, id, auditId),
       db
         .prepare(
           `INSERT INTO event_lunch_menus(team_id,event_id,menu_number,name)
-      SELECT team_id,?,menu_number,name FROM lunch_menus m WHERE m.team_id=? AND EXISTS(SELECT 1 FROM events WHERE id=? AND team_id=m.team_id AND lunch_enabled=1)`,
+      SELECT team_id,?,menu_number,name FROM lunch_menus m WHERE m.team_id=? AND ?=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
         )
-        .bind(id, team, id),
+        .bind(id, team, Number(event.lunchEnabled), auditId),
       db
         .prepare(
-          `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,after_json,created_at)
-      SELECT ?,e.team_id,?,?,'create','event',e.id,CASE WHEN ? IS NULL THEN ${rowJSON} ELSE json_set(${rowJSON},'$.operationDigest',?,'$.result',json_object('id',e.id)) END,? FROM events e WHERE e.team_id=? AND e.id=?`,
+          `UPDATE audit_logs SET after_json=(SELECT CASE WHEN ? IS NULL THEN ${rowJSON}
+           ELSE json_set(${rowJSON},'$.operationDigest',?,'$.result',json_object('id',e.id)) END
+           FROM events e WHERE e.team_id=? AND e.id=?) WHERE id=?`,
         )
-        .bind(
-          receipt,
-          actor.loginId,
-          names ?? '（未設定）',
-          fingerprint,
-          fingerprint,
-          at,
-          team,
-          id,
-        ),
+        .bind(fingerprint, fingerprint, team, id, auditId),
       db
         .prepare(
-          "SELECT CASE WHEN changes() != 1 AND EXISTS(SELECT 1 FROM events WHERE id=? AND team_id=?) THEN json('invalid') END",
+          "SELECT CASE WHEN changes()!=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?) THEN json('invalid') END",
         )
-        .bind(id, team),
+        .bind(auditId),
+      db
+        .prepare(
+          "SELECT CASE WHEN EXISTS(SELECT 1 FROM audit_logs WHERE id=? AND after_json IS NULL) THEN json('invalid') END",
+        )
+        .bind(auditId),
     ]);
     if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
     if (
@@ -121,7 +138,9 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
       targetCount.results[0]?.matches !== targetFilter?.length
     )
       return failure(c, 'VALIDATION_ERROR');
-    if (!created.meta.changes) return failure(c, 'VALIDATION_ERROR');
+    if (!staged.meta.changes) return failure(c, 'VALIDATION_ERROR');
+    if (created.meta.changes !== 1)
+      throw new Error('Event write not committed');
     if (audit.meta.changes !== 1) throw new Error('Event write not committed');
     return success(c, { id });
   });

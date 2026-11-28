@@ -20,6 +20,7 @@ const api = (
   path: string,
   role: keyof typeof roles,
   body?: unknown,
+  operationId?: string,
 ) =>
   app.request(
     origin + path,
@@ -29,6 +30,7 @@ const api = (
         Origin: origin,
         Cookie: `__Host-musasabi=${roles[role]}`,
         'Content-Type': 'application/json',
+        ...(operationId ? { 'X-Operation-Id': operationId } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
@@ -283,6 +285,71 @@ it('does not silently add a newly joined player on a metadata-only edit', async 
   ).toBe(0);
 });
 
+it('retries a committed create and edit as readback, not another business update', async () => {
+  const createKey = crypto.randomUUID();
+  const created = await api('POST', '/api/events', 'admin', draft, createKey);
+  expect(created.status).toBe(200);
+  const result = await created.json<{ data: { id: string } }>();
+  const { id } = result.data;
+  const afterCreate = await snapshot();
+  expect(
+    await (await api('POST', '/api/events', 'admin', draft, createKey)).json(),
+  ).toEqual(result);
+  expect(await snapshot()).toEqual(afterCreate);
+  const editKey = crypto.randomUUID();
+  const path = `/api/events/${id}`;
+  const edit = { ...draft, title: 'Revised fixture' };
+  const changes = await api('PATCH', path, 'admin', edit, editKey);
+  expect(changes.status).toBe(200);
+  const committed = await changes.json();
+  const afterEdit = await snapshot();
+  expect(
+    await (await api('PATCH', path, 'admin', edit, editKey)).json(),
+  ).toEqual(committed);
+  expect(
+    await (
+      await api('GET', `/api/admin/operations/${editKey}`, 'admin')
+    ).json(),
+  ).toEqual(committed);
+  expect(await snapshot()).toEqual(afterEdit);
+  expect(
+    (
+      await env.DB.prepare(
+        'SELECT id,operation_key,after_json FROM audit_logs WHERE entity_id=? ORDER BY rowid',
+      )
+        .bind(id)
+        .all<{ id: string; operation_key: string; after_json: string }>()
+    ).results.map((row) => ({
+      independent: row.id !== row.operation_key,
+      title: JSON.parse(row.after_json).title,
+    })),
+  ).toEqual([
+    { independent: true, title: draft.title },
+    { independent: true, title: edit.title },
+  ]);
+});
+
+it('does not save a new receipt when its staged business write cannot apply', async () => {
+  const before = await snapshot();
+  const operationId = crypto.randomUUID();
+  await env.DB.prepare(
+    'CREATE TRIGGER fixture_event_write BEFORE INSERT ON events BEGIN SELECT RAISE(IGNORE); END',
+  ).run();
+  try {
+    expect(
+      (await api('POST', '/api/events', 'admin', draft, operationId)).status,
+    ).toBe(500);
+  } finally {
+    await env.DB.prepare('DROP TRIGGER fixture_event_write').run();
+  }
+  expect(await snapshot()).toEqual(before);
+  expect(
+    (await api('GET', `/api/admin/operations/${operationId}`, 'admin')).status,
+  ).toBe(404);
+  expect(
+    (await api('POST', '/api/events', 'admin', draft, operationId)).status,
+  ).toBe(200);
+});
 it('rejects target expansion beyond the single operation bound without modifying previous data', async () => {
   await env.DB.prepare(
     `WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM nums WHERE n<501)

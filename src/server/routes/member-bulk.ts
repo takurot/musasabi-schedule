@@ -43,7 +43,7 @@ export const bulkMembers =
       return failure(c, 'INVALID_REQUEST');
     const pending = await operation(c, body.data);
     if (pending.error) return pending.error;
-    const { id: receipt, fingerprint } = pending;
+    const { auditId, operationKey, fingerprint } = pending;
     const run = async () => {
       const at = new Date(clock()).toISOString();
       const q = mode === 'future' ? future : grades;
@@ -81,18 +81,18 @@ export const bulkMembers =
         db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
         db
           .prepare(
-            `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
-      SELECT ?4,?1,?5,?6,?7,'member',?8,?9,?10,?3 WHERE ${snapshot(q)}=?11 AND ${currentSession}`,
+            `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at,operation_key)
+      SELECT ?4,?1,?5,?6,?7,'member',?8,?9,?10,?3,?12 WHERE ${snapshot(q)}=?11 AND ${currentSession}`,
           )
           .bind(
             team,
             id,
             commitAt,
-            receipt,
+            auditId,
             actor.loginId,
             name ?? '（未設定）',
             mode,
-            id || receipt,
+            id || auditId,
             mode === 'advance' ? rows : null,
             receiptSnapshot(
               fingerprint,
@@ -102,6 +102,7 @@ export const bulkMembers =
                 : candidates.map(([eventId]) => eventId),
             ),
             rows,
+            operationKey,
             ...identity,
           ),
         mode === 'advance'
@@ -109,17 +110,17 @@ export const bulkMembers =
               .prepare(
                 `UPDATE members SET grade=grade+1 WHERE team_id=? AND id IN(SELECT value->>0 FROM json_each(?)) AND ${marker}`,
               )
-              .bind(team, rows, receipt)
+              .bind(team, rows, auditId)
           : db
               .prepare(
                 `INSERT INTO event_participants(team_id,event_id,member_id) SELECT ?,value->>0,? FROM json_each(?) WHERE ${marker}`,
               )
-              .bind(team, id, rows, receipt),
+              .bind(team, id, rows, auditId),
         db
           .prepare(
             `SELECT CASE WHEN changes()!=? AND ${marker} THEN json('invalid') END`,
           )
-          .bind(candidates.length, receipt),
+          .bind(candidates.length, auditId),
       ]);
       if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
       if (!staged.meta.changes) return failure(c, 'VERSION_CONFLICT');
@@ -129,5 +130,5 @@ export const bulkMembers =
     };
     return body.data.preview
       ? run()
-      : withOperation(c, receipt, fingerprint, run);
+      : withOperation(c, operationKey, fingerprint, run);
   };

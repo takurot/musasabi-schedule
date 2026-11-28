@@ -98,10 +98,10 @@ export const manageMembers =
     }
     const pending = await operation(c, body);
     if (pending.error) return pending.error;
-    const { id: receipt, fingerprint } = pending;
-    return withOperation(c, receipt, fingerprint, async () => {
+    const { auditId, operationKey, fingerprint } = pending;
+    return withOperation(c, operationKey, fingerprint, async () => {
       const keys = values.map(() => id ?? crypto.randomUUID());
-      const entity = mode === 'import' ? receipt : keys[0],
+      const entity = mode === 'import' ? auditId : keys[0],
         now = clock(),
         at = new Date(now).toISOString(),
         identity = sessionBindings(actor, now);
@@ -114,11 +114,11 @@ export const manageMembers =
         : '';
       const audit = db
         .prepare(
-          `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
-    SELECT ?,?,?,?,?,'member',?,?,?,? WHERE ${currentSession} ${constrain}`,
+          `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at,operation_key)
+    SELECT ?,?,?,?,?,'member',?,?,?,?,? WHERE ${currentSession} ${constrain}`,
         )
         .bind(
-          receipt,
+          auditId,
           team,
           actor.loginId,
           name ?? '（未設定）',
@@ -127,6 +127,7 @@ export const manageMembers =
           original ? JSON.stringify(original) : null,
           receiptSnapshot(fingerprint, outcome, outputs),
           at,
+          operationKey,
           ...identity,
           ...(original ? [team, original.id, ...bound(original)] : []),
         );
@@ -136,19 +137,19 @@ export const manageMembers =
               .prepare(
                 `UPDATE members SET last_name=?,first_name=?,grade=?,furigana=?,group_name=?,status=?,jersey_number=?,joined_at=?,left_at=?,display_order=? WHERE team_id=? AND id=? AND ${marker}`,
               )
-              .bind(...bound(value), team, keys[i], receipt)
+              .bind(...bound(value), team, keys[i], auditId)
           : db
               .prepare(
                 `INSERT INTO members(${names}) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${marker}`,
               )
-              .bind(keys[i], team, ...bound(value), receipt);
+              .bind(keys[i], team, ...bound(value), auditId);
         return [
           write,
           db
             .prepare(
               `SELECT CASE WHEN changes()!=1 AND ${marker} THEN json('invalid') END`,
             )
-            .bind(receipt),
+            .bind(auditId),
         ];
       });
       // Each CSV row is bounded; a single JSON INSERT avoids splitting atomic work.
@@ -161,12 +162,12 @@ export const manageMembers =
     SELECT value->>'$.id',?,value->>'$.lastName',value->>'$.firstName',value->>'$.grade',value->>'$.furigana',value->>'$.groupName',value->>'$.status',value->>'$.jerseyNumber',value->>'$.joinedAt',value->>'$.leftAt',value->>'$.displayOrder'
     FROM json_each(?) WHERE ${marker}`,
                 )
-                .bind(team, after, receipt),
+                .bind(team, after, auditId),
               db
                 .prepare(
                   `SELECT CASE WHEN changes()!=? AND ${marker} THEN json('invalid') END`,
                 )
-                .bind(values.length, receipt),
+                .bind(values.length, auditId),
             ]
           : updates;
       const [active, staged, write] = await db.batch<{ active?: number }>([
