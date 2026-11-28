@@ -1,4 +1,6 @@
-# v0.1.0 ローカル実装証跡
+# ローカル実装証跡
+
+## v0.1.0
 
 対象は最初の13 Issue (#1–#12、#36)。`tests` の名前にある `TC-*` は正式仕様の番号、`MVP-*` はMVP固有の検証項目。テスト用の個人名・チーム・予定は架空で、Cloudflareアカウントは使わない。Node 24.13.1 / npm 11.8.0。macOS arm64。Vitestは単体とWorkersのD1をまとめ、PlaywrightはChromium 1 workerで順に実行する。Vitestは `src/**/*.{ts,tsx}` を母集団とし宣言ファイルを除外、E2E実行値はカバレッジに足していない。
 
@@ -22,3 +24,33 @@ Astryxのテンプレート選定は `astryx build` のdashboard/settings、テ�
 - F2/F4: 実D1でversionだけの欠落（400）、非出席に明示した非初期値（422）、削除済み予定への保存（404）と拒否後の回答・version不変を検証。旧月の応答を意図的に遅らせても表示は新月のまま。通信応答喪失後は、UIの出席・未回答集計と、読戻しversionが実D1で保存された値と一致することを明暗で確認する。
 - F3/F4: `npm run build` の後に `npm run test:e2e` を実行。GitHub CIもこの順で、固定ビルドの `vite preview` とD1用の実行ごとに異なるローカル領域を使い、Chromiumは1 worker。ハッシュ付きモジュールの直接ロードと、同一画面でOS設定をライト→ダーク→ライトと切り替えた際の描画を検証する。
 - AA: 実描画では、両テーマの本文/背景（予定見出し）、文字・accent/surface（ナビと日付リンク）、補足文字/背景（曜日）、主要ボタンの通常/hover、日付リンクの通常/hover/キーボードfocus、出欠3状態と警告/surface、中止・オフラインのdanger/danger-surfaceを計測。前景と祖先の背景色を合成した文字の比を丸めず4.5以上で検査し、Playwrightの注釈に組み合わせと値を記録する。テーマ定義の標準ペアと不適合色の負例もVitestで検証する。非テキストの境界色やフォーカス線は同じ数値閾値の対象ではない。
+
+## v0.2.0 A0 — #13 追加スキーマ
+
+[0001](../migrations/0001_team_auth.sql) は4表とインデックスのみを追加する。チームに管理用・一般用の共有ログインをそれぞれ最大1件、ログイン名を全体で一意にする。反復数は正の安全な整数に制約するが、Workersで実際に使用できる反復数・ハッシュ処理は #14 の検証対象。セッションはハッシュ識別子をキーにし、チームはログインから導出する。監査はチームとログインの組を複合外部キーで拘束し、自己申告の操作者名と変更前後は省略できる。チームの表示名設定は行なしを許し、行を作る場合の既定値は `full_name`（姓名）。この移行はログイン・設定の行を作成せず、権限や保存、表示挙動を変更しない。
+
+固定 Node 24.13.1 / npm 11.8.0、Wrangler 4.169.0、macOS arm64。Workersとブラウザは直列に実行する。
+
+```sh
+npm ci
+npm test -- tests/integration/auth-schema.test.ts tests/integration/auth-schema-upgrade.test.ts
+npm test -- --project d1
+npm run db:generate
+```
+
+- **Red:** 0001追加前、空のD1には旧6表のみ、既存データからの移行では `no such table: team_logins`。2件失敗（exit 1）。
+- **Green:** 0001を追加し、旧APIの保存がもともと `updated_by_role='admin'`・`updated_by_name=NULL` を書くことを既存回帰に照合。空D1とpopulated 0000の2件が成功（exit 0）。移行前の値は再帰属せず、開発版の固定チームAPIは従来どおり保存する。
+- **Refactor:** 移行フェーズの選択と適用をテストfixtureに集約。D1 6ファイル16件成功（exit 0）。旧6表の定義・全行、除外済み回答、楽観ロックの版、乗合・弁当の集計、旧APIの移行前後の読戻しと移行後の保存（古い版は409）を検証。`db:generate` の再実行で追加差分なし。
+
+### Wrangler台帳の再現（ローカル専用）
+
+上の Workers テストはSQLをD1へ適用するが、Wranglerの移行台帳は使わない。別に次の手順で、架空データ専用の異なる `--persist-to` を指定して検証する。`--remote` は使用しない。
+
+1. ホスト指定の一時領域にディレクトリを新規作成する。populated側は検証用設定ファイルのコピーと `migrations/` を用意し、その `migrations/` には `0000_curly_gorgon.sql` だけを置く。本リポジトリの設定と同じローカルD1のbinding・database IDを使う。
+2. `npx --no-install wrangler d1 migrations apply DB --local --persist-to "$populated" --config "$initial_config"` で0000だけを適用する。同じ `$populated` に `npx --no-install wrangler d1 execute DB --local --persist-to "$populated" --file scripts/seed.sql` を実行し、架空の回答1行を `present`・`required`・弁当2・version 4・`excluded_at` 設定済みにする。`execute ... --json --command` で旧6表全行（`ORDER BY rowid`）と `SELECT * FROM d1_migrations ORDER BY id` の `results` を保存する。
+3. 本リポジトリの設定で `npx --no-install wrangler d1 migrations apply DB --local --persist-to "$populated"` を実行する（0001だけが適用対象）。別の空の `$fresh` にも同じコマンドを実行する（0000と0001が適用対象）。populated側では旧6表全行と台帳の0000レコードが前と一致し、両DBの台帳には両マイグレーションが1件ずつ存在することを確認する。
+4. 両DBに手順3を再実行する。実測では両方で `No migrations to apply!`（exit 0）、台帳全行と業務行の読戻し差分はゼロだった。
+
+8 GB環境で `npm run test:coverage` は9ファイル40件成功、行89.57%・分岐89.19%。カバレッジはアプリ全体の値であり、追加SQLの制約は上記D1テストの許可例・拒否例で検証した。
+
+認証・監査の実行経路、公開Workers上の動作、リモートD1への適用はこの検証の対象外。

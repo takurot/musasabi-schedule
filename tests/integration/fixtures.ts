@@ -8,9 +8,19 @@ const seeds = import.meta.glob<string>('../../scripts/seed.sql', {
   query: '?raw',
   import: 'default',
 });
-export async function migrate(db: D1Database) {
-  for (const name of Object.keys(migrations).sort())
-    await apply(db, migrations[name]);
+const initialMigration = '../../migrations/0000_curly_gorgon.sql';
+
+export async function migrate(
+  db: D1Database,
+  phase: 'all' | 'initial' | 'after-initial' = 'all',
+) {
+  const names =
+    phase === 'initial'
+      ? [initialMigration]
+      : Object.keys(migrations)
+          .filter((name) => phase === 'all' || name > initialMigration)
+          .sort();
+  for (const name of names) await apply(db, migrations[name]);
 }
 export async function seed(db: D1Database) {
   for (const source of Object.values(seeds)) await apply(db, source);
