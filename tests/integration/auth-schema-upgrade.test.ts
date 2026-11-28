@@ -1,8 +1,25 @@
-import { env, exports } from 'cloudflare:workers';
+import { env } from 'cloudflare:workers';
+import { createApp } from '../../src/server/index';
+import { digest } from '../../src/server/security/session';
 import { expect, it } from 'vitest';
 import { migrate, seed } from './fixtures';
 
 const origin = 'http://localhost';
+const clock = () => Date.parse('2026-12-01T00:00:00Z');
+const token = 'a'.repeat(64);
+const app = createApp({ ip: () => '192.0.2.2', now: clock });
+const fetch = (input: string, init: RequestInit = {}) => {
+  const headers = new Headers(init.headers);
+  headers.set('Cookie', `__Host-musasabi=${token}`);
+  return app.request(
+    input,
+    { ...init, headers },
+    {
+      DB: env.DB,
+      API_RATE_LIMITER: { limit: async () => ({ success: true }) },
+    },
+  );
+};
 const event = '/api/events/demo-event-01';
 const participants = `${event}/participants`;
 const baseTables = [
@@ -14,12 +31,12 @@ const baseTables = [
   'event_lunch_menus',
 ];
 const read = async (path: string) => {
-  const response = await exports.default.fetch(origin + path);
+  const response = await fetch(origin + path);
   expect(response.status).toBe(200);
   return response.json();
 };
 const save = (member: string, value: unknown) =>
-  exports.default.fetch(`${origin}${participants}/${member}`, {
+  fetch(`${origin}${participants}/${member}`, {
     method: 'PATCH',
     headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify(value),
@@ -33,10 +50,12 @@ const businessSnapshot = async () => {
       `SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE tbl_name IN (${baseTables.map(() => '?').join(',')}) ORDER BY name`,
     ).bind(...baseTables),
   );
-  return (await env.DB.batch(queries)).map(({ results }) => results);
+  return (await env.DB.batch<Record<string, unknown>>(queries)).map(
+    ({ results }) => results,
+  );
 };
 
-it('A0 upgrades populated 0000 without changing legacy schema, answers, exclusions, versions or fixed-team API behavior', async () => {
+it('upgrades populated 0000 preserving old business data and adding nullable member fields', async () => {
   const db = env.DB;
   await migrate(db, 'initial');
   await seed(db);
@@ -49,24 +68,59 @@ it('A0 upgrades populated 0000 without changing legacy schema, answers, exclusio
       "UPDATE event_participants SET attendance='present',carpool='required',lunch_type=3,version=5,excluded_at='2026-11-30T15:00:00.000Z' WHERE event_id='demo-event-01' AND member_id='demo-member-03'",
     ),
   ]);
-  const initialSave = await save('demo-member-01', {
-    version: 1,
-    attendance: 'present',
-    carpool: 'required',
-    lunchType: 2,
-  });
-  expect(initialSave.status).toBe(200);
-  expect(await initialSave.json()).toMatchObject({
-    data: { version: 2, attendance: 'present', lunchType: 2 },
-  });
-  const paths = [
-    '/api/events?month=2026-12',
-    event,
-    participants,
-    `${event}/summary`,
-  ];
+  await db
+    .prepare(
+      "UPDATE event_participants SET attendance='present',carpool='required',lunch_type=2,version=2,updated_by_role='admin',updated_at='2026-11-30T15:00:00.000Z' WHERE event_id='demo-event-01' AND member_id='demo-member-01'",
+    )
+    .run();
   const before = await businessSnapshot();
-  const beforeApi = await Promise.all(paths.map(read));
+  await migrate(db, 'after-initial');
+  for (const table of [
+    'team_logins',
+    'sessions',
+    'audit_logs',
+    'team_settings',
+    'auth_failures',
+  ]) {
+    expect(
+      await db.prepare(`SELECT count(*) AS total FROM ${table}`).first('total'),
+    ).toBe(0);
+  }
+  const [teams, members, ...rest] = await businessSnapshot();
+  const [beforeTeams, beforeMembers, ...beforeRest] = before;
+  expect(teams).toEqual(beforeTeams);
+  expect(members).toEqual(
+    beforeMembers.map((member) => ({
+      ...member,
+      jersey_number: null,
+      joined_at: null,
+      left_at: null,
+      display_order: null,
+    })),
+  );
+  expect(rest.slice(0, -1)).toEqual(beforeRest.slice(0, -1));
+  const unchangedSchema = (rows: Record<string, unknown>[]) =>
+    rows.filter((row) => row.name !== 'members');
+  expect(unchangedSchema(rest.at(-1)!)).toEqual(
+    unchangedSchema(beforeRest.at(-1)!),
+  );
+  const migrated = await businessSnapshot();
+  await db
+    .prepare(
+      "INSERT INTO team_logins(id,team_id,role,login_name,password_hash,salt,iterations) VALUES ('fixture-admin','team-musasabi-demo','admin','fixture-admin','fixture','fixture',100000)",
+    )
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO sessions(id_hash,login_id,last_used_at) VALUES (?,'fixture-admin',?)",
+    )
+    .bind(await digest(token), new Date(clock()).toISOString())
+    .run();
+  const beforeApi = await Promise.all(
+    ['/api/events?month=2026-12', event, participants, `${event}/summary`].map(
+      read,
+    ),
+  );
   expect(beforeApi[2]).toMatchObject({
     data: {
       participants: expect.arrayContaining([
@@ -95,22 +149,7 @@ it('A0 upgrades populated 0000 without changing legacy schema, answers, exclusio
     },
   });
 
-  await migrate(db, 'after-initial');
-  for (const table of [
-    'team_logins',
-    'sessions',
-    'audit_logs',
-    'team_settings',
-  ]) {
-    expect(
-      await db.prepare(`SELECT count(*) AS total FROM ${table}`).first('total'),
-    ).toBe(0);
-  }
-  expect(await businessSnapshot()).toEqual(before);
-  expect(await Promise.all(paths.map(read))).toEqual(beforeApi);
-  expect(
-    (await exports.default.fetch(`${origin}/api/events/foreign`)).status,
-  ).toBe(404);
+  expect((await fetch(`${origin}/api/events/foreign`)).status).toBe(404);
 
   const update = {
     attendance: 'present',
@@ -119,7 +158,7 @@ it('A0 upgrades populated 0000 without changing legacy schema, answers, exclusio
   };
   const stale = await save('demo-member-01', { ...update, version: 1 });
   expect(stale.status).toBe(409);
-  expect(await businessSnapshot()).toEqual(before);
+  expect(await businessSnapshot()).toEqual(migrated);
   const saved = await save('demo-member-01', { ...update, version: 2 });
   expect(saved.status).toBe(200);
   expect(await saved.json()).toMatchObject({ data: { ...update, version: 3 } });

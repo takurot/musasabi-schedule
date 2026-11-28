@@ -1,4 +1,10 @@
 import { useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { useSession } from './hooks/use-session';
+import { Login } from './pages/Login';
+import { AdminSettings } from './pages/AdminSettings';
+import { ManageEvent } from './pages/ManageEvent';
+import { ManageMembers } from './pages/ManageMembers';
 import { Theme } from '@astryxdesign/core/theme';
 import { HStack } from '@astryxdesign/core/Layout';
 import { Heading } from '@astryxdesign/core/Text';
@@ -10,7 +16,33 @@ import { validScheduleDate } from '../shared/jst';
 
 export function App() {
   const [mode, setMode] = useState(readMode);
+  const { session, checking, unavailable, signedIn, signOut } = useSession();
+  const verifying = (
+    <output aria-live="polite">ログイン状態を確認しています…</output>
+  );
+  if (!session)
+    return (
+      <Theme theme={musasabiTheme} mode={mode}>
+        {unavailable ? (
+          <section role="alert">
+            <Heading level={1}>ログイン状態を確認できません</Heading>
+            <Button label="再読み込み" onClick={() => location.reload()} />
+          </section>
+        ) : session === undefined ? (
+          verifying
+        ) : (
+          <Login
+            onLogin={(value) => {
+              if (location.pathname === '/login')
+                history.replaceState(null, '', '/');
+              signedIn(value);
+            }}
+          />
+        )}
+      </Theme>
+    );
   const path = location.pathname;
+  const edit = /^\/admin\/events\/([A-Za-z0-9_-]+)$/.exec(path);
   const match = /^\/events\/([A-Za-z0-9_-]+)$/.exec(path);
   const schedulePrefix = '/schedule/';
   const day = path.startsWith(schedulePrefix)
@@ -23,7 +55,7 @@ export function App() {
     ['/', '予定'],
     [match ? match[0] : '/answers', '回答'],
     [match ? `${match[0]}?view=summary` : '/summary', '集計'],
-    ['/settings', '設定'],
+    ['/account', '設定'],
   ];
   const current = match
     ? summaryOnly
@@ -33,14 +65,31 @@ export function App() {
       ? '回答'
       : path === '/summary'
         ? '集計'
-        : path === '/settings'
+        : path === '/settings' || path === '/account'
           ? '設定'
           : '予定';
   return (
     <Theme theme={musasabiTheme} mode={mode}>
-      <section className="min-h-screen bg-body text-primary">
+      {checking && verifying}
+      <section
+        key={`${session.teamId}:${session.role}`}
+        hidden={checking}
+        inert={checking}
+        className="min-h-screen bg-body text-primary"
+      >
         <header className="mx-auto max-w-6xl px-4 py-3">
-          <Heading level={2}>musasabi</Heading>
+          <HStack gap={2}>
+            <Heading level={2}>musasabi</Heading>
+            {session.role === 'admin' && (
+              <a
+                href="/admin/settings"
+                className="flex min-h-tap items-center text-accent"
+              >
+                管理設定
+              </a>
+            )}
+            <Button label="ログアウト" clickAction={signOut} />
+          </HStack>
         </header>
         <nav
           aria-label="メイン"
@@ -60,11 +109,38 @@ export function App() {
           </HStack>
         </nav>
         <section className="mx-auto max-w-6xl px-2 pb-20 pt-2 md:px-4 md:pb-4">
-          {match ? (
-            <Event id={match[1]} summaryOnly={summaryOnly} />
-          ) : path === '/settings' ? (
+          {path.startsWith('/admin/') && session.role !== 'admin' ? (
+            <Heading level={1}>管理権限が必要です</Heading>
+          ) : path === '/admin/events/new' || edit ? (
+            <ManageEvent id={path.endsWith('/new') ? undefined : edit?.[1]} />
+          ) : path === '/admin/members' ? (
+            <ManageMembers />
+          ) : path === '/admin/settings' ? (
+            session.role === 'admin' ? (
+              <AdminSettings />
+            ) : (
+              <Heading level={1}>管理権限が必要です</Heading>
+            )
+          ) : match ? (
+            <>
+              {session.role === 'admin' && (
+                <a
+                  className="flex min-h-tap items-center text-accent"
+                  href={`/admin/events/${match[1]}`}
+                >
+                  予定を編集
+                </a>
+              )}
+              <Event
+                id={match[1]}
+                summaryOnly={summaryOnly}
+                teamId={session.teamId}
+              />
+            </>
+          ) : path === '/settings' || path === '/account' ? (
             <Settings
               mode={mode}
+              teamId={session.teamId}
               onChange={(next) => {
                 setMode(next);
                 rememberMode(next);
@@ -85,7 +161,25 @@ export function App() {
               </a>
             </section>
           ) : (
-            <Dashboard date={day} />
+            <>
+              {session.role === 'admin' && (
+                <HStack gap={3} wrap="wrap">
+                  <a
+                    className="flex min-h-tap items-center text-accent"
+                    href="/admin/events/new"
+                  >
+                    予定を登録
+                  </a>
+                  <a
+                    className="flex min-h-tap items-center text-accent"
+                    href="/admin/members"
+                  >
+                    選手管理
+                  </a>
+                </HStack>
+              )}
+              <Dashboard date={day} teamId={session.teamId} />
+            </>
           )}
         </section>
       </section>

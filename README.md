@@ -10,7 +10,7 @@
 
 ## ステータス
 
-v0.1.0 は架空チーム向けのローカル検証版です。月間予定、イベント別の回答（出欠・乗合・弁当）と日付別集計を提供します。認証・公開・管理用CRUD・月間集計は含みません。フィルターとソートは先行実装です。
+v0.2.0 開発版は、架空チームの月間予定・回答・日付別集計に、チーム共有ログイン、予定・選手の管理、端末設定と操作履歴を追加します。ここでの検証はローカル専用です。実環境の検証・公開・運用承認を意味しません。月間集計とCSV出力は後続版の範囲です。
 
 ## ローカル開発
 
@@ -18,12 +18,12 @@ v0.1.0 は架空チーム向けのローカル検証版です。月間予定、�
 
 ```sh
 npm ci
-npm run db:migrate:local
-npm run db:seed:local
-npm run dev
+npm run build
+npx --no-install playwright install chromium
+npm run test:e2e
 ```
 
-`http://127.0.0.1:5173` を開きます。`/api/health` は同じオリジンです。架空の予定は **2026年12月** を選んで確認します。チームIDはサーバーの `TEAM_ID` バインディングに固定されており、ユーザー入力で切り替えられません。今後認証を追加する際はこの暫定コンテキストを置き換えます。検証版では期限超過・中止・終了は表示だけで、回答編集を禁止しません。
+Playwrightはビルド済み画面をループバックで起動し、実行ごとに隔離したローカルD1へ架空チーム・ログインを作成します。2026年12月の架空予定を使い、チームはCookieのセッションから決まります。一般ログインの回答は期限・中止・終了でロックされます。公開用Workerは信頼されたIPを取得できないと保護APIを拒否します。独立したE2E用WorkerのローカルIP注入を公開設定に持ち込まないでください。
 
 検証は直列に実行します。`npm run format:check`、`npm run lint`、`npm run policy:check`、`npm run typecheck`、`npm run test:coverage`、`npm run build`、`npm run test:e2e`（事前に `npx --no-install playwright install chromium`）、`npx --no-install astryx doctor`、`git diff --check`。テーマ編集後は `npm run theme:build` と `npm run theme:check`。Cargoワークスペース・Rustソース・KiCad実装がないため、それらの検証は該当しません。
 

@@ -1,10 +1,22 @@
-import type { AnswerValues, ConfirmedAnswer } from '../../shared/schemas';
+import type { AnswerPatch, ConfirmedAnswer } from '../../shared/schemas';
+import { answerDenial } from '../security/answer-policy';
+import {
+  currentSession,
+  sessionBindings,
+  type Principal,
+} from '../security/session';
+import { mergeAnswer } from '../services/answer';
 
-const answerColumns =
-  'event_id AS eventId,member_id AS memberId,attendance,carpool,lunch_type AS lunchType,version,updated_at AS updatedAt';
-const condition = `team_id=? AND event_id=? AND member_id=? AND excluded_at IS NULL
-  AND EXISTS (SELECT 1 FROM events e WHERE e.team_id=event_participants.team_id AND e.id=event_participants.event_id AND e.deleted_at IS NULL)`;
-export async function currentAnswer(
+const columns = (prefix = '') =>
+  `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${prefix}attendance,${prefix}carpool,${prefix}lunch_type AS lunchType,${prefix}version,${prefix}updated_at AS updatedAt`;
+const source = `FROM event_participants p JOIN events e ON e.team_id=p.team_id AND e.id=p.event_id
+  WHERE p.team_id=? AND p.event_id=? AND p.member_id=? AND p.excluded_at IS NULL AND e.deleted_at IS NULL`;
+
+type Denial = 'DEADLINE_EXCEEDED' | 'EVENT_CLOSED';
+type Pending = ConfirmedAnswer & { carpoolEnabled: 0 | 1; lunchEnabled: 0 | 1 };
+type Decision = Pending & { denial: Denial | null };
+
+async function currentAnswer(
   db: D1Database,
   team: string,
   eventId: string,
@@ -12,37 +24,120 @@ export async function currentAnswer(
 ) {
   return db
     .prepare(
-      `SELECT ${answerColumns},
-    (SELECT carpool_enabled FROM events e WHERE e.team_id=event_participants.team_id AND e.id=event_participants.event_id) AS carpoolEnabled,
-    (SELECT lunch_enabled FROM events e WHERE e.team_id=event_participants.team_id AND e.id=event_participants.event_id) AS lunchEnabled
-    FROM event_participants WHERE ${condition}`,
+      `SELECT ${columns('p.')},e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled ${source}`,
     )
     .bind(team, eventId, memberId)
-    .first<ConfirmedAnswer & { carpoolEnabled: 0 | 1; lunchEnabled: 0 | 1 }>();
+    .first<Pending>();
 }
+
 export async function saveAnswer(
   db: D1Database,
-  team: string,
+  principal: Principal,
   eventId: string,
   memberId: string,
-  version: number,
-  values: AnswerValues,
+  patch: AnswerPatch,
+  operator: string | null,
+  clock: () => number,
 ) {
-  const { attendance, carpool, lunchType } = values;
-  return db
-    .prepare(
-      `UPDATE event_participants SET attendance=?,carpool=?,lunch_type=?,version=version+1,updated_at=?,updated_by_role='admin',updated_by_name=NULL
-    WHERE ${condition} AND version=? RETURNING ${answerColumns}`,
-    )
-    .bind(
-      attendance,
-      carpool,
-      lunchType,
-      new Date().toISOString(),
-      team,
-      eventId,
-      memberId,
-      version,
-    )
-    .first<ConfirmedAnswer>();
+  const target = [principal.teamId, eventId, memberId] as const;
+  const before = await currentAnswer(db, ...target);
+  const values =
+    before &&
+    mergeAnswer(before, patch, {
+      // Feature flags are authoritative only inside the final transaction.
+      carpoolEnabled: true,
+      lunchEnabled: true,
+    });
+  const now = clock();
+  const at = new Date(now).toISOString();
+  const id = crypto.randomUUID();
+  const identity = sessionBindings(principal, now);
+  const { attendance, carpool, lunchType } = values ?? {
+    attendance: null,
+    carpool: null,
+    lunchType: null,
+  };
+  const [active, decision, staged, updated] = await db.batch([
+    db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
+    db
+      .prepare(
+        `SELECT ${columns('p.')},e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
+      ${answerDenial('?', '?')} AS denial ${source}`,
+      )
+      .bind(principal.role, now, ...target),
+    db
+      .prepare(
+        `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
+      SELECT ?,p.team_id,?,?,'update','answer',json_array(p.event_id,p.member_id),
+       json_object('attendance',p.attendance,'carpool',p.carpool,'lunchType',p.lunch_type,'version',p.version),
+       json_object('attendance',?,'carpool',?,'lunchType',?,'version',p.version+1),?
+      ${source} AND ${currentSession} AND (${answerDenial('?', '?')}) IS NULL
+      AND p.version=? AND p.version<? AND p.version=? AND ? IS NOT NULL
+      AND (e.carpool_enabled=1 OR ?='unanswered') AND (e.lunch_enabled=1 OR ?=0)`,
+      )
+      .bind(
+        id,
+        principal.loginId,
+        operator ?? '（未設定）',
+        attendance,
+        carpool,
+        lunchType,
+        at,
+        ...target,
+        ...identity,
+        principal.role,
+        now,
+        patch.version,
+        Number.MAX_SAFE_INTEGER,
+        before?.version ?? null,
+        attendance,
+        carpool,
+        lunchType,
+      ),
+    db
+      .prepare(
+        `UPDATE event_participants SET attendance=?,carpool=?,lunch_type=?,version=version+1,updated_at=?,updated_by_role=?,updated_by_name=?
+      WHERE team_id=? AND event_id=? AND member_id=? AND changes()=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)
+      RETURNING ${columns()}`,
+      )
+      .bind(
+        attendance,
+        carpool,
+        lunchType,
+        at,
+        principal.role,
+        operator,
+        ...target,
+        id,
+      ),
+    // Force batch rollback if a write hook suppressed the guarded UPDATE after staging audit.
+    db
+      .prepare(
+        "SELECT CASE WHEN changes()=0 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?) THEN json('invalid') END",
+      )
+      .bind(id),
+    db
+      .prepare(
+        `UPDATE sessions SET last_used_at=max(last_used_at,?) WHERE id_hash=? AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
+      )
+      .bind(at, principal.idHash, id),
+  ]);
+  const saved = updated.results[0] as ConfirmedAnswer | undefined;
+  if (saved) return { saved } as const;
+  if (staged.meta.changes) throw new Error('Answer write did not commit');
+  if (!(active.results[0] as { active?: number } | undefined)?.active)
+    return { code: 'UNAUTHORIZED' } as const;
+  const latest = decision.results[0] as Decision | undefined;
+  if (!latest) return { code: 'NOT_FOUND' } as const;
+  if (latest.denial) return { code: latest.denial } as const;
+  if (latest.version !== patch.version)
+    return { code: 'VERSION_CONFLICT', latest } as const;
+  if (
+    !values ||
+    latest.version === Number.MAX_SAFE_INTEGER ||
+    (!latest.carpoolEnabled && carpool !== 'unanswered') ||
+    (!latest.lunchEnabled && lunchType !== 0)
+  )
+    return { code: 'VALIDATION_ERROR' } as const;
+  throw new Error('Guarded answer write did not commit');
 }

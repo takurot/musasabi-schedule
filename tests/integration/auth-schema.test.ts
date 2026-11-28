@@ -6,7 +6,7 @@ it('A0 fresh D1 stores isolated logins, sessions, audit records and settings', a
   const db = env.DB;
   const statement = (sql: string, ...values: (string | number | null)[]) =>
     db.prepare(sql).bind(...values);
-  await migrate(db);
+  await migrate(db, 'a0');
   expect(
     (
       await db

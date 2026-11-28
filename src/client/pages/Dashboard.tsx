@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { readDevice } from '../hooks/device-settings';
 import {
   VStack,
   HStack,
@@ -125,13 +126,23 @@ function CalendarGrid({
     </ol>
   );
 }
-export function Dashboard({ date }: { date?: string }) {
+export function Dashboard({
+  date,
+  teamId,
+}: {
+  date?: string;
+  teamId?: string;
+}) {
   const [month, setMonth] = useState(date?.slice(0, 7) ?? currentMonth);
   const [calendar, setCalendar] = useState(false);
   const [kind, setKind] = useState(
     new URLSearchParams(location.search).get('type') ?? 'all',
   );
-  const { data, failed, retry } = useResource(month, api.month);
+  const load = useCallback(
+    (month: string) => api.month(month, readDevice(teamId).childIds),
+    [teamId],
+  );
+  const { data, failed, retry } = useResource(month, load);
   const events =
     data?.events.filter(
       (e) =>
