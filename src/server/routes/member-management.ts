@@ -1,6 +1,10 @@
 import { operation, receiptSnapshot, withOperation } from './operation-receipt';
 import { z } from 'zod';
-import { memberInput, type MemberInput } from '../../shared/member-input';
+import {
+  memberInput,
+  memberPatch,
+  type MemberInput,
+} from '../../shared/member-input';
 import { operatorName } from '../security/answer-policy';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
@@ -77,7 +81,7 @@ export const manageMembers =
       values = result.members;
       if (parsed.data.preview) return success(c, { members: values });
     } else if (mode === 'edit') {
-      const changes = memberInput.partial().safeParse(body);
+      const changes = memberPatch.safeParse(body);
       if (
         !changes.success ||
         Object.keys(changes.data).length === 0 ||

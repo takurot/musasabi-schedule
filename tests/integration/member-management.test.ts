@@ -380,3 +380,32 @@ it('counts only selected, visible and unanswered children for the month', async 
     },
   });
 });
+
+it('partial member edits keep inactive and withdrawn status; empty edits write no audit', async () => {
+  for (const status of ['inactive', 'withdrawn']) {
+    const response = await call('POST', '/api/members', {
+      lastName: '架空',
+      firstName: status,
+      grade: 3,
+      status,
+    });
+    expect(response.status).toBe(200);
+    const {
+      data: { id },
+    } = await response.json<{ data: { id: string } }>();
+    const path = `/api/members/${id}`;
+    expect((await call('PATCH', path, { lastName: '訂正' })).status).toBe(200);
+    expect(
+      await env.DB.prepare('SELECT last_name,status FROM members WHERE id=?')
+        .bind(id)
+        .first(),
+    ).toEqual({ last_name: '訂正', status });
+    const audit = () =>
+      env.DB.prepare('SELECT COUNT(*) AS n FROM audit_logs WHERE entity_id=?')
+        .bind(id)
+        .first('n');
+    const before = await audit();
+    expect((await call('PATCH', path, {})).status).toBe(400);
+    expect(await audit()).toBe(before);
+  }
+});

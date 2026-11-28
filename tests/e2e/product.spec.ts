@@ -162,3 +162,48 @@ for (const colorScheme of ['light', 'dark'] as const) {
     }
   });
 }
+
+test('B1 foreground verification conceals a draft, then restores the same editor', async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto('/admin/events/new');
+  const draft = page.getByLabel('予定名');
+  await draft.fill('架空の未保存予定');
+  let release!: () => void;
+  const responseGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let intercepted!: () => void;
+  const requested = new Promise<void>((resolve) => {
+    intercepted = resolve;
+  });
+  await page.route('**/api/me', async (route) => {
+    intercepted();
+    await responseGate;
+    await route.continue();
+  });
+  try {
+    // Chromium automation can keep all tabs visible; trigger the app's foreground boundary explicitly.
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange')),
+    );
+    await requested;
+    await expect(draft).toBeHidden();
+  } finally {
+    release();
+  }
+  await expect(draft).toBeVisible();
+  await expect(draft).toHaveValue('架空の未保存予定');
+  await page.unroute('**/api/me');
+  await page.route('**/api/me', (route) =>
+    route.fulfill({ status: 503, body: 'unavailable' }),
+  );
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange')),
+  );
+  await expect(
+    page.getByRole('heading', { name: 'ログイン状態を確認できません' }),
+  ).toBeVisible();
+  await expect(draft).toHaveCount(0);
+});
