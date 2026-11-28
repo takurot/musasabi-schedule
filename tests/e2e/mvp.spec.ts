@@ -74,12 +74,24 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const name = colorScheme === 'light' ? '架空 選手02' : '架空 選手03';
     const endpoint = `/api/events/demo-event-01/participants/${id}`;
     let patches = 0;
+    let committedVersion: number | undefined;
     await page.route(`**${endpoint}`, async (route) => {
       patches++;
       const committed = await route.fetch();
-      expect(committed.status()).toBe(200);
+      if (committed.ok())
+        committedVersion = (await committed.json()).data.version;
       await route.abort();
     });
+    const participantsPath = '/api/events/demo-event-01/participants';
+    const summaryPath = '/api/events/demo-event-01/summary';
+    const initialParticipants = await (
+      await page.request.get(participantsPath)
+    ).json();
+    const initial = initialParticipants.data.participants.find(
+      (item: { memberId: string }) => item.memberId === id,
+    );
+    const initialSummary = (await (await page.request.get(summaryPath)).json())
+      .data;
     await page.goto('/events/demo-event-01');
     const row = page
       .getByRole('listitem')
@@ -99,8 +111,27 @@ for (const colorScheme of ['light', 'dark'] as const) {
       row.getByRole('button', { name: '最新値を再取得' }),
     ).toBeDisabled();
     await context.setOffline(false);
+    const readback = page.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname === participantsPath &&
+        r.request().method() === 'GET',
+    );
     await row.getByRole('button', { name: '最新値を再取得' }).click();
     await expect(row.getByLabel('出欠')).toHaveValue('present');
+    const recovered = (await (await readback).json()).data.participants.find(
+      (item: { memberId: string }) => item.memberId === id,
+    );
+    expect(committedVersion).toBe(initial.version + 1);
+    expect(recovered).toMatchObject({
+      version: committedVersion,
+      attendance: 'present',
+    });
+    await expect(page.locator('#summary dd').nth(0)).toHaveText(
+      String(initialSummary.present + 1),
+    );
+    await expect(page.locator('#summary dd').nth(2)).toHaveText(
+      String(initialSummary.unanswered - 1),
+    );
     await expect(
       row.getByText('最新値を取得しました。内容を確認してください'),
     ).toBeVisible();
@@ -210,6 +241,10 @@ async function assertRenderedContrast(
     const [a, b] = [luminance(foreground), luminance(bg)].sort((x, y) => y - x);
     return (a + 0.05) / (b + 0.05);
   });
+  test.info().annotations.push({
+    type: 'WCAG contrast',
+    description: `${name}: ${ratio}`,
+  });
   expect(ratio, name).toBeGreaterThanOrEqual(4.5);
 }
 
@@ -232,6 +267,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
         'schedule heading',
       );
       const tab = page.getByRole('button', { name: '一覧' });
+      await assertRenderedContrast(
+        page.getByRole('link', { name: '予定', exact: true }),
+        'active navigation: accent/surface',
+      );
+      await assertRenderedContrast(
+        page.getByRole('link', { name: '回答', exact: true }),
+        'inactive navigation: text/surface',
+      );
       await assertRenderedContrast(tab, 'primary button');
       await tab.hover();
       await assertRenderedContrast(tab, 'primary button hover');
@@ -244,7 +287,17 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.keyboard.press('Tab');
       await day.focus();
       await expect(day).toBeFocused();
+      expect(
+        await day.evaluate((element) => element.matches(':focus-visible')),
+      ).toBe(true);
       await assertRenderedContrast(day, 'calendar link focus');
+      await assertRenderedContrast(
+        page
+          .getByRole('list', { name: '月間カレンダー' })
+          .getByRole('listitem')
+          .first(),
+        'weekday: secondary/background',
+      );
       await page.goto('/events/demo-event-11');
       await assertRenderedContrast(page.getByText('⦸ 中止'), 'cancelled alert');
       await assertRenderedContrast(
@@ -282,3 +335,21 @@ for (const colorScheme of ['light', 'dark'] as const) {
     }
   });
 }
+
+test('F3/F4 built preview serves hashed assets and follows OS theme changes without reloading', async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/events/demo-event-11');
+  await expect(
+    page.locator('script[type="module"][src^="/assets/"]'),
+  ).toHaveCount(1);
+  const alert = page.getByText('⦸ 中止', { exact: true });
+  await expect(alert).toHaveCSS('color', 'rgb(198, 40, 40)');
+  await assertRenderedContrast(alert, 'system light cancellation');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(alert).toHaveCSS('color', 'rgb(255, 69, 58)');
+  await assertRenderedContrast(alert, 'system dark cancellation');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(alert).toHaveCSS('color', 'rgb(198, 40, 40)');
+});

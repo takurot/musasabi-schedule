@@ -394,3 +394,87 @@ it.each(['not found', 'malformed success', 'skipped version'])(
     expect(requests).toBe(1);
   },
 );
+
+it.each([
+  '/schedule/2026-13-45',
+  '/schedule/2026-02-29',
+  '/schedule/2026-04-31',
+  '/schedule/2026-2-01',
+  '/schedule/not-a-date',
+  '/schedule/',
+])(
+  'F5 invalid route %s has a clear return link and makes no request',
+  async (path) => {
+    const fetcher = vi.fn(async () => ok({ month: '2026-12', events: [] }));
+    vi.stubGlobal('fetch', fetcher);
+    await mount(path);
+    expect(host.querySelector('h1')?.textContent).toBe(
+      '日付が正しくありません',
+    );
+    expect(
+      host.querySelector('a[href="/"]:not([aria-current])')?.textContent,
+    ).toBe('月間予定に戻る');
+    expect(host.textContent).not.toContain('再試行');
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['/schedule/2028-02-29', '/schedule/2026-12-06'])(
+  'F5 valid %s still loads its month',
+  async (path) => {
+    const month = path.slice(10, 17);
+    const fetcher = vi.fn(async () => ok({ month, events: [] }));
+    vi.stubGlobal('fetch', fetcher);
+    await mount(path);
+    expect(fetcher).toHaveBeenCalledWith(
+      `/api/events?month=${month}`,
+      expect.anything(),
+    );
+    expect(host.textContent).toContain('対象の予定はありません');
+    expect(host.textContent).not.toContain('日付が正しくありません');
+  },
+);
+
+it('F4 a late old month response cannot replace the selected month', async () => {
+  vi.setSystemTime(new Date('2026-11-30T15:30:00Z'));
+  let finishOld!: (response: Response) => void;
+  const old = new Promise<Response>((resolve) => {
+    finishOld = resolve;
+  });
+  const fetcher = vi.fn(async (url: string) =>
+    url.endsWith('2026-12')
+      ? old
+      : ok({
+          month: '2027-01',
+          events: [
+            {
+              ...evt,
+              eventDate: '2027-01-06',
+              title: '翌月の予定',
+              present: 0,
+              absent: 0,
+              unanswered: 2,
+            },
+          ],
+        }),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  await mount('/');
+  await click('翌月');
+  expect(host.textContent).toContain('2027年1月');
+  expect(host.textContent).toContain('翌月の予定');
+  await act(async () => {
+    finishOld(
+      ok({
+        month: '2026-12',
+        events: [
+          { ...evt, title: '古い応答', present: 0, absent: 0, unanswered: 2 },
+        ],
+      }),
+    );
+    await settle();
+  });
+  expect(host.textContent).toContain('2027年1月');
+  expect(host.textContent).toContain('翌月の予定');
+  expect(host.textContent).not.toContain('古い応答');
+});

@@ -205,7 +205,7 @@ it('MVP-PATCH/ORIGIN classifies invalid requests, cross-team/excluded rows, and 
   for (const invalid of [
     { version: null, attendance: 'absent' },
     { version: 1, attendance: null },
-    { version: 1, carpool: 'required' },
+
     { version: 1, lunchType: '1' },
     { version: 1, lunchType: 2.5 },
   ])
@@ -456,4 +456,40 @@ it('MVP-TENANT treats a real second-team answer and missing resources identicall
   expect(await denied.json()).toEqual(await absent.json());
   expect(await row()).toEqual(before);
   expect(await own()).toEqual(ownBefore);
+});
+
+it('F2/F4 rejects missing version, invalid explicit options for nonattendance, and updates under a deleted parent', async () => {
+  const participant = () =>
+    env.DB.prepare(
+      'SELECT * FROM event_participants WHERE event_id=? AND member_id=?',
+    )
+      .bind('demo-event-01', 'demo-member-01')
+      .first();
+  const initial = await participant();
+  const initialSummary = await read(`${event}/summary`);
+  const rejected = await patch({ attendance: 'present' });
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toMatchObject({
+    error: { code: 'INVALID_REQUEST' },
+  });
+  for (const value of [
+    { attendance: 'absent', carpool: 'required' },
+    { attendance: 'unanswered', lunchType: 2 },
+  ]) {
+    const response = await patch({ version: 1, ...value });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'VALIDATION_ERROR' },
+    });
+  }
+  expect(await participant()).toEqual(initial);
+  expect(await read(`${event}/summary`)).toEqual(initialSummary);
+  await env.DB.prepare('UPDATE events SET deleted_at=? WHERE id=?')
+    .bind('2026-11-01T00:00:00Z', 'demo-event-01')
+    .run();
+  const response = await patch({ version: 1, attendance: 'present' });
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual(await read('/api/events/not-present'));
+  expect(await participant()).toEqual(initial);
+  expect((await get(`${event}/summary`)).status).toBe(404);
 });

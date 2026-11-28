@@ -6,6 +6,15 @@ const jst = new Intl.DateTimeFormat('sv-SE', {
 });
 export const currentMonth = (now = new Date()) => jst.format(now).slice(0, 7);
 export const validMonth = (value: string) => monthPattern.test(value);
+export function validScheduleDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !validMonth(value.slice(0, 7)))
+    return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return (
+    Number.isFinite(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+}
 export function moveMonth(month: string, delta: number) {
   const [year, m] = month.split('-').map(Number);
   const absolute = year * 12 + m - 1 + delta;

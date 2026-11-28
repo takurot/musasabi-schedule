@@ -22,7 +22,7 @@ export default defineConfig({
   },
   webServer: {
     env: { MUSASABI_LOCAL_STATE: state },
-    command: `npm run db:migrate:local -- --persist-to ${state} && npm run db:seed:local -- --persist-to ${state} && npm run dev -- --port 4173 --strictPort`,
+    command: `npm run db:migrate:local -- --persist-to ${state} && npm run db:seed:local -- --persist-to ${state} && npm run dev:preview -- --port 4173 --strictPort`,
     url: 'http://127.0.0.1:4173/api/health',
     reuseExistingServer: false,
     timeout: 60000,

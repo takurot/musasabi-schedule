@@ -6,12 +6,17 @@ import { musasabiTheme } from './styles/musasabi.js';
 import { Dashboard } from './pages/Dashboard';
 import { Event } from './pages/Event';
 import { readMode, rememberMode, Settings } from './pages/Settings';
+import { validScheduleDate } from '../shared/jst';
 
 export function App() {
   const [mode, setMode] = useState(readMode);
   const path = location.pathname;
   const match = /^\/events\/([A-Za-z0-9_-]+)$/.exec(path);
-  const day = /^\/schedule\/(\d{4}-\d{2}-\d{2})$/.exec(path);
+  const schedulePrefix = '/schedule/';
+  const day = path.startsWith(schedulePrefix)
+    ? path.slice(schedulePrefix.length)
+    : undefined;
+  const invalidDate = day !== undefined && !validScheduleDate(day);
   const summaryOnly =
     new URLSearchParams(location.search).get('view') === 'summary';
   const nav = [
@@ -72,8 +77,15 @@ export function App() {
                 月間予定を開く
               </a>
             </>
+          ) : invalidDate ? (
+            <section>
+              <Heading level={1}>日付が正しくありません</Heading>
+              <a href="/" className="flex min-h-tap items-center text-accent">
+                月間予定に戻る
+              </a>
+            </section>
           ) : (
-            <Dashboard date={day?.[1]} />
+            <Dashboard date={day} />
           )}
         </section>
       </section>
