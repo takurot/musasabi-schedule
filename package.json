@@ -1,0 +1,67 @@
+{
+  "name": "musasabi-schedule",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.13.1",
+    "npm": "11.8.0"
+  },
+  "packageManager": "npm@11.8.0",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:seed:local": "wrangler d1 execute DB --local --file scripts/seed.sql",
+    "theme:build": "astryx theme build src/client/styles/theme.ts",
+    "theme:check": "astryx theme build src/client/styles/theme.ts --check",
+    "dev:preview": "vite preview --host 127.0.0.1",
+    "policy:check": "node scripts/check-ui.mjs"
+  },
+  "dependencies": {
+    "hono": "4.13.23",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7",
+    "@astryxdesign/core": "0.7.17",
+    "@stylexjs/stylex": "0.19.2",
+    "@fontsource/inter": "5.3.0",
+    "@fontsource/noto-sans-jp": "5.3.1",
+    "@fontsource/jetbrains-mono": "5.3.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "1.70.2",
+    "wrangler": "4.169.0",
+    "vite": "7.3.8",
+    "@vitejs/plugin-react": "5.2.0",
+    "vitest": "4.1.12",
+    "@vitest/coverage-istanbul": "4.1.12",
+    "@astryxdesign/cli": "0.7.17",
+    "@tailwindcss/vite": "4.3.5",
+    "tailwindcss": "4.3.5",
+    "@playwright/test": "1.65.1",
+    "typescript": "5.9.3",
+    "prettier": "3.10.1",
+    "eslint": "10.16.0",
+    "typescript-eslint": "8.74.0",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "drizzle-kit": "0.31.11",
+    "@cloudflare/vitest-plugin": "1.10.0",
+    "jsdom": "28.1.0"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "0.25.12"
+    }
+  }
+}

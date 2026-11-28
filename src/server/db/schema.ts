@@ -1,0 +1,211 @@
+import { sql } from 'drizzle-orm';
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  unique,
+} from 'drizzle-orm/sqlite-core';
+
+const timestamp = (name: string) =>
+  text(name)
+    .notNull()
+    .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`);
+const teamId = () =>
+  text('team_id')
+    .notNull()
+    .references(() => teams.id);
+const flag = (name: string) =>
+  integer(name, { mode: 'boolean' }).notNull().default(true);
+export const attendanceValues = ['unanswered', 'present', 'absent'] as const;
+export const carpoolValues = [
+  'unanswered',
+  'required',
+  'not_required',
+] as const;
+
+export const teams = sqliteTable('teams', {
+  id: text().primaryKey().notNull(),
+  name: text().notNull(),
+  createdAt: text('created_at')
+    .notNull()
+    .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`),
+});
+export const members = sqliteTable(
+  'members',
+  {
+    id: text().primaryKey().notNull(),
+    teamId: teamId(),
+    lastName: text('last_name').notNull(),
+    firstName: text('first_name').notNull(),
+    furigana: text(),
+    grade: integer().notNull(),
+    groupName: text('group_name'),
+    status: text({ enum: ['active', 'inactive', 'withdrawn', 'graduated'] })
+      .notNull()
+      .default('active'),
+  },
+  (t) => [
+    unique('members_team_id').on(t.teamId, t.id),
+    check(
+      'members_grade',
+      sql`typeof(${t.grade}) = 'integer' AND ${t.grade} BETWEEN 1 AND 6`,
+    ),
+    check(
+      'members_status',
+      sql`${t.status} IN ('active','inactive','withdrawn','graduated')`,
+    ),
+  ],
+);
+export const events = sqliteTable(
+  'events',
+  {
+    id: text().primaryKey().notNull(),
+    teamId: teamId(),
+    title: text().notNull(),
+    eventType: text('event_type').notNull(),
+    eventDate: text('event_date').notNull(),
+    meetingTime: text('meeting_time'),
+    startTime: text('start_time'),
+    endTime: text('end_time'),
+    location: text(),
+    mapUrl: text('map_url'),
+    opponent: text(),
+    description: text(),
+    responseDeadline: text('response_deadline'),
+    carpoolEnabled: flag('carpool_enabled'),
+    lunchEnabled: flag('lunch_enabled'),
+    targetType: text('target_type', {
+      enum: ['all', 'grades', 'groups', 'members'],
+    })
+      .notNull()
+      .default('all'),
+    targetFilter: text('target_filter', { mode: 'json' }).$type<
+      string[] | number[]
+    >(),
+    status: text({ enum: ['scheduled', 'cancelled'] })
+      .notNull()
+      .default('scheduled'),
+    createdBy: text('created_by').notNull().default('seed'),
+    createdAt: timestamp('created_at'),
+    updatedAt: timestamp('updated_at'),
+    deletedAt: text('deleted_at'),
+  },
+  (t) => [
+    unique('events_team_id').on(t.teamId, t.id),
+    index('events_team_date').on(t.teamId, t.eventDate),
+    index('events_team_deleted').on(t.teamId, t.deletedAt),
+    check(
+      'events_date',
+      sql`${t.eventDate} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`,
+    ),
+    ...[t.meetingTime, t.startTime, t.endTime].map((c) =>
+      check(`events_${c.name}`, sql`${c} GLOB '[0-9][0-9]:[0-9][0-9]'`),
+    ),
+    check(
+      'events_deadline',
+      sql`${t.responseDeadline} GLOB '????-??-??T??:??:??*Z' AND julianday(${t.responseDeadline}) IS NOT NULL OR ${t.responseDeadline} IS NULL`,
+    ),
+    check(
+      'events_flags',
+      sql`${t.carpoolEnabled} IN (0,1) AND ${t.lunchEnabled} IN (0,1)`,
+    ),
+    check('events_status', sql`${t.status} IN ('scheduled','cancelled')`),
+    check(
+      'events_target_type',
+      sql`${t.targetType} IN ('all','grades','groups','members')`,
+    ),
+  ],
+);
+export const eventParticipants = sqliteTable(
+  'event_participants',
+  {
+    teamId: teamId(),
+    eventId: text('event_id').notNull(),
+    memberId: text('member_id').notNull(),
+    attendance: text({ enum: attendanceValues })
+      .notNull()
+      .default('unanswered'),
+    carpool: text({ enum: carpoolValues }).notNull().default('unanswered'),
+    lunchType: integer('lunch_type').notNull().default(0),
+    version: integer().notNull().default(1),
+    excludedAt: text('excluded_at'),
+    updatedByName: text('updated_by_name'),
+    updatedByRole: text('updated_by_role', { enum: ['admin', 'general'] }),
+    updatedAt: text('updated_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.eventId, t.memberId] }),
+    foreignKey({
+      columns: [t.teamId, t.eventId],
+      foreignColumns: [events.teamId, events.id],
+    }),
+    foreignKey({
+      columns: [t.teamId, t.memberId],
+      foreignColumns: [members.teamId, members.id],
+    }),
+    index('participants_attendance').on(t.teamId, t.eventId, t.attendance),
+    index('participants_carpool').on(t.teamId, t.eventId, t.carpool),
+    index('participants_lunch').on(t.teamId, t.eventId, t.lunchType),
+    index('participants_member').on(t.teamId, t.memberId),
+    check(
+      'participants_attendance_check',
+      sql`${t.attendance} IN ('unanswered','present','absent')`,
+    ),
+    check(
+      'participants_carpool_check',
+      sql`${t.carpool} IN ('unanswered','required','not_required')`,
+    ),
+    check(
+      'participants_lunch_check',
+      sql`typeof(${t.lunchType}) = 'integer' AND ${t.lunchType} BETWEEN 0 AND 5`,
+    ),
+    check(
+      'participants_version',
+      sql`typeof(${t.version}) = 'integer' AND ${t.version} BETWEEN 1 AND 9007199254740991`,
+    ),
+    check('participants_role', sql`${t.updatedByRole} IN ('admin','general')`),
+    check(
+      'participants_initial_options',
+      sql`${t.attendance} = 'present' OR (${t.carpool} = 'unanswered' AND ${t.lunchType} = 0)`,
+    ),
+  ],
+);
+export const lunchMenus = sqliteTable(
+  'lunch_menus',
+  {
+    teamId: teamId(),
+    menuNumber: integer('menu_number').notNull(),
+    name: text(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.teamId, t.menuNumber] }),
+    check(
+      'lunch_menus_number',
+      sql`typeof(${t.menuNumber}) = 'integer' AND ${t.menuNumber} BETWEEN 1 AND 5`,
+    ),
+  ],
+);
+export const eventLunchMenus = sqliteTable(
+  'event_lunch_menus',
+  {
+    teamId: teamId(),
+    eventId: text('event_id').notNull(),
+    menuNumber: integer('menu_number').notNull(),
+    name: text(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.eventId, t.menuNumber] }),
+    foreignKey({
+      columns: [t.teamId, t.eventId],
+      foreignColumns: [events.teamId, events.id],
+    }),
+    foreignKey({
+      columns: [t.teamId, t.menuNumber],
+      foreignColumns: [lunchMenus.teamId, lunchMenus.menuNumber],
+    }),
+  ],
+);

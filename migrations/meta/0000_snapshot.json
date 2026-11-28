@@ -1,0 +1,744 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "503b3a14-3f94-4164-900d-b1e09483fdae",
+  "prevId": "00000000-0000-0000-0000-000000000000",
+  "tables": {
+    "event_lunch_menus": {
+      "name": "event_lunch_menus",
+      "columns": {
+        "team_id": {
+          "name": "team_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "menu_number": {
+          "name": "menu_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "event_lunch_menus_team_id_teams_id_fk": {
+          "name": "event_lunch_menus_team_id_teams_id_fk",
+          "tableFrom": "event_lunch_menus",
+          "tableTo": "teams",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "event_lunch_menus_team_id_event_id_events_team_id_id_fk": {
+          "name": "event_lunch_menus_team_id_event_id_events_team_id_id_fk",
+          "tableFrom": "event_lunch_menus",
+          "tableTo": "events",
+          "columnsFrom": [
+            "team_id",
+            "event_id"
+          ],
+          "columnsTo": [
+            "team_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "event_lunch_menus_team_id_menu_number_lunch_menus_team_id_menu_number_fk": {
+          "name": "event_lunch_menus_team_id_menu_number_lunch_menus_team_id_menu_number_fk",
+          "tableFrom": "event_lunch_menus",
+          "tableTo": "lunch_menus",
+          "columnsFrom": [
+            "team_id",
+            "menu_number"
+          ],
+          "columnsTo": [
+            "team_id",
+            "menu_number"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "event_lunch_menus_event_id_menu_number_pk": {
+          "columns": [
+            "event_id",
+            "menu_number"
+          ],
+          "name": "event_lunch_menus_event_id_menu_number_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "event_participants": {
+      "name": "event_participants",
+      "columns": {
+        "team_id": {
+          "name": "team_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "member_id": {
+          "name": "member_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "attendance": {
+          "name": "attendance",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'unanswered'"
+        },
+        "carpool": {
+          "name": "carpool",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'unanswered'"
+        },
+        "lunch_type": {
+          "name": "lunch_type",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "excluded_at": {
+          "name": "excluded_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_by_name": {
+          "name": "updated_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_by_role": {
+          "name": "updated_by_role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "participants_attendance": {
+          "name": "participants_attendance",
+          "columns": [
+            "team_id",
+            "event_id",
+            "attendance"
+          ],
+          "isUnique": false
+        },
+        "participants_carpool": {
+          "name": "participants_carpool",
+          "columns": [
+            "team_id",
+            "event_id",
+            "carpool"
+          ],
+          "isUnique": false
+        },
+        "participants_lunch": {
+          "name": "participants_lunch",
+          "columns": [
+            "team_id",
+            "event_id",
+            "lunch_type"
+          ],
+          "isUnique": false
+        },
+        "participants_member": {
+          "name": "participants_member",
+          "columns": [
+            "team_id",
+            "member_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "event_participants_team_id_teams_id_fk": {
+          "name": "event_participants_team_id_teams_id_fk",
+          "tableFrom": "event_participants",
+          "tableTo": "teams",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "event_participants_team_id_event_id_events_team_id_id_fk": {
+          "name": "event_participants_team_id_event_id_events_team_id_id_fk",
+          "tableFrom": "event_participants",
+          "tableTo": "events",
+          "columnsFrom": [
+            "team_id",
+            "event_id"
+          ],
+          "columnsTo": [
+            "team_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "event_participants_team_id_member_id_members_team_id_id_fk": {
+          "name": "event_participants_team_id_member_id_members_team_id_id_fk",
+          "tableFrom": "event_participants",
+          "tableTo": "members",
+          "columnsFrom": [
+            "team_id",
+            "member_id"
+          ],
+          "columnsTo": [
+            "team_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "event_participants_event_id_member_id_pk": {
+          "columns": [
+            "event_id",
+            "member_id"
+          ],
+          "name": "event_participants_event_id_member_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "participants_attendance_check": {
+          "name": "participants_attendance_check",
+          "value": "\"event_participants\".\"attendance\" IN ('unanswered','present','absent')"
+        },
+        "participants_carpool_check": {
+          "name": "participants_carpool_check",
+          "value": "\"event_participants\".\"carpool\" IN ('unanswered','required','not_required')"
+        },
+        "participants_lunch_check": {
+          "name": "participants_lunch_check",
+          "value": "typeof(\"event_participants\".\"lunch_type\") = 'integer' AND \"event_participants\".\"lunch_type\" BETWEEN 0 AND 5"
+        },
+        "participants_version": {
+          "name": "participants_version",
+          "value": "typeof(\"event_participants\".\"version\") = 'integer' AND \"event_participants\".\"version\" BETWEEN 1 AND 9007199254740991"
+        },
+        "participants_role": {
+          "name": "participants_role",
+          "value": "\"event_participants\".\"updated_by_role\" IN ('admin','general')"
+        },
+        "participants_initial_options": {
+          "name": "participants_initial_options",
+          "value": "\"event_participants\".\"attendance\" = 'present' OR (\"event_participants\".\"carpool\" = 'unanswered' AND \"event_participants\".\"lunch_type\" = 0)"
+        }
+      }
+    },
+    "events": {
+      "name": "events",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_date": {
+          "name": "event_date",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "meeting_time": {
+          "name": "meeting_time",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "start_time": {
+          "name": "start_time",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "end_time": {
+          "name": "end_time",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "location": {
+          "name": "location",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "map_url": {
+          "name": "map_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "opponent": {
+          "name": "opponent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "response_deadline": {
+          "name": "response_deadline",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "carpool_enabled": {
+          "name": "carpool_enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "lunch_enabled": {
+          "name": "lunch_enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "target_type": {
+          "name": "target_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'all'"
+        },
+        "target_filter": {
+          "name": "target_filter",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'scheduled'"
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'seed'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "events_team_date": {
+          "name": "events_team_date",
+          "columns": [
+            "team_id",
+            "event_date"
+          ],
+          "isUnique": false
+        },
+        "events_team_deleted": {
+          "name": "events_team_deleted",
+          "columns": [
+            "team_id",
+            "deleted_at"
+          ],
+          "isUnique": false
+        },
+        "events_team_id": {
+          "name": "events_team_id",
+          "columns": [
+            "team_id",
+            "id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "events_team_id_teams_id_fk": {
+          "name": "events_team_id_teams_id_fk",
+          "tableFrom": "events",
+          "tableTo": "teams",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "events_date": {
+          "name": "events_date",
+          "value": "\"events\".\"event_date\" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
+        },
+        "events_meeting_time": {
+          "name": "events_meeting_time",
+          "value": "\"events\".\"meeting_time\" GLOB '[0-9][0-9]:[0-9][0-9]'"
+        },
+        "events_start_time": {
+          "name": "events_start_time",
+          "value": "\"events\".\"start_time\" GLOB '[0-9][0-9]:[0-9][0-9]'"
+        },
+        "events_end_time": {
+          "name": "events_end_time",
+          "value": "\"events\".\"end_time\" GLOB '[0-9][0-9]:[0-9][0-9]'"
+        },
+        "events_deadline": {
+          "name": "events_deadline",
+          "value": "\"events\".\"response_deadline\" GLOB '????-??-??T??:??:??*Z' AND julianday(\"events\".\"response_deadline\") IS NOT NULL OR \"events\".\"response_deadline\" IS NULL"
+        },
+        "events_flags": {
+          "name": "events_flags",
+          "value": "\"events\".\"carpool_enabled\" IN (0,1) AND \"events\".\"lunch_enabled\" IN (0,1)"
+        },
+        "events_status": {
+          "name": "events_status",
+          "value": "\"events\".\"status\" IN ('scheduled','cancelled')"
+        },
+        "events_target_type": {
+          "name": "events_target_type",
+          "value": "\"events\".\"target_type\" IN ('all','grades','groups','members')"
+        }
+      }
+    },
+    "lunch_menus": {
+      "name": "lunch_menus",
+      "columns": {
+        "team_id": {
+          "name": "team_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "menu_number": {
+          "name": "menu_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lunch_menus_team_id_teams_id_fk": {
+          "name": "lunch_menus_team_id_teams_id_fk",
+          "tableFrom": "lunch_menus",
+          "tableTo": "teams",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lunch_menus_team_id_menu_number_pk": {
+          "columns": [
+            "team_id",
+            "menu_number"
+          ],
+          "name": "lunch_menus_team_id_menu_number_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "lunch_menus_number": {
+          "name": "lunch_menus_number",
+          "value": "typeof(\"lunch_menus\".\"menu_number\") = 'integer' AND \"lunch_menus\".\"menu_number\" BETWEEN 1 AND 5"
+        }
+      }
+    },
+    "members": {
+      "name": "members",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "last_name": {
+          "name": "last_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "first_name": {
+          "name": "first_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "furigana": {
+          "name": "furigana",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "grade": {
+          "name": "grade",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "group_name": {
+          "name": "group_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'active'"
+        }
+      },
+      "indexes": {
+        "members_team_id": {
+          "name": "members_team_id",
+          "columns": [
+            "team_id",
+            "id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "members_team_id_teams_id_fk": {
+          "name": "members_team_id_teams_id_fk",
+          "tableFrom": "members",
+          "tableTo": "teams",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "members_grade": {
+          "name": "members_grade",
+          "value": "typeof(\"members\".\"grade\") = 'integer' AND \"members\".\"grade\" BETWEEN 1 AND 6"
+        },
+        "members_status": {
+          "name": "members_status",
+          "value": "\"members\".\"status\" IN ('active','inactive','withdrawn','graduated')"
+        }
+      }
+    },
+    "teams": {
+      "name": "teams",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    }
+  },
+  "views": {},
+  "enums": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "indexes": {}
+  }
+}
