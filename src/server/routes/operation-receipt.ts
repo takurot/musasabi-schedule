@@ -13,12 +13,15 @@ const resultSchema = z.object({
   operationDigest: z.string(),
   result: z.object({ id: z.string().optional(), count: z.number().optional() }),
 });
-const receiptAt = async (c: Ctx, id: string) => {
+const receiptAt = async (c: Ctx, operationKey: string) => {
   const actor = c.get('principal');
+  // A v0.2 development receipt stored in id remains readable, never a write marker.
   const json = await c.env.DB.prepare(
-    'SELECT after_json FROM audit_logs WHERE id=? AND team_id=? AND login_id=?',
+    `SELECT after_json FROM audit_logs WHERE team_id=? AND login_id=?
+     AND (operation_key=? OR (operation_key IS NULL AND id=?))
+     ORDER BY operation_key IS NULL LIMIT 1`,
   )
-    .bind(id, actor.teamId, actor.loginId)
+    .bind(actor.teamId, actor.loginId, operationKey, operationKey)
     .first<string>('after_json');
   if (!json) return null;
   const parsed = resultSchema.safeParse(JSON.parse(json));
@@ -27,23 +30,24 @@ const receiptAt = async (c: Ctx, id: string) => {
 
 export async function operation(c: Ctx, input: unknown) {
   const key = c.req.header('X-Operation-Id');
-  if (!key) return { id: crypto.randomUUID(), fingerprint: null } as const;
+  const auditId = crypto.randomUUID();
+  if (!key) return { auditId, operationKey: null, fingerprint: null } as const;
   if (!validate.safeParse(key).success)
     return { error: failure(c, 'INVALID_REQUEST') } as const;
-  const id = await keyFor(c, key);
+  const operationKey = await keyFor(c, key);
   const fingerprint = await digest(
     JSON.stringify([c.req.method, c.req.path, input]),
   );
-  return { id, fingerprint } as const;
+  return { auditId, operationKey, fingerprint } as const;
 }
 
 export async function committedOperation(
   c: Ctx,
-  id: string,
+  operationKey: string | null,
   fingerprint: string | null,
 ) {
-  if (!fingerprint) return null;
-  const stored = await receiptAt(c, id);
+  if (!operationKey || !fingerprint) return null;
+  const stored = await receiptAt(c, operationKey);
   if (!stored) return null;
   return stored.operationDigest === fingerprint
     ? success(c, stored.result)
@@ -70,18 +74,18 @@ export function receiptSnapshot(
 
 export async function withOperation(
   c: Ctx,
-  id: string,
+  operationKey: string | null,
   fingerprint: string | null,
   run: () => Promise<Response>,
 ) {
-  const prior = await committedOperation(c, id, fingerprint);
+  const prior = await committedOperation(c, operationKey, fingerprint);
   if (prior) return prior;
   try {
     const response = await run();
     if (response.status !== 409) return response;
-    return (await committedOperation(c, id, fingerprint)) ?? response;
+    return (await committedOperation(c, operationKey, fingerprint)) ?? response;
   } catch (error) {
-    const committed = await committedOperation(c, id, fingerprint);
+    const committed = await committedOperation(c, operationKey, fingerprint);
     if (committed) return committed;
     throw error;
   }

@@ -64,8 +64,8 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
     return failure(c, 'VALIDATION_ERROR');
   const pending = await operation(c, parsed.data);
   if (pending.error) return pending.error;
-  const { id: receipt, fingerprint } = pending;
-  return withOperation(c, receipt, fingerprint, async () => {
+  const { auditId, operationKey, fingerprint } = pending;
+  return withOperation(c, operationKey, fingerprint, async () => {
     const previousEvent = JSON.parse(previous) as {
       targetType: string;
       targetFilter: (string | number)[] | null;
@@ -134,15 +134,15 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
         .bind(...scope, Number(targetChanged), targetFilter?.length ?? 0),
       db
         .prepare(
-          `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,created_at)
-       SELECT ?5,e.team_id,?6,?7,?11,'event',e.id,${auditedEvent},?8 FROM events e
+          `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,created_at,operation_key)
+       SELECT ?5,e.team_id,?6,?7,?11,'event',e.id,${auditedEvent},?8,?13 FROM events e
        WHERE e.team_id=?1 AND e.id=?4 AND e.deleted_at IS NULL AND (${rowJSON})=?9 AND (?12=0 OR ${exclusionState}=?10) AND ${currentSession}
        AND (?12=0 OR ((SELECT count(*) FROM members m WHERE ${eligible})<=500 AND (SELECT count(*) FROM event_participants WHERE team_id=?1 AND event_id=?4)<=500))
        AND (?12=0 OR ?2 != 'members' OR (SELECT count(*) FROM members m WHERE ${eligible})=?)`,
         )
         .bind(
           ...scope,
-          receipt,
+          auditId,
           actor.loginId,
           name ?? '（未設定）',
           at,
@@ -150,6 +150,7 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           exclusions ?? '[]',
           action,
           Number(targetChanged),
+          operationKey,
           ...identity,
           targetFilter?.length ?? 0,
         ),
@@ -164,13 +165,13 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           at,
           team,
           id,
-          receipt,
+          auditId,
         ),
       db
         .prepare(
           `SELECT CASE WHEN changes()!=1 AND ${marker} THEN json('invalid') END`,
         )
-        .bind(receipt),
+        .bind(auditId),
       ...(targetChanged
         ? [
             db
@@ -178,31 +179,31 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
                 `UPDATE event_participants SET excluded_at=?5 WHERE team_id=?1 AND event_id=?4 AND excluded_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM members m WHERE m.id=event_participants.member_id AND ${eligible}) AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?6)`,
               )
-              .bind(...scope, at, receipt),
+              .bind(...scope, at, auditId),
             db
               .prepare(
                 `UPDATE event_participants SET excluded_at=NULL WHERE team_id=?1 AND event_id=?4 AND excluded_at IS NOT NULL
       AND EXISTS (SELECT 1 FROM members m WHERE m.id=event_participants.member_id AND ${eligible}) AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?5)`,
               )
-              .bind(...scope, receipt),
+              .bind(...scope, auditId),
             db
               .prepare(
                 `INSERT INTO event_participants(team_id,event_id,member_id) SELECT m.team_id,?4,m.id FROM members m
       WHERE ${eligible} AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?5) AND NOT EXISTS(SELECT 1 FROM event_participants WHERE team_id=?1 AND event_id=?4 AND member_id=m.id)`,
               )
-              .bind(...scope, receipt),
+              .bind(...scope, auditId),
           ]
         : []),
       db
         .prepare(
           `UPDATE audit_logs SET after_json=(SELECT CASE WHEN ? IS NULL THEN ${auditedEvent} ELSE json_set(${auditedEvent},'$.operationDigest',?,'$.result',json_object('id',e.id)) END FROM events e WHERE e.team_id=? AND e.id=?) WHERE id=?`,
         )
-        .bind(fingerprint, fingerprint, team, id, receipt),
+        .bind(fingerprint, fingerprint, team, id, auditId),
       db
         .prepare(
           `SELECT CASE WHEN EXISTS(SELECT 1 FROM audit_logs WHERE id=? AND after_json IS NULL) THEN json('invalid') END`,
         )
-        .bind(receipt),
+        .bind(auditId),
     ]);
     if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
     if (!exists.results[0]?.found) return failure(c, 'NOT_FOUND');

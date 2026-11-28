@@ -13,6 +13,7 @@ const call = (
   path: string,
   body?: object,
   role: keyof typeof tokens = 'admin',
+  operationId?: string,
 ) =>
   app.request(
     origin + path,
@@ -22,6 +23,7 @@ const call = (
         Origin: origin,
         'Content-Type': 'application/json',
         Cookie: `__Host-musasabi=${tokens[role]}`,
+        ...(operationId ? { 'X-Operation-Id': operationId } : {}),
       },
       body: body && JSON.stringify(body),
     },
@@ -140,9 +142,23 @@ it('only explicitly adds active members to future matching events and leaves gra
     data: { confirmation, count },
   } = await pre.json<{ data: { confirmation: string; count: number } }>();
   expect(count).toBeGreaterThan(0);
+  const futureKey = crypto.randomUUID();
+  const commit = () =>
+    call('POST', addPath, { preview: false, confirmation }, 'admin', futureKey);
+  const result = await commit();
+  expect(result.status).toBe(200);
+  const saved = await result.json();
+  expect(await (await commit()).json()).toEqual(saved);
   expect(
-    (await call('POST', addPath, { preview: false, confirmation })).status,
-  ).toBe(200);
+    await (await call('GET', `/api/admin/operations/${futureKey}`)).json(),
+  ).toEqual(saved);
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) AS n FROM audit_logs WHERE action='future' AND entity_id=? AND operation_key IS NOT NULL",
+    )
+      .bind(id)
+      .first('n'),
+  ).toBe(1);
   expect(
     await env.DB.prepare(
       'SELECT count(*) AS n FROM event_participants WHERE member_id=?',
@@ -255,8 +271,14 @@ it('reads back an import receipt and rejects reuse with different data', async (
       },
       { ...env, API_RATE_LIMITER: { limit: async () => ({ success: true }) } },
     );
-  expect((await send(payload)).status).toBe(200);
-  expect((await send(payload)).status).toBe(200);
+  const results = await Promise.all([send(payload), send(payload)]);
+  expect(results.map((response) => response.status)).toEqual([200, 200]);
+  const audits = await env.DB.prepare(
+    "SELECT id,operation_key FROM audit_logs WHERE action='import' AND json_extract(after_json,'$.changes[0].firstName')='受領'",
+  ).all<{ id: string; operation_key: string }>();
+  expect(audits.results).toHaveLength(1);
+  expect(audits.results[0].id).toMatch(/^[a-f0-9-]{36}$/);
+  expect(audits.results[0].operation_key).toMatch(/^[a-f0-9]{64}$/);
   expect(
     (await send({ ...payload, csv: '姓,名,学年\n架空,異なる,2' })).status,
   ).toBe(409);
