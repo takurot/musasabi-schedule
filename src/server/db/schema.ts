@@ -44,6 +44,10 @@ export const members = sqliteTable(
     furigana: text(),
     grade: integer().notNull(),
     groupName: text('group_name'),
+    jerseyNumber: integer('jersey_number'),
+    joinedAt: text('joined_at'),
+    leftAt: text('left_at'),
+    displayOrder: integer('display_order'),
     status: text({ enum: ['active', 'inactive', 'withdrawn', 'graduated'] })
       .notNull()
       .default('active'),

@@ -15,6 +15,7 @@ import { Summary } from '../components/Summary';
 import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
+import { preferredRows, readDevice } from '../hooks/device-settings';
 import { eventKindLabels } from './Dashboard';
 
 const notFound = (error: unknown) =>
@@ -45,11 +46,13 @@ function Editor({
   rows,
   summary: initial,
   summaryOnly,
+  teamId,
 }: {
   event: EventDetail;
   rows: Participant[];
   summary: SummaryData;
   summaryOnly: boolean;
+  teamId?: string;
 }) {
   const [, render] = useState(0);
   const [summary, setSummary] = useState(initial);
@@ -125,12 +128,15 @@ function Editor({
     (queue) =>
       queue.state === 'uncertain' && !missing.includes(queue.row.memberId),
   );
-  const visible = visibleRows(
-    confirmed,
-    filters,
-    event.carpoolEnabled,
-    event.lunchEnabled,
-    (id) => queues.get(id)?.pinned ?? false,
+  const visible = preferredRows(
+    visibleRows(
+      confirmed,
+      filters,
+      event.carpoolEnabled,
+      event.lunchEnabled,
+      (id) => queues.get(id)?.pinned ?? false,
+    ),
+    readDevice(teamId),
   );
   return (
     <VStack gap={4}>
@@ -169,7 +175,9 @@ function Editor({
               JST
             </Text>
           )}
-          <Text>検証版では中止・終了・期限超過でも編集できます。</Text>
+          <Text>
+            中止・終了・期限超過の場合、管理ログインだけが回答を訂正できます。
+          </Text>
         </VStack>
       </Card>
       {!online && (
@@ -252,9 +260,11 @@ function Editor({
 export function Event({
   id,
   summaryOnly,
+  teamId,
 }: {
   id: string;
   summaryOnly: boolean;
+  teamId?: string;
 }) {
   const { data, failed, retry } = useResource(id, load);
   return (
@@ -266,7 +276,12 @@ export function Event({
             <Button label="再試行" onClick={retry} />
           </section>
         ) : data ? (
-          <Editor key={id} {...data} summaryOnly={summaryOnly} />
+          <Editor
+            key={id}
+            {...data}
+            summaryOnly={summaryOnly}
+            teamId={teamId}
+          />
         ) : (
           <p role="status">回答を読み込み中…</p>
         )}

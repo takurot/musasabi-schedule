@@ -47,15 +47,23 @@ export async function getMonth(
   team: string,
   month: string,
   now: number,
+  children: string[] = [],
 ) {
   const { results } = await db
     .prepare(
-      `SELECT ${projection},${countAttendance}
+      `SELECT ${projection},${countAttendance},COUNT(CASE WHEN p.attendance='unanswered' AND p.member_id IN(SELECT value FROM json_each(?)) THEN 1 END) AS myUnanswered
     FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
     WHERE ${visible} AND e.event_date >= ? AND e.event_date <= ? GROUP BY e.id ORDER BY e.event_date,e.start_time,e.id`,
     )
-    .bind(team, `${month}-01`, `${month}-31`)
-    .all<EventRow & { present: number; absent: number; unanswered: number }>();
+    .bind(JSON.stringify(children), team, `${month}-01`, `${month}-31`)
+    .all<
+      EventRow & {
+        present: number;
+        absent: number;
+        unanswered: number;
+        myUnanswered: number;
+      }
+    >();
   return { month, events: results.map((e) => describe(e, now)) };
 }
 export async function getEvent(
@@ -81,13 +89,15 @@ export async function getParticipants(
   if (!event) return null;
   const rows = await db
     .prepare(
-      `SELECT p.member_id AS memberId, m.last_name || ' ' || m.first_name AS name, m.furigana, m.grade,
+      `SELECT p.member_id AS memberId, CASE WHEN s.member_name_display='last_name' AND ?='general' THEN m.last_name ELSE m.last_name || ' ' || m.first_name END AS name,
+     CASE WHEN s.member_name_display='last_name' AND ?='general' THEN NULL ELSE m.furigana END AS furigana,m.grade,
     p.attendance,p.carpool,p.lunch_type AS lunchType,p.version,p.updated_at AS updatedAt, (${answerDenial('?', '?')}) IS NULL AS canEdit
     FROM events e JOIN event_participants p ON ${visibleParticipants}
     JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
+     LEFT JOIN team_settings s ON s.team_id=m.team_id
     WHERE ${visible} AND e.id=? ORDER BY p.member_id`,
     )
-    .bind(role, now, team, id)
+    .bind(role, role, role, now, team, id)
     .all<Omit<Participant, 'editable'> & { canEdit: 0 | 1 }>();
   return {
     eventId: id,

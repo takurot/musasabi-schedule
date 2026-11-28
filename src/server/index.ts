@@ -1,3 +1,4 @@
+import { readOperation } from './routes/operation-receipt';
 import { Hono } from 'hono';
 import { type AppEnv, type Ctx, success, failure } from './security/http';
 import { authenticate, cookieValue, tokenFrom } from './security/session';
@@ -18,6 +19,23 @@ import { operatorName } from './security/answer-policy';
 
 import { loginHandler, rateLimited, trustedClientIP } from './routes/login';
 import { passwordChange } from './routes/password-change';
+import {
+  createEvent,
+  deleteEvent,
+  eventEditData,
+} from './routes/event-management';
+import { editEvent } from './routes/event-edit';
+import { bulkMembers } from './routes/member-bulk';
+import {
+  auditList,
+  readSettings,
+  writeSettings,
+} from './routes/admin-settings';
+import {
+  listChildChoices,
+  listMembers,
+  manageMembers,
+} from './routes/member-management';
 
 function createApp({
   now = Date.now,
@@ -91,6 +109,25 @@ function createApp({
     await next();
   };
   events.use('*', protect);
+  events.post('/', createEvent(now));
+  events.delete('/:id', deleteEvent(now));
+  events.patch('/:id', editEvent(now));
+  app.get('/api/account/member-choices', protect, listChildChoices);
+  app.get('/api/members', protect, listMembers);
+  app.get('/api/admin/events/:id', protect, eventEditData);
+  app.post('/api/members', protect, manageMembers(now, 'create'));
+  app.post('/api/members/import', protect, manageMembers(now, 'import'));
+  app.post('/api/members/advance-grades', protect, bulkMembers(now, 'advance'));
+  app.post(
+    '/api/members/:id/future-events',
+    protect,
+    bulkMembers(now, 'future'),
+  );
+  app.patch('/api/members/:id', protect, manageMembers(now, 'edit'));
+  app.get('/api/admin/settings', protect, readSettings);
+  app.patch('/api/admin/settings', protect, writeSettings(now));
+  app.get('/api/admin/audit-logs', protect, auditList);
+  app.get('/api/admin/operations/:key', protect, readOperation);
   app.put('/api/admin/logins/:role/password', protect, passwordChange(now));
   app.get('/api/me', protect, (c) => {
     const { teamId, role } = c.get('principal');
@@ -107,9 +144,22 @@ function createApp({
     const months = c.req.queries('month');
     if (months?.length !== 1 || !validMonth(months[0]))
       return failure(c, 'INVALID_REQUEST');
+    const values = c.req.query('children');
+    const children = values?.split(',') ?? [];
+    if (
+      children.length > 50 ||
+      children.some((id) => !/^[-_A-Za-z0-9]{1,80}$/.test(id))
+    )
+      return failure(c, 'INVALID_REQUEST');
     return success(
       c,
-      await getMonth(c.env.DB, c.get('principal').teamId, months[0], now()),
+      await getMonth(
+        c.env.DB,
+        c.get('principal').teamId,
+        months[0],
+        now(),
+        children,
+      ),
     );
   });
   events.get('/:id', async (c) =>

@@ -50,10 +50,12 @@ const businessSnapshot = async () => {
       `SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE tbl_name IN (${baseTables.map(() => '?').join(',')}) ORDER BY name`,
     ).bind(...baseTables),
   );
-  return (await env.DB.batch(queries)).map(({ results }) => results);
+  return (await env.DB.batch<Record<string, unknown>>(queries)).map(
+    ({ results }) => results,
+  );
 };
 
-it('A0 upgrades populated 0000 without changing legacy schema, answers, exclusions, versions or authenticated reads of old data', async () => {
+it('upgrades populated 0000 preserving old business data and adding nullable member fields', async () => {
   const db = env.DB;
   await migrate(db, 'initial');
   await seed(db);
@@ -84,7 +86,25 @@ it('A0 upgrades populated 0000 without changing legacy schema, answers, exclusio
       await db.prepare(`SELECT count(*) AS total FROM ${table}`).first('total'),
     ).toBe(0);
   }
-  expect(await businessSnapshot()).toEqual(before);
+  const [teams, members, ...rest] = await businessSnapshot();
+  const [beforeTeams, beforeMembers, ...beforeRest] = before;
+  expect(teams).toEqual(beforeTeams);
+  expect(members).toEqual(
+    beforeMembers.map((member) => ({
+      ...member,
+      jersey_number: null,
+      joined_at: null,
+      left_at: null,
+      display_order: null,
+    })),
+  );
+  expect(rest.slice(0, -1)).toEqual(beforeRest.slice(0, -1));
+  const unchangedSchema = (rows: Record<string, unknown>[]) =>
+    rows.filter((row) => row.name !== 'members');
+  expect(unchangedSchema(rest.at(-1)!)).toEqual(
+    unchangedSchema(beforeRest.at(-1)!),
+  );
+  const migrated = await businessSnapshot();
   await db
     .prepare(
       "INSERT INTO team_logins(id,team_id,role,login_name,password_hash,salt,iterations) VALUES ('fixture-admin','team-musasabi-demo','admin','fixture-admin','fixture','fixture',100000)",
@@ -138,7 +158,7 @@ it('A0 upgrades populated 0000 without changing legacy schema, answers, exclusio
   };
   const stale = await save('demo-member-01', { ...update, version: 1 });
   expect(stale.status).toBe(409);
-  expect(await businessSnapshot()).toEqual(before);
+  expect(await businessSnapshot()).toEqual(migrated);
   const saved = await save('demo-member-01', { ...update, version: 2 });
   expect(saved.status).toBe(200);
   expect(await saved.json()).toMatchObject({ data: { ...update, version: 3 } });

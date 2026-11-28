@@ -1,0 +1,223 @@
+import { operation, withOperation } from './operation-receipt';
+import { z } from 'zod';
+import { eligible, rowJSON } from './event-management';
+import { eventInput, targets } from '../../shared/event-input';
+import { operatorName } from '../security/answer-policy';
+import { failure, success, type Ctx } from '../security/http';
+import { currentSession, digest, sessionBindings } from '../security/session';
+
+const input = eventInput.safeExtend({
+  confirmation: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+});
+const exclusionState = `(SELECT json_group_array(json_array(member_id,version,attendance)) FROM (SELECT p.member_id,p.version,p.attendance
+  FROM event_participants p WHERE p.team_id=?1 AND p.event_id=?4 AND p.excluded_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM members m WHERE m.id=p.member_id AND ${eligible}) ORDER BY p.member_id))`;
+const targetsJSON = `(SELECT json_group_array(member_id) FROM (SELECT member_id FROM event_participants p WHERE p.team_id=e.team_id AND p.event_id=e.id AND p.excluded_at IS NULL ORDER BY member_id))`;
+const auditedEvent = `json_set(${rowJSON},'$.targetIds',json(${targetsJSON}))`;
+const eventValues = (e: z.infer<typeof eventInput>) => [
+  e.title,
+  e.eventType,
+  e.eventDate,
+  e.meetingTime ?? null,
+  e.startTime ?? null,
+  e.endTime ?? null,
+  e.location ?? null,
+  e.mapUrl ?? null,
+  e.opponent ?? null,
+  e.description ?? null,
+  e.responseDeadline ?? null,
+  Number(e.carpoolEnabled),
+  Number(e.lunchEnabled),
+  e.status,
+];
+
+export const editEvent = (clock: () => number) => async (c: Ctx) => {
+  const actor = c.get('principal'),
+    id = c.req.param('id'),
+    db = c.env.DB,
+    team = actor.teamId;
+  if (!id) return failure(c, 'NOT_FOUND');
+  const visible = () =>
+    db
+      .prepare(
+        `SELECT ${rowJSON} AS snapshot FROM events e WHERE e.team_id=? AND e.id=? AND e.deleted_at IS NULL`,
+      )
+      .bind(team, id)
+      .first<string>('snapshot');
+  const previous = await visible();
+  if (!previous) return failure(c, 'NOT_FOUND');
+  if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
+  const parsed = input.safeParse(await c.req.json().catch(() => null));
+  const name = operatorName(c.req.header('X-Operator-Name'));
+  if (!parsed.success || name === undefined)
+    return failure(c, 'INVALID_REQUEST');
+  const target = targets.safeParse(parsed.data);
+  if (!target.success) return failure(c, 'VALIDATION_ERROR');
+  const { targetType, targetFilter } = target.data;
+  if (
+    targetFilter &&
+    new Set<string | number>(targetFilter).size !== targetFilter.length
+  )
+    return failure(c, 'VALIDATION_ERROR');
+  const pending = await operation(c, parsed.data);
+  if (pending.error) return pending.error;
+  const { id: receipt, fingerprint } = pending;
+  return withOperation(c, receipt, fingerprint, async () => {
+    const previousEvent = JSON.parse(previous) as {
+      targetType: string;
+      targetFilter: (string | number)[] | null;
+      eventDate: string;
+      meetingTime: string | null;
+      startTime: string | null;
+      endTime: string | null;
+    };
+    const sorted = (list: readonly (string | number)[] | null | undefined) =>
+      JSON.stringify([...(list ?? [])].sort());
+    const targetChanged =
+      previousEvent.targetType !== targetType ||
+      sorted(previousEvent.targetFilter) !== sorted(targetFilter);
+    const filter = targetFilter ? JSON.stringify(targetFilter) : null;
+    const scope = [team, targetType, filter, id] as const;
+    const snapshot = () =>
+      !targetChanged
+        ? Promise.resolve('[]')
+        : db
+            .prepare(`SELECT ${exclusionState} AS exclusions`)
+            .bind(...scope)
+            .first<string>('exclusions');
+    const exclusions = await snapshot();
+    const { confirmation, ...changes } = parsed.data;
+    const rescheduled = (
+      ['eventDate', 'meetingTime', 'startTime', 'endTime'] as const
+    ).some((field) => (changes[field] ?? null) !== previousEvent[field]);
+    const action = rescheduled ? 'reschedule' : 'update';
+    const confirmationFor = async (state: string, event: string) => ({
+      confirmation: await digest(
+        JSON.stringify([
+          actor.teamId,
+          actor.loginId,
+          id,
+          changes,
+          event,
+          state,
+        ]),
+      ),
+      answered: (JSON.parse(state) as [string, number, string][])
+        .filter(([, , attendance]) => attendance !== 'unanswered')
+        .map(([memberId]) => memberId),
+    });
+    const preview = await confirmationFor(exclusions ?? '[]', previous);
+    if (preview.answered.length && confirmation !== preview.confirmation)
+      return failure(c, 'VERSION_CONFLICT', preview);
+    const now = clock(),
+      at = new Date(now).toISOString(),
+      identity = sessionBindings(actor, now);
+    const marker = 'EXISTS(SELECT 1 FROM audit_logs WHERE id=?)';
+    const [active, exists, valid, staged, updated] = await db.batch<{
+      active?: number;
+      found?: number;
+      valid?: number;
+    }>([
+      db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
+      db
+        .prepare(
+          'SELECT 1 AS found FROM events WHERE team_id=? AND id=? AND deleted_at IS NULL',
+        )
+        .bind(team, id),
+      db
+        .prepare(
+          `SELECT (?5=0 OR ((SELECT count(*) FROM members m WHERE ${eligible})<=500 AND (SELECT count(*) FROM event_participants WHERE team_id=?1 AND event_id=?4)<=500 AND (?2!='members' OR (SELECT count(*) FROM members m WHERE ${eligible})=?6))) AS valid`,
+        )
+        .bind(...scope, Number(targetChanged), targetFilter?.length ?? 0),
+      db
+        .prepare(
+          `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,created_at)
+       SELECT ?5,e.team_id,?6,?7,?11,'event',e.id,${auditedEvent},?8 FROM events e
+       WHERE e.team_id=?1 AND e.id=?4 AND e.deleted_at IS NULL AND (${rowJSON})=?9 AND (?12=0 OR ${exclusionState}=?10) AND ${currentSession}
+       AND (?12=0 OR ((SELECT count(*) FROM members m WHERE ${eligible})<=500 AND (SELECT count(*) FROM event_participants WHERE team_id=?1 AND event_id=?4)<=500))
+       AND (?12=0 OR ?2 != 'members' OR (SELECT count(*) FROM members m WHERE ${eligible})=?)`,
+        )
+        .bind(
+          ...scope,
+          receipt,
+          actor.loginId,
+          name ?? '（未設定）',
+          at,
+          previous,
+          exclusions ?? '[]',
+          action,
+          Number(targetChanged),
+          ...identity,
+          targetFilter?.length ?? 0,
+        ),
+      db
+        .prepare(
+          `UPDATE events SET title=?,event_type=?,event_date=?,meeting_time=?,start_time=?,end_time=?,location=?,map_url=?,opponent=?,description=?,response_deadline=?,carpool_enabled=?,lunch_enabled=?,status=?,target_type=?,target_filter=?,updated_at=? WHERE team_id=? AND id=? AND ${marker}`,
+        )
+        .bind(
+          ...eventValues(changes),
+          targetType,
+          filter,
+          at,
+          team,
+          id,
+          receipt,
+        ),
+      db
+        .prepare(
+          `SELECT CASE WHEN changes()!=1 AND ${marker} THEN json('invalid') END`,
+        )
+        .bind(receipt),
+      ...(targetChanged
+        ? [
+            db
+              .prepare(
+                `UPDATE event_participants SET excluded_at=?5 WHERE team_id=?1 AND event_id=?4 AND excluded_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM members m WHERE m.id=event_participants.member_id AND ${eligible}) AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?6)`,
+              )
+              .bind(...scope, at, receipt),
+            db
+              .prepare(
+                `UPDATE event_participants SET excluded_at=NULL WHERE team_id=?1 AND event_id=?4 AND excluded_at IS NOT NULL
+      AND EXISTS (SELECT 1 FROM members m WHERE m.id=event_participants.member_id AND ${eligible}) AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?5)`,
+              )
+              .bind(...scope, receipt),
+            db
+              .prepare(
+                `INSERT INTO event_participants(team_id,event_id,member_id) SELECT m.team_id,?4,m.id FROM members m
+      WHERE ${eligible} AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?5) AND NOT EXISTS(SELECT 1 FROM event_participants WHERE team_id=?1 AND event_id=?4 AND member_id=m.id)`,
+              )
+              .bind(...scope, receipt),
+          ]
+        : []),
+      db
+        .prepare(
+          `UPDATE audit_logs SET after_json=(SELECT CASE WHEN ? IS NULL THEN ${auditedEvent} ELSE json_set(${auditedEvent},'$.operationDigest',?,'$.result',json_object('id',e.id)) END FROM events e WHERE e.team_id=? AND e.id=?) WHERE id=?`,
+        )
+        .bind(fingerprint, fingerprint, team, id, receipt),
+      db
+        .prepare(
+          `SELECT CASE WHEN EXISTS(SELECT 1 FROM audit_logs WHERE id=? AND after_json IS NULL) THEN json('invalid') END`,
+        )
+        .bind(receipt),
+    ]);
+    if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
+    if (!exists.results[0]?.found) return failure(c, 'NOT_FOUND');
+    if (!valid.results[0]?.valid) return failure(c, 'VALIDATION_ERROR');
+    if (!staged.meta.changes) {
+      const latest = await visible();
+      return latest
+        ? failure(
+            c,
+            'VERSION_CONFLICT',
+            await confirmationFor((await snapshot()) ?? '[]', latest),
+          )
+        : failure(c, 'NOT_FOUND');
+    }
+    if (updated.meta.changes !== 1) throw new Error('Event edit not committed');
+    return success(c, { id });
+  });
+};

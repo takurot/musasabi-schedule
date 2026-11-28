@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { activeOperator } from '../hooks/device-settings';
+import { eventInput } from '../../shared/event-input';
+import { memberRecord } from '../../shared/member-input';
 import {
   confirmedAnswer,
   eventDetail,
@@ -23,16 +26,23 @@ export const requestTimeoutMs = 8000;
 async function request<T extends z.ZodType>(
   path: string,
   schema: T,
-  patch?: AnswerPatch,
+  options?: { method: string; body?: unknown; operationId?: string },
 ): Promise<z.infer<T>> {
+  const headers: Record<string, string> = {};
+  if (options?.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (options?.operationId) headers['X-Operation-Id'] = options.operationId;
+  const operator = options && activeOperator();
+  if (operator) headers['X-Operator-Name'] = encodeURIComponent(operator);
   const response = await fetch(`/api${path}`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(requestTimeoutMs),
-    ...(patch
+    ...(options
       ? {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(patch),
+          method: options.method,
+          headers,
+          ...(options.body === undefined
+            ? {}
+            : { body: JSON.stringify(options.body) }),
         }
       : {}),
   });
@@ -42,14 +52,158 @@ async function request<T extends z.ZodType>(
   const failure = failedEnvelope.safeParse(body);
   if (response.status >= 400 && response.status < 500 && failure.success) {
     const { code, details, message } = failure.data.error;
+    if (code === 'UNAUTHORIZED' && path !== '/me' && path !== '/auth/logout')
+      window.dispatchEvent(new Event('musasabi:unauthorized'));
     throw new Rejected(code, details, message);
   }
   throw new Error('応答を確認できませんでした');
 }
+async function tracked<T extends z.ZodType>(
+  path: string,
+  schema: T,
+  options: { method: string; body: unknown },
+) {
+  const operationId = crypto.randomUUID();
+  try {
+    return await request(path, schema, { ...options, operationId });
+  } catch (error) {
+    if (error instanceof Rejected) throw error;
+    try {
+      return await request(`/admin/operations/${operationId}`, schema);
+    } catch {
+      throw new Error(
+        '操作結果を確認できません。再送せず、一覧を再取得してください。',
+      );
+    }
+  }
+}
 const eventPath = (id: string) => `/events/${encodeURIComponent(id)}`;
+const session = z.object({
+  teamId: z.string(),
+  role: z.enum(['admin', 'general']),
+});
+export type Session = z.infer<typeof session>;
 export const api = {
-  month: (month: string) =>
-    request(`/events?month=${encodeURIComponent(month)}`, monthlyEvents),
+  me: () => request('/me', session),
+  teamSettings: () =>
+    request(
+      '/admin/settings',
+      z.object({ memberNameDisplay: z.enum(['full_name', 'last_name']) }),
+    ),
+  writeTeamSettings: (memberNameDisplay: 'full_name' | 'last_name') =>
+    request(
+      '/admin/settings',
+      z.object({ memberNameDisplay: z.enum(['full_name', 'last_name']) }),
+      { method: 'PATCH', body: { memberNameDisplay } },
+    ),
+  audit: () =>
+    request(
+      '/admin/audit-logs',
+      z.object({
+        entries: z.array(
+          z.object({
+            id: z.string(),
+            operatorName: z.string().nullable(),
+            action: z.string(),
+            entityType: z.string(),
+            createdAt: z.string(),
+          }),
+        ),
+      }),
+    ),
+  managedEvent: (id: string) =>
+    request(`/admin/events/${encodeURIComponent(id)}`, eventInput),
+  writeEvent: (
+    value: z.input<typeof eventInput> & { confirmation?: string },
+    id?: string,
+  ) =>
+    tracked(id ? eventPath(id) : '/events', z.object({ id: z.string() }), {
+      method: id ? 'PATCH' : 'POST',
+      body: value,
+    }),
+  removeEvent: (id: string) =>
+    request(eventPath(id), z.object({ id: z.string() }), { method: 'DELETE' }),
+  members: () =>
+    request('/members', z.object({ members: z.array(memberRecord) })),
+  memberChoices: () =>
+    request(
+      '/account/member-choices',
+      z.object({
+        members: z.array(z.object({ id: z.string(), name: z.string() })),
+      }),
+    ),
+  writeMember: (value: unknown, id?: string) =>
+    tracked(
+      id ? `/members/${encodeURIComponent(id)}` : '/members',
+      z.object({ id: z.string() }),
+      { method: id ? 'PATCH' : 'POST', body: value },
+    ),
+  previewMembers: (csv: string) =>
+    request(
+      '/members/import',
+      z.object({
+        members: z.array(
+          z.object({
+            lastName: z.string(),
+            firstName: z.string(),
+            grade: z.number(),
+          }),
+        ),
+      }),
+      { method: 'POST', body: { csv, preview: true } },
+    ),
+  importMembers: (csv: string) =>
+    tracked('/members/import', z.object({ count: z.number() }), {
+      method: 'POST',
+      body: { csv, preview: false },
+    }),
+  previewBulk: (path: string) =>
+    request(
+      path,
+      z.object({
+        confirmation: z.string(),
+        count: z.number(),
+        changes: z
+          .array(
+            z.object({
+              memberId: z.string(),
+              from: z.number(),
+              to: z.number(),
+            }),
+          )
+          .optional(),
+      }),
+      { method: 'POST', body: { preview: true } },
+    ),
+  runBulk: (path: string, confirmation: string) =>
+    tracked(path, z.object({ count: z.number() }), {
+      method: 'POST',
+      body: { preview: false, confirmation },
+    }),
+  changePassword: (
+    role: Session['role'],
+    currentPassword: string,
+    newPassword: string,
+  ) =>
+    request(
+      `/admin/logins/${role}/password`,
+      z.object({ changed: z.literal(true) }),
+      { method: 'PUT', body: { currentPassword, newPassword } },
+    ),
+  login: (loginName: string, password: string) =>
+    request('/auth/login', session, {
+      method: 'POST',
+      body: { loginName, password },
+    }),
+  logout: () =>
+    request('/auth/logout', z.object({ loggedOut: z.literal(true) }), {
+      method: 'POST',
+    }),
+  month: (month: string, children: string[] = []) =>
+    request(
+      `/events?month=${encodeURIComponent(month)}${children.length ? `&children=${encodeURIComponent(children.join(','))}` : ''}`,
+      monthlyEvents,
+    ),
   event: (id: string) => request(eventPath(id), eventDetail),
   participants: (id: string) =>
     request(`${eventPath(id)}/participants`, participantList),
@@ -58,6 +212,6 @@ export const api = {
     request(
       `${eventPath(id)}/participants/${encodeURIComponent(memberId)}`,
       confirmedAnswer,
-      patch,
+      { method: 'PATCH', body: patch },
     ),
 };

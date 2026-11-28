@@ -56,6 +56,12 @@ const settle = async () => {
 };
 const mount = async (path: string) => {
   history.replaceState(null, '', path);
+  const fetcher = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, options?: RequestInit) =>
+    input === '/api/me'
+      ? Promise.resolve(ok({ teamId: 'fixture-team', role: 'admin' }))
+      : fetcher(input, options),
+  );
   await act(async () => {
     root.render(<App />);
     await settle();

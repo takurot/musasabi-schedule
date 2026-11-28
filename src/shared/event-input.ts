@@ -1,0 +1,57 @@
+import { z } from 'zod';
+import { validScheduleDate } from './jst';
+
+const clockTime = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+  .nullish();
+const optional = z.string().trim().max(300).nullish();
+const ids = z
+  .array(z.string().regex(/^[A-Za-z0-9_-]{1,80}$/))
+  .min(1)
+  .max(80);
+export const targets = z.discriminatedUnion('targetType', [
+  z.object({ targetType: z.literal('all'), targetFilter: z.null().optional() }),
+  z.object({
+    targetType: z.literal('grades'),
+    targetFilter: z.array(z.int().min(1).max(6)).min(1).max(6),
+  }),
+  z.object({
+    targetType: z.literal('groups'),
+    targetFilter: z.array(z.string().trim().min(1).max(60)).min(1).max(40),
+  }),
+  z.object({ targetType: z.literal('members'), targetFilter: ids }),
+]);
+export const eventInput = z
+  .strictObject({
+    title: z.string().trim().min(1).max(100),
+    eventType: z.enum([
+      'practice',
+      'practice_game',
+      'official_game',
+      'tournament',
+      'event',
+      'meeting',
+      'other',
+    ]),
+    eventDate: z.string().refine(validScheduleDate),
+    meetingTime: clockTime,
+    startTime: clockTime,
+    endTime: clockTime,
+    location: optional,
+    mapUrl: z
+      .url({ protocol: /^https?$/ })
+      .max(400)
+      .nullish(),
+    opponent: optional,
+    description: z.string().trim().max(2000).nullish(),
+    responseDeadline: z.iso.datetime().nullish(),
+    carpoolEnabled: z.boolean().default(true),
+    lunchEnabled: z.boolean().default(true),
+    status: z.enum(['scheduled', 'cancelled']).default('scheduled'),
+    targetType: z.unknown().default('all'),
+    targetFilter: z.unknown().optional(),
+  })
+  .refine(
+    ({ startTime, endTime }) => !startTime || !endTime || startTime < endTime,
+  );
