@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { api, Rejected, type Session } from './api/client';
-import { setActiveTeam } from './hooks/device-settings';
+import { useSession } from './hooks/use-session';
 import { Login } from './pages/Login';
 import { AdminSettings } from './pages/AdminSettings';
 import { ManageEvent } from './pages/ManageEvent';
@@ -17,64 +16,10 @@ import { validScheduleDate } from '../shared/jst';
 
 export function App() {
   const [mode, setMode] = useState(readMode);
-  const [session, setSession] = useState<Session | null>();
-  const [unavailable, setUnavailable] = useState(false);
-  const sessionChannel = useRef<BroadcastChannel | null>(null);
-  const notifySessionChanged = () => sessionChannel.current?.postMessage(null);
-  useEffect(() => {
-    const channel =
-      typeof window.BroadcastChannel === 'function'
-        ? new BroadcastChannel('musasabi:session-changed')
-        : null;
-    sessionChannel.current = channel;
-    let epoch = 0;
-    const check = async () => {
-      const id = ++epoch;
-      try {
-        const value = await api.me();
-        if (epoch === id) {
-          setActiveTeam(value.teamId);
-          setSession(value);
-          setUnavailable(false);
-        }
-      } catch (error) {
-        if (epoch !== id) return;
-        setSession(null);
-        setUnavailable(
-          !(error instanceof Rejected && error.code === 'UNAUTHORIZED'),
-        );
-      }
-    };
-    const invalidate = () => {
-      setActiveTeam();
-      ++epoch;
-      setSession(null);
-    };
-    const recheck = () => {
-      setActiveTeam();
-      setSession(undefined);
-      void check();
-    };
-    if (channel) channel.onmessage = recheck;
-    const visibility = () => {
-      if (document.visibilityState === 'visible') recheck();
-    };
-    const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) recheck();
-    };
-    void check();
-    window.addEventListener('musasabi:unauthorized', invalidate);
-    window.addEventListener('pageshow', restore);
-    document.addEventListener('visibilitychange', visibility);
-    return () => {
-      ++epoch;
-      channel?.close();
-      sessionChannel.current = null;
-      window.removeEventListener('musasabi:unauthorized', invalidate);
-      window.removeEventListener('pageshow', restore);
-      document.removeEventListener('visibilitychange', visibility);
-    };
-  }, []);
+  const { session, checking, unavailable, signedIn, signOut } = useSession();
+  const verifying = (
+    <output aria-live="polite">ログイン状態を確認しています…</output>
+  );
   if (!session)
     return (
       <Theme theme={musasabiTheme} mode={mode}>
@@ -84,15 +29,13 @@ export function App() {
             <Button label="再読み込み" onClick={() => location.reload()} />
           </section>
         ) : session === undefined ? (
-          <output aria-live="polite">ログイン状態を確認しています…</output>
+          verifying
         ) : (
           <Login
             onLogin={(value) => {
               if (location.pathname === '/login')
                 history.replaceState(null, '', '/');
-              setActiveTeam(value.teamId);
-              setSession(value);
-              notifySessionChanged();
+              signedIn(value);
             }}
           />
         )}
@@ -127,7 +70,13 @@ export function App() {
           : '予定';
   return (
     <Theme theme={musasabiTheme} mode={mode}>
-      <section className="min-h-screen bg-body text-primary">
+      {checking && verifying}
+      <section
+        key={`${session.teamId}:${session.role}`}
+        hidden={checking}
+        inert={checking}
+        className="min-h-screen bg-body text-primary"
+      >
         <header className="mx-auto max-w-6xl px-4 py-3">
           <HStack gap={2}>
             <Heading level={2}>musasabi</Heading>
@@ -139,26 +88,7 @@ export function App() {
                 管理設定
               </a>
             )}
-            <Button
-              label="ログアウト"
-              clickAction={async () => {
-                setActiveTeam();
-                setSession(undefined);
-                try {
-                  await api.logout();
-                  setSession(null);
-                } catch (error) {
-                  setSession(null);
-                  setUnavailable(
-                    !(
-                      error instanceof Rejected && error.code === 'UNAUTHORIZED'
-                    ),
-                  );
-                } finally {
-                  notifySessionChanged();
-                }
-              }}
-            />
+            <Button label="ログアウト" clickAction={signOut} />
           </HStack>
         </header>
         <nav

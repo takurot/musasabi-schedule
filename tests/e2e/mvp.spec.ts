@@ -204,6 +204,15 @@ test('MVP-SAVE hung network reaches uncertainty without automatic retries', asyn
     await expect(
       row.getByText('保存結果を確認できません。再取得してください'),
     ).toBeVisible({ timeout: 12000 });
+    const revalidation = page.waitForResponse('**/api/me');
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange')),
+    );
+    expect((await revalidation).status()).toBe(200);
+    await expect(
+      row.getByText('保存結果を確認できません。再取得してください'),
+    ).toBeVisible();
+    expect(requests).toBe(1);
     await row.getByRole('button', { name: '最新値を再取得' }).click();
     await expect(
       row.getByText('最新値を取得しました。内容を確認してください'),

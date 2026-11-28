@@ -22,12 +22,17 @@ export class Rejected extends Error {
     super(message);
   }
 }
+let sessionGeneration = 0;
+export const advanceSessionGeneration = () => {
+  ++sessionGeneration;
+};
 export const requestTimeoutMs = 8000;
 async function request<T extends z.ZodType>(
   path: string,
   schema: T,
   options?: { method: string; body?: unknown; operationId?: string },
 ): Promise<z.infer<T>> {
+  const generation = sessionGeneration;
   const headers: Record<string, string> = {};
   if (options?.body !== undefined) headers['Content-Type'] = 'application/json';
   if (options?.operationId) headers['X-Operation-Id'] = options.operationId;
@@ -52,7 +57,12 @@ async function request<T extends z.ZodType>(
   const failure = failedEnvelope.safeParse(body);
   if (response.status >= 400 && response.status < 500 && failure.success) {
     const { code, details, message } = failure.data.error;
-    if (code === 'UNAUTHORIZED' && path !== '/me' && path !== '/auth/logout')
+    if (
+      code === 'UNAUTHORIZED' &&
+      generation === sessionGeneration &&
+      path !== '/me' &&
+      !path.startsWith('/auth/')
+    )
       window.dispatchEvent(new Event('musasabi:unauthorized'));
     throw new Rejected(code, details, message);
   }
@@ -63,12 +73,14 @@ async function tracked<T extends z.ZodType>(
   schema: T,
   options: { method: string; body: unknown },
 ) {
+  const generation = sessionGeneration;
   const operationId = crypto.randomUUID();
   try {
     return await request(path, schema, { ...options, operationId });
   } catch (error) {
     if (error instanceof Rejected) throw error;
     try {
+      if (generation !== sessionGeneration) throw error;
       return await request(`/admin/operations/${operationId}`, schema);
     } catch {
       throw new Error(

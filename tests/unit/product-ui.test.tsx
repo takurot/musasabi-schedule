@@ -8,6 +8,7 @@ import { ManageEvent } from '../../src/client/pages/ManageEvent';
 import { ManageMembers } from '../../src/client/pages/ManageMembers';
 import { Settings } from '../../src/client/pages/Settings';
 import { App } from '../../src/client/App';
+import { api } from '../../src/client/api/client';
 import {
   activeOperator,
   preferredRows,
@@ -354,4 +355,30 @@ it('supports member creation, edit cancellation, and corrected CSV readback', as
   await click('CSVをプレビュー');
   await click('CSVを確定');
   expect(body()).toContain('1件を登録しました');
+});
+
+it('does not invalidate a fresh session when an older request returns unauthorized', async () => {
+  history.replaceState(null, '', '/admin/events/new');
+  let release!: (response: Response) => void;
+  const stale = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  mock((path) => {
+    if (path === '/api/me' || path === '/api/auth/login') return ok(session);
+    if (path === '/api/auth/logout') return ok({ loggedOut: true });
+    if (path === '/api/members') return stale;
+    return ok({ members: [] });
+  });
+  await render(<App />);
+  const staleRequest = api.members().catch(() => undefined);
+  await click('ログアウト');
+  await fill(0, 'new fixture');
+  await fill(1, 'new passphrase');
+  await submit();
+  expect(body()).toContain('予定登録');
+  await act(async () => {
+    release(denied(401, 'UNAUTHORIZED'));
+    await staleRequest;
+  });
+  expect(body()).toContain('予定登録');
 });
