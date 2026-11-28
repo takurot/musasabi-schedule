@@ -4,9 +4,9 @@
 
 - サービス名: **musasabi**
 - リポジトリ名: `musasabi-schedule`
-- 基盤: Cloudflare Workers / D1 / Hono / React / Vite / Drizzle ORM
+- 基盤: Cloudflare Workers / D1 / Hono / React / Vite / Drizzle ORM / Astryx
 
-仕様は [docs/SPEC.md](docs/SPEC.md) を参照してください。開発タスクは GitHub Issues / Milestones で管理します。
+仕様は [docs/SPEC.md](docs/SPEC.md)、デザインは [docs/DESIGN.md](docs/DESIGN.md) を参照してください。開発タスクは GitHub Issues / Milestones で管理します。
 
 ## ステータス
 

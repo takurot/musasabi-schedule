@@ -12,6 +12,7 @@ Cloudflareを基盤として、学童野球チームのスケジュール管理�
 | --- | --- | --- |
 | 0.1 | 2026-11-28 | 初版（ドラフト） |
 | 0.2 | 2026-11-28 | レビュー反映：名称をmusasabiへ統一、ドラフト由来の混入物を除去、MVPスコープの矛盾解消、不足テーブル・API・状態定義の追加（付録A参照） |
+| 0.3 | 2026-11-28 | UIにAstryxを採用、デザイン仕様（docs/DESIGN.md）を追加、ダーク／ライト両テーマ対応、テーマ設定の保存（アカウント設定） |
 
 ## **1. システム概要**
 
@@ -70,7 +71,8 @@ Cloudflare Workers Static AssetsとWorkers APIを組み合わせ、フロント�
 | フロントエンド | React |
 | 開発言語 | TypeScript |
 | ビルドツール | Vite（`@cloudflare/vite-plugin`） |
-| UIフレームワーク | Tailwind CSS |
+| UIコンポーネント | Astryx（`@astryxdesign/core`。カスタムテーマで実装。docs/DESIGN.md参照） |
+| スタイリング | Tailwind CSS v4（Astryxのトークンブリッジ経由） |
 | ホスティング | Cloudflare Workers Static Assets |
 | バックエンド | Cloudflare Workers |
 | APIフレームワーク | Hono |
@@ -866,7 +868,9 @@ Cloudflare Cron Triggersで回答期限を定期確認する（例：15分間隔
 
 スマートフォンでは横スクロールを原則不要とし、プルダウンのタップ領域を十分に確保する（最小44×44px）。
 
-出席・欠席・未回答は色だけで区別せず、必ずテキストを併記する。WCAG 2.1 AAのコントラスト比を満たす。
+出席・欠席・未回答は色だけで区別せず、必ずテキストを併記する（アイコン形状も併用）。WCAG 2.1 AAのコントラスト比（通常テキスト4.5:1以上）を満たす。
+
+テーマはダーク・ライトの両方を提供し、既定は端末設定に従い、ユーザーが手動で切り替えられる。配色・タイポグラフィ・コンポーネントの見た目は [docs/DESIGN.md](./DESIGN.md) に従う。
 
 ### **13.3 PWA対応**
 
@@ -965,7 +969,7 @@ musasabi-schedule/
 ├── migrations/
 ├── public/               (manifest.json, icons/)
 ├── tests/                (unit, integration, e2e)
-├── docs/                 (SPEC.md, architecture.md, api.md, database.md, deployment.md)
+├── docs/                 (SPEC.md, DESIGN.md, architecture.md, api.md, database.md, deployment.md)
 └── .github/workflows/    (ci.yml, deploy.yml)
 ```
 
@@ -1112,3 +1116,4 @@ v0.1.0は認証を持たないため、ローカル環境またはアクセス�
 | 9 | セキュリティ | 招待メール一致検証、セッション失効、Origin検証、公開リポジトリの注意事項を追加 |
 | 10 | SaaS | マルチテナント方針（1.3）とv0.5.0での提供範囲を明確化 |
 | 11 | 運用 | 通知の重複送信防止、CSV出力の監査、弁当締切＝回答期限を明記 |
+| 12 | デザイン | UIにAstryxを採用。docs/DESIGN.mdで配色（ダーク/ライト、AAコントラスト検証済み）・タイポ・状態表現を定義 |
