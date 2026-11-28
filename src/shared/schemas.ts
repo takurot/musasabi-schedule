@@ -6,6 +6,9 @@ export const lunchType = z.int().min(0).max(5);
 export const version = z.int().positive();
 export const errorCode = z.enum([
   'INVALID_REQUEST',
+  'UNAUTHORIZED',
+  'INVALID_CREDENTIALS',
+  'RATE_LIMITED',
   'FORBIDDEN',
   'DEADLINE_EXCEEDED',
   'EVENT_CLOSED',

@@ -1,5 +1,7 @@
 import type { EventDetail, Participant, Summary } from '../../shared/schemas';
 import { eventStatus } from '../../shared/jst';
+import { answerDenial } from '../security/answer-policy';
+import type { Role } from '../security/session';
 
 const projection = `e.id,e.title,e.event_type AS eventType,e.event_date AS eventDate,
   e.meeting_time AS meetingTime,e.start_time AS startTime,e.end_time AS endTime,e.location,e.map_url AS mapUrl,e.opponent,e.description,
@@ -73,24 +75,28 @@ export async function getParticipants(
   team: string,
   id: string,
   now: number,
+  role: Role,
 ) {
   const event = await getEvent(db, team, id, now);
   if (!event) return null;
   const rows = await db
     .prepare(
       `SELECT p.member_id AS memberId, m.last_name || ' ' || m.first_name AS name, m.furigana, m.grade,
-    p.attendance,p.carpool,p.lunch_type AS lunchType,p.version,p.updated_at AS updatedAt
+    p.attendance,p.carpool,p.lunch_type AS lunchType,p.version,p.updated_at AS updatedAt, (${answerDenial('?', '?')}) IS NULL AS canEdit
     FROM events e JOIN event_participants p ON ${visibleParticipants}
     JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
     WHERE ${visible} AND e.id=? ORDER BY p.member_id`,
     )
-    .bind(team, id)
-    .all<Omit<Participant, 'editable'>>();
+    .bind(role, now, team, id)
+    .all<Omit<Participant, 'editable'> & { canEdit: 0 | 1 }>();
   return {
     eventId: id,
     eventDate: event.eventDate,
     title: event.title,
-    participants: rows.results.map((row) => ({ ...row, editable: true })),
+    participants: rows.results.map(({ canEdit, ...row }) => ({
+      ...row,
+      editable: !!canEdit,
+    })),
   };
 }
 export async function getSummary(

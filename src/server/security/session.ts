@@ -1,0 +1,84 @@
+import { hex } from './password';
+
+export const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
+export const sessionCookie = '__Host-musasabi';
+export type Role = 'admin' | 'general';
+export type Principal = {
+  loginId: string;
+  teamId: string;
+  role: Role;
+  idHash: string;
+};
+
+export async function digest(value: string) {
+  return hex(
+    new Uint8Array(
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)),
+    ),
+  );
+}
+
+export function tokenFrom(request: Request) {
+  const matches = request.headers
+    .get('Cookie')
+    ?.split(';')
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(`${sessionCookie}=`));
+  if (matches?.length !== 1) return null;
+  const token = matches[0].slice(sessionCookie.length + 1);
+  return /^[a-f0-9]{64}$/.test(token) ? token : null;
+}
+
+export function cookieValue(token: string, maxAge = sessionLifetime / 1000) {
+  return `${sessionCookie}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+export const sessionCutoff = (now: number) =>
+  new Date(now - sessionLifetime).toISOString();
+
+// Use the direct D1 binding (primary), never a read-replica session.
+export async function authenticate(
+  db: D1Database,
+  token: string,
+  now: number,
+  touch = true,
+) {
+  const idHash = await digest(token);
+  if (!touch)
+    return db
+      .prepare(
+        `SELECT s.id_hash AS idHash,l.id AS loginId,l.team_id AS teamId,l.role
+    FROM sessions s JOIN team_logins l ON l.id=s.login_id WHERE s.id_hash=? AND s.last_used_at>?`,
+      )
+      .bind(idHash, sessionCutoff(now))
+      .first<Principal>();
+  return db
+    .prepare(
+      `UPDATE sessions SET last_used_at=max(last_used_at,?)
+    WHERE id_hash=? AND last_used_at>?
+    RETURNING id_hash AS idHash, login_id AS loginId,
+      (SELECT team_id FROM team_logins WHERE id=login_id) AS teamId,
+      (SELECT role FROM team_logins WHERE id=login_id) AS role`,
+    )
+    .bind(new Date(now).toISOString(), idHash, sessionCutoff(now))
+    .first<Principal>();
+}
+
+// Bound as digest, login ID, team ID, role and session cutoff (in that order).
+export const currentSession = `EXISTS (
+  SELECT 1 FROM sessions s JOIN team_logins l ON l.id=s.login_id
+  WHERE s.id_hash=? AND l.id=? AND l.team_id=? AND l.role=? AND s.last_used_at>?
+)`;
+export const sessionBindings = (principal: Principal, now: number) =>
+  [
+    principal.idHash,
+    principal.loginId,
+    principal.teamId,
+    principal.role,
+    sessionCutoff(now),
+  ] as const;
+
+export async function newSession() {
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  return { token, idHash: await digest(token) };
+}

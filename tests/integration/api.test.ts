@@ -1,12 +1,29 @@
-import { env, exports } from 'cloudflare:workers';
+import { env } from 'cloudflare:workers';
 import { expect, it, beforeAll, beforeEach } from 'vitest';
 import { migrate, seed } from './fixtures';
-import app from '../../src/server/index';
+import { createApp } from '../../src/server/index';
+import { digest } from '../../src/server/security/session';
 
 const base = 'http://localhost';
+const teamId = 'team-musasabi-demo';
+const token = 'a'.repeat(64);
+const cookie = `__Host-musasabi=${token}`;
+const app = createApp({
+  ip: () => '192.0.2.4',
+  now: () => Date.parse('2026-12-01T00:00:00Z'),
+});
+const bindings = {
+  DB: env.DB,
+  API_RATE_LIMITER: { limit: async () => ({ success: true }) },
+};
+const fetch = (path: string, options: RequestInit = {}) => {
+  const headers = new Headers(options.headers);
+  headers.set('Cookie', cookie);
+  return app.request(path, { ...options, headers }, bindings);
+};
 const event = '/api/events/demo-event-01';
 const answer = `${event}/participants/demo-member-01`;
-const get = async (path: string) => exports.default.fetch(base + path);
+const get = async (path: string) => fetch(base + path);
 const patch = async (
   value: unknown,
   path = answer,
@@ -15,7 +32,7 @@ const patch = async (
     'Content-Type': 'application/json; charset=utf-8',
   },
 ) =>
-  exports.default.fetch(base + path, {
+  fetch(base + path, {
     method: 'PATCH',
     headers,
     body: JSON.stringify(value),
@@ -27,6 +44,9 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   const tables = [
+    'audit_logs',
+    'sessions',
+    'team_logins',
     'event_lunch_menus',
     'event_participants',
     'events',
@@ -36,12 +56,22 @@ beforeEach(async () => {
   ];
   await env.DB.batch(tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
   await seed(env.DB);
+  await env.DB.prepare(
+    "INSERT INTO team_logins(id,team_id,role,login_name,password_hash,salt,iterations) VALUES ('fixture-admin',?,'admin','fixture-admin','fixture','fixture',100000)",
+  )
+    .bind(teamId)
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO sessions(id_hash,login_id,last_used_at) VALUES (?,'fixture-admin','2026-12-01T00:00:00.000Z')",
+  )
+    .bind(await digest(token))
+    .run();
 });
 
 it('MVP-API-ERR rejects unknown API paths with a private JSON envelope', async () => {
   const r = await get('/api/not-found');
   expect(r.status).toBe(404);
-  expect(r.headers.get('Cache-Control')).toBe('no-store');
+  expect(r.headers.get('Cache-Control')).toBe('private, no-store');
   expect(await r.json()).toMatchObject({
     success: false,
     data: null,
@@ -54,10 +84,10 @@ it('TC-001/002/024 MVP-JST shows only the requested JST month and fixed team', a
     env.DB.prepare("insert into teams(id,name) values ('other','Other')"),
     env.DB.prepare(
       "insert into events(id,team_id,title,event_type,event_date) values ('foreign','other','Other','practice','2026-12-01'),('previous',?,'Previous','practice','2026-11-30'),('next',?,'Next','practice','2027-01-01')",
-    ).bind(env.TEAM_ID, env.TEAM_ID),
+    ).bind(teamId, teamId),
     env.DB.prepare(
       "insert into events(id,team_id,title,event_type,event_date,deleted_at) values ('deleted',?,'Deleted','practice','2026-12-01','2026-11-01T00:00:00Z')",
-    ).bind(env.TEAM_ID),
+    ).bind(teamId),
   ]);
   const r = await get('/api/events?month=2026-12');
   expect(r.status).toBe(200);
@@ -260,7 +290,7 @@ it('TC-029 real UPDATE failure is private and leaves version, DB rows and aggreg
   }
 });
 
-it('MVP-TENANT rejects excluded rows and fails closed for non-existent configured team', async () => {
+it('MVP-TENANT rejects excluded rows and fails closed for absent or unknown sessions', async () => {
   const other = '/api/events/unknown';
   await env.DB.prepare(
     "UPDATE event_participants SET excluded_at='2026-11-01T00:00:00Z' WHERE event_id='demo-event-01' and member_id='demo-member-01'",
@@ -276,16 +306,17 @@ it('MVP-TENANT rejects excluded rows and fails closed for non-existent configure
       ]),
     },
   });
-  for (const team of ['unknown-valid', 'invalid/team']) {
-    const res = await app.fetch(new Request(base + event), {
-      DB: env.DB,
-      TEAM_ID: team,
-    });
-    expect(res.status).toBe(500);
-    expect(await res.json()).toMatchObject({
+  for (const headers of [{}, { Cookie: `__Host-musasabi=${'b'.repeat(64)}` }]) {
+    const response = await app.request(
+      base + event,
+      { headers: headers as HeadersInit },
+      bindings,
+    );
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({
       success: false,
       data: null,
-      error: { code: 'INTERNAL_ERROR' },
+      error: { code: 'UNAUTHORIZED' },
     });
   }
 });
@@ -312,10 +343,11 @@ it('MVP-PERF does not add statements per event or participant', async () => {
     const calls: number[] = [];
     for (const path of paths) {
       prepared = 0;
-      const response = await app.fetch(new Request(base + path), {
-        DB: counted,
-        TEAM_ID: env.TEAM_ID,
-      });
+      const response = await app.request(
+        base + path,
+        { headers: { Cookie: cookie } },
+        { ...bindings, DB: counted },
+      );
       expect(response.status).toBe(200);
       const payload = (await response.json()) as {
         data: { events?: unknown[]; participants?: unknown[]; total?: number };
@@ -335,15 +367,15 @@ it('MVP-PERF does not add statements per event or participant', async () => {
     env.DB.prepare(
       `WITH RECURSIVE n(i) AS (SELECT 31 UNION ALL SELECT i+1 FROM n WHERE i<100)
       INSERT INTO members(id,team_id,last_name,first_name,grade) SELECT 'perf-member-'||i,?,'架空','測定',1 FROM n`,
-    ).bind(env.TEAM_ID),
+    ).bind(teamId),
     env.DB.prepare(
       `WITH RECURSIVE n(i) AS (SELECT 13 UNION ALL SELECT i+1 FROM n WHERE i<100)
       INSERT INTO events(id,team_id,title,event_type,event_date) SELECT 'perf-event-'||i,?,'測定','practice','2026-12-01' FROM n`,
-    ).bind(env.TEAM_ID),
+    ).bind(teamId),
     env.DB.prepare(
       `INSERT INTO event_participants(team_id,event_id,member_id)
       SELECT team_id,'demo-event-01',id FROM members WHERE team_id=? AND id GLOB 'perf-member-*'`,
-    ).bind(env.TEAM_ID),
+    ).bind(teamId),
   ]);
   const after = await measure();
   expect(before.sizes).toEqual([12, 30, 30]);
