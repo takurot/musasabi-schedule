@@ -9,16 +9,21 @@ const seeds = import.meta.glob<string>('../../scripts/seed.sql', {
   import: 'default',
 });
 const initialMigration = '../../migrations/0000_curly_gorgon.sql';
+const a0Migration = '../../migrations/0001_team_auth.sql';
 
 export async function migrate(
   db: D1Database,
-  phase: 'all' | 'initial' | 'after-initial' = 'all',
+  phase: 'all' | 'initial' | 'after-initial' | 'a0' = 'all',
 ) {
   const names =
     phase === 'initial'
       ? [initialMigration]
       : Object.keys(migrations)
-          .filter((name) => phase === 'all' || name > initialMigration)
+          .filter(
+            (name) =>
+              phase === 'all' ||
+              (phase === 'a0' ? name <= a0Migration : name > initialMigration),
+          )
           .sort();
   for (const name of names) await apply(db, migrations[name]);
 }

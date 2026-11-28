@@ -272,6 +272,19 @@ export const auditLogs = sqliteTable(
   ],
 );
 
+export const authFailures = sqliteTable(
+  'auth_failures',
+  {
+    key: text().primaryKey().notNull(),
+    failures: integer().notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (t) => [
+    check('auth_failures_count', sql`${t.failures} BETWEEN 1 AND 5`),
+    index('auth_failures_expiry').on(t.expiresAt),
+  ],
+);
+
 export const teamSettings = sqliteTable(
   'team_settings',
   {
