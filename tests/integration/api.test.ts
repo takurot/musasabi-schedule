@@ -350,3 +350,110 @@ it('MVP-PERF does not add statements per event or participant', async () => {
   expect(after.sizes).toEqual([100, 100, 100]);
   expect(after.calls).toEqual(before.calls);
 });
+
+it('MVP-ORIGIN rejects a valid update from a different or missing Origin without changing D1 or aggregates', async () => {
+  const update = {
+    version: 1,
+    attendance: 'present',
+    carpool: 'required',
+    lunchType: 2,
+  };
+  const snapshot = async () => ({
+    row: await env.DB.prepare(
+      'SELECT * FROM event_participants WHERE event_id=? AND member_id=?',
+    )
+      .bind('demo-event-01', 'demo-member-01')
+      .first(),
+    summary: await read(`${event}/summary`),
+    month: await read('/api/events?month=2026-12'),
+  });
+  const before = await snapshot();
+  for (const origin of [undefined, 'null', 'http://localhost:8000']) {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    if (origin !== undefined) headers.set('Origin', origin);
+    const response = await patch(update, answer, headers);
+    expect(response.status).toBe(403);
+    expect(await snapshot()).toEqual(before);
+  }
+  expect((await patch(update)).status).toBe(200);
+  expect(
+    (
+      await patch(
+        { version: 1, attendance: 'absent' },
+        `${event}/participants/demo-member-02`,
+      )
+    ).status,
+  ).toBe(200);
+  expect((await snapshot()).row).toMatchObject({
+    attendance: 'present',
+    carpool: 'required',
+    lunch_type: 2,
+    version: 2,
+  });
+  expect(await read('/api/events?month=2026-12')).toMatchObject({
+    data: {
+      events: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'demo-event-01',
+          present: 1,
+          absent: 1,
+          unanswered: 28,
+        }),
+      ]),
+    },
+  });
+});
+
+it('MVP-TENANT treats a real second-team answer and missing resources identically under the configured team', async () => {
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO teams(id,name) VALUES ('test-team-two','架空2')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO events(id,team_id,title,event_type,event_date) VALUES ('second-event','test-team-two','架空の別予定','practice','2026-12-06')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO members(id,team_id,last_name,first_name,grade) VALUES ('second-player','test-team-two','架空','二号',2)",
+    ),
+    env.DB.prepare(
+      "INSERT INTO event_participants(team_id,event_id,member_id) VALUES ('test-team-two','second-event','second-player')",
+    ),
+  ]);
+  const second = '/api/events/second-event',
+    missing = '/api/events/not-present';
+  const row = () =>
+    env.DB.prepare(
+      "SELECT * FROM event_participants WHERE team_id='test-team-two' AND member_id='second-player'",
+    ).first();
+  const own = () =>
+    Promise.all(
+      [
+        '/api/events?month=2026-12',
+        `${event}/participants`,
+        `${event}/summary`,
+      ].map(read),
+    );
+  const before = await row(),
+    ownBefore = await own();
+  expect(before).toMatchObject({ attendance: 'unanswered', version: 1 });
+  for (const suffix of ['', '/participants', '/summary']) {
+    const [denied, absent] = await Promise.all([
+      get(second + suffix),
+      get(missing + suffix),
+    ]);
+    expect([denied.status, absent.status]).toEqual([404, 404]);
+    expect(await denied.json()).toEqual(await absent.json());
+  }
+  const [denied, absent] = await Promise.all(
+    [second, missing].map((path) =>
+      patch(
+        { version: 1, attendance: 'present' },
+        `${path}/participants/second-player`,
+      ),
+    ),
+  );
+  expect([denied.status, absent.status]).toEqual([404, 404]);
+  expect(await denied.json()).toEqual(await absent.json());
+  expect(await row()).toEqual(before);
+  expect(await own()).toEqual(ownBefore);
+});

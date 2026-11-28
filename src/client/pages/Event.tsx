@@ -8,13 +8,17 @@ import type {
   Participant,
   Summary as SummaryData,
 } from '../../shared/schemas';
-import { api } from '../api/client';
+import { api, Rejected } from '../api/client';
 import { AnswerFilters } from '../components/AnswerFilters';
 import { AnswerRow } from '../components/AnswerRow';
 import { Summary } from '../components/Summary';
 import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
+import { eventKindLabels } from './Dashboard';
+
+const notFound = (error: unknown) =>
+  error instanceof Rejected && error.code === 'NOT_FOUND';
 const load = async (id: string) => {
   const [event, answers, summary] = await Promise.all([
     api.event(id),
@@ -49,21 +53,26 @@ function Editor({
 }) {
   const [, render] = useState(0);
   const [summary, setSummary] = useState(initial);
-  const [stale, setStale] = useState(false);
+  const [freshness, setFreshness] = useState<'latest' | 'loading' | 'failed'>(
+    'latest',
+  );
+  const [missing, setMissing] = useState<string[]>([]);
   const generation = useRef(0);
   const [filters, setFilters] = useState(initialFilters);
   const online = useOnline();
   async function refreshSummary() {
     const request = ++generation.current;
-    setStale(true);
+    setFreshness('loading');
     try {
       const latest = await api.summary(event.id);
-      if (request === generation.current) {
-        setSummary(latest);
-        setStale(false);
-      }
-    } catch {
-      /* Keep the last confirmed summary marked as stale. */
+      if (request !== generation.current) return false;
+      setSummary(latest);
+      setFreshness('latest');
+      return true;
+    } catch (error) {
+      if (request === generation.current) setFreshness('failed');
+      if (notFound(error)) return null;
+      return false;
     }
   }
   const [queues] = useState(
@@ -85,7 +94,37 @@ function Editor({
         ]),
       ),
   );
-  const confirmed = Array.from(queues.values(), (q) => q.row);
+  const confirmed = Array.from(queues.values(), (q) => q.row).filter(
+    (row) => !missing.includes(row.memberId),
+  );
+  async function recover(memberId: string, queue: SaveQueue) {
+    function markMissing() {
+      setMissing((prev) =>
+        prev.includes(memberId) ? prev : [...prev, memberId],
+      );
+    }
+    try {
+      const answers = await api.participants(event.id);
+      const latest = answers.participants.find(
+        (row) => row.memberId === memberId,
+      );
+      const summaryResult = await refreshSummary();
+      if (!latest || summaryResult === null) {
+        markMissing();
+        return;
+      }
+      if (!summaryResult) throw new Error('Summary readback not confirmed');
+      queue.reconcile(latest);
+    } catch (error) {
+      if (!notFound(error)) throw error;
+      markMissing();
+      void refreshSummary();
+    }
+  }
+  const awaitingReadback = [...queues.values()].some(
+    (queue) =>
+      queue.state === 'uncertain' && !missing.includes(queue.row.memberId),
+  );
   const visible = visibleRows(
     confirmed,
     filters,
@@ -105,8 +144,14 @@ function Editor({
         <VStack gap={2}>
           <Heading level={1}>{event.title}</Heading>
           <Text>
-            {event.eventDate} {event.startTime} {event.location}
+            {event.eventDate} {event.location}
           </Text>
+          <Text>
+            種別：{eventKindLabels[event.eventType] ?? event.eventType}
+          </Text>
+          <Text>集合：{event.meetingTime ?? '未設定'}</Text>
+          <Text>開始：{event.startTime ?? '未設定'}</Text>
+          <Text>終了：{event.endTime ?? '未設定'}</Text>
           {event.status === 'cancelled' && (
             <p className="bg-schedule-danger-surface p-2 text-schedule-danger">
               ⦸ 中止
@@ -135,8 +180,14 @@ function Editor({
           ⦸ オフラインです。変更できません。
         </p>
       )}
-      <Summary data={summary} rows={confirmed} stale={stale} />
-      {stale && (
+      <Summary data={summary} rows={confirmed} stale={freshness === 'failed'} />
+      {freshness === 'loading' && <p role="status">集計を更新中…</p>}
+      {freshness === 'latest' && (
+        <p role="status">
+          {awaitingReadback ? '集計は保存結果の確認待ちです' : '最新の集計'}
+        </p>
+      )}
+      {freshness === 'failed' && (
         <Button
           label="集計を再取得"
           isDisabled={!online}
@@ -160,6 +211,24 @@ function Editor({
                   : '対象者はいません'}
               </Text>
             )}
+            {missing.map((id) => (
+              <section
+                role="alert"
+                key={id}
+                className="bg-schedule-danger-surface p-2 text-schedule-danger"
+              >
+                <p>回答対象が見つかりません：{queues.get(id)?.row.name}</p>
+                <Button
+                  label="対象外の回答を閉じる"
+                  onClick={() => {
+                    queues.delete(id);
+                    setMissing((rows) =>
+                      rows.filter((memberId) => memberId !== id),
+                    );
+                  }}
+                />
+              </section>
+            ))}
             <ul className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
               {visible.map(({ memberId }) => {
                 const queue = queues.get(memberId)!;
@@ -169,17 +238,7 @@ function Editor({
                     queue={queue}
                     event={event}
                     online={online}
-                    reload={async () => {
-                      const [answers] = await Promise.all([
-                        api.participants(event.id),
-                        refreshSummary(),
-                      ]);
-                      const latest = answers.participants.find(
-                        (r) => r.memberId === memberId,
-                      );
-                      if (!latest) throw new Error('Answer no longer visible');
-                      queue.reconcile(latest);
-                    }}
+                    reload={() => recover(memberId, queue)}
                   />
                 );
               })}

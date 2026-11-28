@@ -223,3 +223,174 @@ it('uses memory when storage is blocked and keeps navigation hints and settings'
   await mount('/answers');
   expect(host.textContent).toContain('予定を選んでください');
 });
+
+it('MVP-RECOVERY keeps a row blocked until both readbacks succeed and can close a removed row', async () => {
+  let summaryFails = false;
+  let memberGone = false;
+  let patches = 0;
+  const requests = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') {
+      patches++;
+      return new Response('offline', { status: 503 });
+    }
+    if (url.endsWith('/participants'))
+      return ok({
+        eventId: 'e',
+        eventDate: evt.eventDate,
+        title: evt.title,
+        participants: memberGone ? [] : [row],
+      });
+    if (url.endsWith('/summary'))
+      return summaryFails
+        ? new Response('offline', { status: 503 })
+        : ok(summary);
+    return ok(evt);
+  });
+  vi.stubGlobal('fetch', requests);
+  await mount('/events/e');
+  await pick(select('弁当'), '2');
+  expect(host.textContent).toContain('保存結果を確認できません');
+  summaryFails = true;
+  await click('最新値を再取得');
+  expect(host.textContent).toContain('集計の最新値を取得できませんでした');
+  expect(select('弁当').disabled).toBe(true);
+  expect(host.textContent).not.toContain(
+    '最新値を取得しました。内容を確認してください',
+  );
+  summaryFails = false;
+  await click('最新値を再取得');
+  expect(host.textContent).toContain(
+    '最新値を取得しました。内容を確認してください',
+  );
+  await click('確認を閉じる');
+  await pick(select('弁当'), '2');
+  memberGone = true;
+  await click('最新値を再取得');
+  expect(host.textContent).toContain('回答対象が見つかりません');
+  await click('対象外の回答を閉じる');
+  expect(host.textContent).toContain('対象者はいません');
+  expect(patches).toBe(2);
+});
+
+it('MVP-OVERVIEW shows event kind and explicitly distinguishes an unspecified time', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.endsWith('/participants')
+        ? ok({
+            eventId: 'e',
+            eventDate: evt.eventDate,
+            title: evt.title,
+            participants: [row],
+          })
+        : url.endsWith('/summary')
+          ? ok(summary)
+          : ok({
+              ...evt,
+              eventType: 'official_game',
+              meetingTime: '08:30',
+              startTime: '09:00',
+              endTime: null,
+            }),
+    ),
+  );
+  await mount('/events/e');
+  expect(host.textContent).toContain('種別：公式戦');
+  expect(host.textContent).toContain('集合：08:30');
+  expect(host.textContent).toContain('開始：09:00');
+  expect(host.textContent).toContain('終了：未設定');
+});
+
+it('MVP-SUMMARY preserves successful save while summary loads, fails and manually retries', async () => {
+  let summaryReads = 0;
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH')
+        return ok({ ...row, eventId: 'e', lunchType: 2, version: 2 });
+      if (url.endsWith('/participants'))
+        return ok({
+          eventId: 'e',
+          eventDate: evt.eventDate,
+          title: evt.title,
+          participants: [row],
+        });
+      if (url.endsWith('/summary'))
+        return ++summaryReads === 2 ? delayed : ok(summary);
+      return ok(evt);
+    }),
+  );
+  await mount('/events/e');
+  await pick(select('弁当'), '2');
+  expect(host.textContent).toContain('保存済み');
+  expect(host.textContent).toContain('集計を更新中…');
+  expect(host.textContent).not.toContain('集計の最新値を取得できませんでした');
+  await act(async () => {
+    finish(new Response('offline', { status: 503 }));
+    await settle();
+  });
+  expect(host.textContent).toContain('保存済み');
+  expect(host.textContent).toContain('集計の最新値を取得できませんでした');
+  await click('集計を再取得');
+  expect(host.textContent).toContain('最新の集計');
+  expect(host.textContent).toContain('保存済み');
+  expect(host.textContent).not.toContain('集計の最新値を取得できませんでした');
+});
+
+it.each(['not found', 'malformed success', 'skipped version'])(
+  'MVP-SAVE %s can only be resolved by explicit readback',
+  async (mode) => {
+    let requests = 0,
+      removed = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          requests++;
+          return mode === 'malformed success'
+            ? ok({ unexpected: true })
+            : ok({ ...row, eventId: 'e', lunchType: 2, version: 5 });
+        }
+        if (url.endsWith('/participants')) {
+          if (removed)
+            return new Response(
+              JSON.stringify({
+                success: false,
+                data: null,
+                error: { code: 'NOT_FOUND', message: 'missing', details: null },
+              }),
+              { status: 404 },
+            );
+          return ok({
+            eventId: 'e',
+            eventDate: evt.eventDate,
+            title: evt.title,
+            participants: [row],
+          });
+        }
+        if (url.endsWith('/summary')) return ok(summary);
+        return ok(evt);
+      }),
+    );
+    await mount('/events/e');
+    await pick(select('弁当'), '2');
+    expect(host.textContent).toContain('保存結果を確認できません');
+    removed = mode === 'not found';
+    await click('最新値を再取得');
+    if (removed) {
+      expect(host.textContent).toContain('回答対象が見つかりません');
+      await click('対象外の回答を閉じる');
+      expect(host.textContent).toContain('対象者はいません');
+    } else {
+      expect(host.textContent).toContain(
+        '最新値を取得しました。内容を確認してください',
+      );
+      expect(select('弁当').value).toBe('1');
+    }
+    expect(requests).toBe(1);
+  },
+);

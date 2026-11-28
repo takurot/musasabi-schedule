@@ -1,22 +1,28 @@
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+
+async function fixedMonth(page: Page) {
+  await page.addInitScript((instant) => {
+    const RealDate = Date;
+    globalThis.Date = new Proxy(RealDate, {
+      construct(target, args) {
+        return Reflect.construct(target, args.length ? args : [instant]);
+      },
+      get(target, key, receiver) {
+        return key === 'now'
+          ? () => instant
+          : Reflect.get(target, key, receiver);
+      },
+    });
+  }, Date.parse('2026-11-30T15:30:00Z'));
+}
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`TC-001/002/003/007/013/014 MVP-THEME ${colorScheme} mobile schedule and persisted attendance`, async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme });
-    await page.addInitScript((instant) => {
-      const RealDate = Date;
-      globalThis.Date = new Proxy(RealDate, {
-        construct(target, args) {
-          return Reflect.construct(target, args.length ? args : [instant]);
-        },
-        get(target, key, receiver) {
-          return key === 'now'
-            ? () => instant
-            : Reflect.get(target, key, receiver);
-        },
-      });
-    }, Date.parse('2026-11-30T15:30:00Z'));
+    await fixedMonth(page);
     await page.goto('/');
     await expect(page.getByRole('heading', { name: '月間予定' })).toBeVisible();
     await expect(page.getByText('2026年12月', { exact: true })).toBeVisible();
@@ -24,7 +30,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.getByRole('link', { name: '6日 2件', exact: true }).click();
     await page.getByRole('link', { name: /練習試合/ }).click();
     await expect(page.getByRole('heading', { name: '練習試合' })).toBeVisible();
-    const row = page.getByRole('listitem').filter({ hasText: '架空 選手01' });
+    const name = colorScheme === 'light' ? '架空 選手01' : '架空 選手06';
+    const row = page
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('heading', { name: new RegExp(name) }) });
     await row.getByLabel('出欠').selectOption('present');
     await expect(row.getByText('保存済み')).toBeVisible();
     await row.getByLabel('乗合').selectOption('required');
@@ -100,5 +109,176 @@ for (const colorScheme of ['light', 'dark'] as const) {
     expect(patches).toBe(1);
     await page.getByRole('button', { name: '絞り込みをリセット' }).click();
     await expect(row.getByLabel('出欠')).toHaveValue('present');
+  });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`MVP-A11Y ${colorScheme} 320px calendar has usable day targets`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.emulateMedia({ colorScheme });
+    await fixedMonth(page);
+    await page.goto('/');
+    const month = page.getByText('2026年12月', { exact: true });
+    await expect(month).toBeVisible();
+    await page.getByRole('button', { name: 'カレンダー' }).click();
+    const day = page.getByRole('link', { name: '6日 2件' });
+    await expect(day).toBeVisible();
+    const box = await day.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  });
+}
+
+test('MVP-SAVE hung network reaches uncertainty without automatic retries', async ({
+  page,
+}) => {
+  const member = 'demo-member-05';
+  let requests = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    `**/api/events/demo-event-01/participants/${member}`,
+    async (route) => {
+      requests++;
+      await held;
+      await route.abort().catch(() => {});
+    },
+  );
+  await page.goto('/events/demo-event-01');
+  const row = page
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: /架空 選手05/ }) });
+  try {
+    await row.getByLabel('出欠').selectOption('present');
+    await expect(row.getByText('保存中…')).toBeVisible();
+    await expect(
+      row.getByText('保存結果を確認できません。再取得してください'),
+    ).toBeVisible({ timeout: 12000 });
+    await row.getByRole('button', { name: '最新値を再取得' }).click();
+    await expect(
+      row.getByText('最新値を取得しました。内容を確認してください'),
+    ).toBeVisible();
+    await expect(row.getByLabel('出欠')).toHaveValue('unanswered');
+    expect(requests).toBe(1);
+  } finally {
+    release();
+  }
+});
+
+async function assertRenderedContrast(
+  locator: import('@playwright/test').Locator,
+  name: string,
+) {
+  await expect(locator).toBeVisible();
+  const ratio = await locator.evaluate((element) => {
+    const ctx = document
+      .createElement('canvas')
+      .getContext('2d', { willReadFrequently: true })!;
+    const color = (css: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
+    const mix = (fg: number[], bg: number[]) =>
+      bg.map((n, i) => (i === 3 ? 1 : fg[i] * fg[3] + n * (1 - fg[3])));
+    const stack: Element[] = [];
+    for (let node: Element | null = element; node; node = node.parentElement)
+      stack.unshift(node);
+    const bg = stack.reduce(
+      (under, node) =>
+        mix(color(getComputedStyle(node).backgroundColor), under),
+      [255, 255, 255, 1],
+    );
+    const foreground = mix(color(getComputedStyle(element).color), bg);
+    const luminance = (rgb: number[]) =>
+      rgb
+        .slice(0, 3)
+        .map((n) => n / 255)
+        .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4))
+        .reduce((a, n, i) => a + n * [0.2126, 0.7152, 0.0722][i], 0);
+    const [a, b] = [luminance(foreground), luminance(bg)].sort((x, y) => y - x);
+    return (a + 0.05) / (b + 0.05);
+  });
+  expect(ratio, name).toBeGreaterThanOrEqual(4.5);
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`MVP-AA ${colorScheme} rendered colors on normal, focus, hover, and alert text`, async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await browser.newContext({
+      colorScheme,
+      baseURL,
+      viewport: { width: 900, height: 844 },
+    });
+    try {
+      const page = await context.newPage();
+      await fixedMonth(page);
+      await page.goto('/');
+      await assertRenderedContrast(
+        page.getByRole('heading', { name: '月間予定' }),
+        'schedule heading',
+      );
+      const tab = page.getByRole('button', { name: '一覧' });
+      await assertRenderedContrast(tab, 'primary button');
+      await tab.hover();
+      await assertRenderedContrast(tab, 'primary button hover');
+      await page.getByRole('button', { name: 'カレンダー' }).click();
+      const day = page.getByRole('link', { name: '6日 2件' });
+      await assertRenderedContrast(day, 'calendar link');
+      await day.hover();
+      expect(await day.evaluate((el) => el.matches(':hover'))).toBe(true);
+      await assertRenderedContrast(day, 'calendar link hover');
+      await page.keyboard.press('Tab');
+      await day.focus();
+      await expect(day).toBeFocused();
+      await assertRenderedContrast(day, 'calendar link focus');
+      await page.goto('/events/demo-event-11');
+      await assertRenderedContrast(page.getByText('⦸ 中止'), 'cancelled alert');
+      await assertRenderedContrast(
+        page.getByText(/ⓘ 未回答が/),
+        'warning alert',
+      );
+      const row = page.getByRole('listitem').filter({
+        has: page.getByRole('heading', {
+          name: colorScheme === 'light' ? /架空 選手07/ : /架空 選手08/,
+        }),
+      });
+      const attendance = row.getByLabel('出欠');
+      await assertRenderedContrast(
+        row.getByText('ⓘ 未回答', { exact: true }),
+        'unanswered',
+      );
+      for (const [value, label] of [
+        ['present', '✓ 出席'],
+        ['absent', '× 欠席'],
+      ]) {
+        await attendance.selectOption(value);
+        await expect(row.getByText('保存済み')).toBeVisible();
+        await assertRenderedContrast(
+          row.getByText(label, { exact: true }),
+          value,
+        );
+      }
+      await context.setOffline(true);
+      await assertRenderedContrast(
+        page.getByText(/オフラインです/),
+        'offline alert',
+      );
+    } finally {
+      await context.close();
+    }
   });
 }
