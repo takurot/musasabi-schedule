@@ -1,20 +1,10 @@
 import { env } from 'cloudflare:workers';
 import { expect, it } from 'vitest';
 
-const sources = import.meta.glob<string>('../../migrations/*.sql', {
-  eager: true,
-  query: '?raw',
-  import: 'default',
-});
+import { migrate } from './fixtures';
 
-it('MVP-DB creates all six team-owned tables and rejects cross-team and invalid answers', async () => {
-  for (const name of Object.keys(sources).sort()) {
-    const statements = sources[name]
-      .split('--> statement-breakpoint')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    await env.DB.batch(statements.map((s) => env.DB.prepare(s)));
-  }
+it('MVP-DB creates all six 0000 tables and rejects cross-team and invalid answers', async () => {
+  await migrate(env.DB, 'initial');
   const tables = await env.DB.prepare(
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name",
   ).all();

@@ -209,3 +209,83 @@ export const eventLunchMenus = sqliteTable(
     }),
   ],
 );
+
+export const teamLogins = sqliteTable(
+  'team_logins',
+  {
+    id: text().primaryKey().notNull(),
+    teamId: teamId(),
+    role: text({ enum: ['admin', 'general'] }).notNull(),
+    loginName: text('login_name').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    salt: text().notNull(),
+    iterations: integer().notNull(),
+  },
+  (t) => [
+    unique('team_logins_login_name').on(t.loginName),
+    unique('team_logins_team_role').on(t.teamId, t.role),
+    unique('team_logins_team_id').on(t.teamId, t.id),
+    check('team_logins_role', sql`${t.role} IN ('admin','general')`),
+    check(
+      'team_logins_iterations',
+      sql`typeof(${t.iterations}) = 'integer' AND ${t.iterations} BETWEEN 1 AND 9007199254740991`,
+    ),
+  ],
+);
+
+export const sessions = sqliteTable(
+  'sessions',
+  {
+    idHash: text('id_hash').primaryKey().notNull(),
+    loginId: text('login_id')
+      .notNull()
+      .references(() => teamLogins.id),
+    lastUsedAt: timestamp('last_used_at'),
+  },
+  (t) => [
+    index('sessions_login').on(t.loginId),
+    index('sessions_last_used_at').on(t.lastUsedAt),
+  ],
+);
+
+export const auditLogs = sqliteTable(
+  'audit_logs',
+  {
+    id: text().primaryKey().notNull(),
+    teamId: text('team_id').notNull(),
+    loginId: text('login_id').notNull(),
+    operatorName: text('operator_name'),
+    action: text().notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: text('entity_id').notNull(),
+    beforeJson: text('before_json', { mode: 'json' }),
+    afterJson: text('after_json', { mode: 'json' }),
+    createdAt: timestamp('created_at'),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.teamId, t.loginId],
+      foreignColumns: [teamLogins.teamId, teamLogins.id],
+    }),
+    index('audit_logs_team_created').on(t.teamId, t.createdAt),
+    index('audit_logs_team_entity').on(t.teamId, t.entityType, t.entityId),
+  ],
+);
+
+export const teamSettings = sqliteTable(
+  'team_settings',
+  {
+    teamId: teamId().primaryKey(),
+    memberNameDisplay: text('member_name_display', {
+      enum: ['full_name', 'last_name'],
+    })
+      .notNull()
+      .default('full_name'),
+  },
+  (t) => [
+    check(
+      'team_settings_member_name_display',
+      sql`${t.memberNameDisplay} IN ('full_name','last_name')`,
+    ),
+  ],
+);

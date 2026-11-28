@@ -8,6 +8,13 @@
       "when": 1795839969847,
       "tag": "0000_curly_gorgon",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795858426293,
+      "tag": "0001_team_auth",
+      "breakpoints": true
     }
   ]
 }
