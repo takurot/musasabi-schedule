@@ -1,0 +1,148 @@
+import type { EventDetail, Participant, Summary } from '../../shared/schemas';
+import { eventStatus } from '../../shared/jst';
+
+const projection = `e.id,e.title,e.event_type AS eventType,e.event_date AS eventDate,
+  e.meeting_time AS meetingTime,e.start_time AS startTime,e.end_time AS endTime,e.location,e.map_url AS mapUrl,e.opponent,e.description,
+  e.response_deadline AS responseDeadline,e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,e.status`;
+const visible = 'e.team_id=? AND e.deleted_at IS NULL';
+const visibleParticipants =
+  'p.team_id=e.team_id AND p.event_id=e.id AND p.excluded_at IS NULL';
+const count = (condition: string, name: string) =>
+  `COUNT(CASE WHEN ${condition} THEN 1 END) AS ${name}`;
+const countAttendance = ['present', 'absent', 'unanswered']
+  .map((a) => count(`p.attendance='${a}'`, a))
+  .join(',');
+const summaryFields = [
+  count('p.member_id IS NOT NULL', 'total'),
+  countAttendance,
+  ...['required', 'not_required', 'unanswered'].map((a, i) =>
+    count(`p.attendance='present' AND p.carpool='${a}'`, `carpool${i}`),
+  ),
+  ...[1, 2, 3, 4, 5].map((i) =>
+    count(`p.attendance='present' AND p.lunch_type=${i}`, `lunch${i}`),
+  ),
+].join(',');
+
+type EventRow = Omit<
+  EventDetail,
+  'carpoolEnabled' | 'lunchEnabled' | 'status'
+> & {
+  carpoolEnabled: 0 | 1;
+  lunchEnabled: 0 | 1;
+  status: 'scheduled' | 'cancelled';
+};
+function describe<T extends EventRow>(row: T, now: number) {
+  const { carpoolEnabled, lunchEnabled, status, ...details } = row;
+  return {
+    ...details,
+    carpoolEnabled: !!carpoolEnabled,
+    lunchEnabled: !!lunchEnabled,
+    status: eventStatus(status, row.eventDate, row.endTime, now),
+  };
+}
+export async function getMonth(
+  db: D1Database,
+  team: string,
+  month: string,
+  now: number,
+) {
+  const { results } = await db
+    .prepare(
+      `SELECT ${projection},${countAttendance}
+    FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
+    WHERE ${visible} AND e.event_date >= ? AND e.event_date <= ? GROUP BY e.id ORDER BY e.event_date,e.start_time,e.id`,
+    )
+    .bind(team, `${month}-01`, `${month}-31`)
+    .all<EventRow & { present: number; absent: number; unanswered: number }>();
+  return { month, events: results.map((e) => describe(e, now)) };
+}
+export async function getEvent(
+  db: D1Database,
+  team: string,
+  id: string,
+  now: number,
+) {
+  const row = await db
+    .prepare(`SELECT ${projection} FROM events e WHERE ${visible} AND e.id=?`)
+    .bind(team, id)
+    .first<EventRow>();
+  return row ? describe(row, now) : null;
+}
+export async function getParticipants(
+  db: D1Database,
+  team: string,
+  id: string,
+  now: number,
+) {
+  const event = await getEvent(db, team, id, now);
+  if (!event) return null;
+  const rows = await db
+    .prepare(
+      `SELECT p.member_id AS memberId, m.last_name || ' ' || m.first_name AS name, m.furigana, m.grade,
+    p.attendance,p.carpool,p.lunch_type AS lunchType,p.version,p.updated_at AS updatedAt
+    FROM events e JOIN event_participants p ON ${visibleParticipants}
+    JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
+    WHERE ${visible} AND e.id=? ORDER BY p.member_id`,
+    )
+    .bind(team, id)
+    .all<Omit<Participant, 'editable'>>();
+  return {
+    eventId: id,
+    eventDate: event.eventDate,
+    title: event.title,
+    participants: rows.results.map((row) => ({ ...row, editable: true })),
+  };
+}
+export async function getSummary(
+  db: D1Database,
+  team: string,
+  id: string,
+): Promise<Summary | null> {
+  const row = await db
+    .prepare(
+      `SELECT e.id AS eventId,e.event_date AS eventDate,e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,${summaryFields}
+    FROM events e LEFT JOIN event_participants p ON ${visibleParticipants} WHERE ${visible} AND e.id=? GROUP BY e.id`,
+    )
+    .bind(team, id)
+    .first<{
+      eventId: string;
+      eventDate: string;
+      carpoolEnabled: number;
+      lunchEnabled: number;
+      total: number;
+      present: number;
+      absent: number;
+      unanswered: number;
+      carpool0: number;
+      carpool1: number;
+      carpool2: number;
+      lunch1: number;
+      lunch2: number;
+      lunch3: number;
+      lunch4: number;
+      lunch5: number;
+    }>();
+  if (!row) return null;
+  const { eventId, eventDate, total, present, absent, unanswered } = row;
+  const byType = [row.lunch1, row.lunch2, row.lunch3, row.lunch4, row.lunch5];
+  return {
+    eventId,
+    eventDate,
+    total,
+    present,
+    absent,
+    unanswered,
+    responseRate: total ? (present + absent) / total : null,
+    attendanceRate: total ? present / total : null,
+    carpool: row.carpoolEnabled
+      ? {
+          required: row.carpool0,
+          notRequired: row.carpool1,
+          unanswered: row.carpool2,
+        }
+      : null,
+    lunch: row.lunchEnabled
+      ? { byType, total: byType.reduce((sum, n) => sum + n, 0) }
+      : null,
+  };
+}

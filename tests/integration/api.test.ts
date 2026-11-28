@@ -1,0 +1,495 @@
+import { env, exports } from 'cloudflare:workers';
+import { expect, it, beforeAll, beforeEach } from 'vitest';
+import { migrate, seed } from './fixtures';
+import app from '../../src/server/index';
+
+const base = 'http://localhost';
+const event = '/api/events/demo-event-01';
+const answer = `${event}/participants/demo-member-01`;
+const get = async (path: string) => exports.default.fetch(base + path);
+const patch = async (
+  value: unknown,
+  path = answer,
+  headers: HeadersInit = {
+    Origin: base,
+    'Content-Type': 'application/json; charset=utf-8',
+  },
+) =>
+  exports.default.fetch(base + path, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(value),
+  });
+const read = async (path: string) => (await get(path)).json();
+
+beforeAll(async () => {
+  await migrate(env.DB);
+});
+beforeEach(async () => {
+  const tables = [
+    'event_lunch_menus',
+    'event_participants',
+    'events',
+    'lunch_menus',
+    'members',
+    'teams',
+  ];
+  await env.DB.batch(tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await seed(env.DB);
+});
+
+it('MVP-API-ERR rejects unknown API paths with a private JSON envelope', async () => {
+  const r = await get('/api/not-found');
+  expect(r.status).toBe(404);
+  expect(r.headers.get('Cache-Control')).toBe('no-store');
+  expect(await r.json()).toMatchObject({
+    success: false,
+    data: null,
+    error: { code: 'NOT_FOUND' },
+  });
+});
+
+it('TC-001/002/024 MVP-JST shows only the requested JST month and fixed team', async () => {
+  await env.DB.batch([
+    env.DB.prepare("insert into teams(id,name) values ('other','Other')"),
+    env.DB.prepare(
+      "insert into events(id,team_id,title,event_type,event_date) values ('foreign','other','Other','practice','2026-12-01'),('previous',?,'Previous','practice','2026-11-30'),('next',?,'Next','practice','2027-01-01')",
+    ).bind(env.TEAM_ID, env.TEAM_ID),
+    env.DB.prepare(
+      "insert into events(id,team_id,title,event_type,event_date,deleted_at) values ('deleted',?,'Deleted','practice','2026-12-01','2026-11-01T00:00:00Z')",
+    ).bind(env.TEAM_ID),
+  ]);
+  const r = await get('/api/events?month=2026-12');
+  expect(r.status).toBe(200);
+  expect(await r.json()).toMatchObject({
+    success: true,
+    data: {
+      events: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'demo-event-01',
+          eventDate: '2026-12-06',
+          present: 0,
+          absent: 0,
+          unanswered: 30,
+        }),
+      ]),
+    },
+    error: null,
+  });
+  expect(
+    (
+      (await read('/api/events?month=2026-12')) as {
+        data: { events: unknown[] };
+      }
+    ).data.events,
+  ).toHaveLength(12);
+  for (const path of [
+    '/api/events',
+    '/api/events?month=2026-13',
+    '/api/events?month=2026-1',
+    '/api/events?month=2026-12&month=2027-01',
+  ])
+    expect((await get(path)).status).toBe(400);
+  expect(await read('/api/events/foreign')).toEqual(
+    await read('/api/events/deleted'),
+  );
+  expect(await read(event)).toMatchObject({
+    data: { id: 'demo-event-01', carpoolEnabled: true, lunchEnabled: true },
+  });
+});
+
+it('TC-008–012/024 MVP-ZERO lists editable rows and SQL sums including zero-person null rates', async () => {
+  expect(await read(`${event}/participants`)).toMatchObject({
+    data: {
+      participants: expect.arrayContaining([
+        expect.objectContaining({
+          memberId: 'demo-member-01',
+          furigana: 'あお せんしゅ',
+          editable: true,
+        }),
+      ]),
+    },
+  });
+  expect(await read('/api/events/demo-event-04/summary')).toMatchObject({
+    data: { total: 0, responseRate: null, attendanceRate: null },
+  });
+  expect(await read(`${event}/summary`)).toMatchObject({
+    data: {
+      total: 30,
+      present: 0,
+      absent: 0,
+      unanswered: 30,
+      responseRate: 0,
+      attendanceRate: 0,
+      carpool: { required: 0, notRequired: 0, unanswered: 0 },
+      lunch: { total: 0, byType: [0, 0, 0, 0, 0] },
+    },
+  });
+});
+
+it('TC-013/017/028/031 serializes competing PATCHes, returns the winner, and resets dependent fields', async () => {
+  const results = await Promise.all([
+    patch({
+      version: 1,
+      attendance: 'present',
+      carpool: 'required',
+      lunchType: 3,
+    }),
+    patch({
+      version: 1,
+      attendance: 'present',
+      carpool: 'not_required',
+      lunchType: 4,
+    }),
+  ]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  const ok = (await results.find((r) => r.status === 200)!.json()) as {
+    data: { carpool: string; lunchType: number };
+  };
+  expect(ok.data).toMatchObject({ version: 2, attendance: 'present' });
+  expect(await results.find((r) => r.status === 409)!.json()).toMatchObject({
+    error: { code: 'VERSION_CONFLICT', details: ok.data },
+  });
+  expect(
+    await env.DB.prepare(
+      'select attendance,carpool,lunch_type,version,updated_by_role,updated_by_name from event_participants where event_id=? and member_id=?',
+    )
+      .bind('demo-event-01', 'demo-member-01')
+      .first(),
+  ).toEqual({
+    attendance: 'present',
+    carpool: ok.data.carpool,
+    lunch_type: ok.data.lunchType,
+    version: 2,
+    updated_by_role: 'admin',
+    updated_by_name: null,
+  });
+  expect(await read(`${event}/summary`)).toMatchObject({
+    data: { present: 1, lunch: { total: 1 } },
+  });
+  expect(
+    await (await patch({ version: 2, attendance: 'absent' })).json(),
+  ).toMatchObject({
+    data: {
+      attendance: 'absent',
+      carpool: 'unanswered',
+      lunchType: 0,
+      version: 3,
+    },
+  });
+  expect(await read(`${event}/summary`)).toMatchObject({
+    data: { absent: 1, present: 0, lunch: { total: 0 } },
+  });
+});
+
+it('MVP-PATCH/ORIGIN classifies invalid requests, cross-team/excluded rows, and semantic rejection without mutations', async () => {
+  for (const headers of [
+    {},
+    { Origin: 'null' },
+    { Origin: 'http://example.test', 'X-Forwarded-Host': 'localhost' },
+    { Origin: base, 'X-Forwarded-Host': 'example.test' },
+  ]) {
+    // An untrusted forwarded value cannot change the origin or Content-Type validation.
+    expect((await patch({}, answer, headers as HeadersInit)).status).toBe(
+      headers.Origin === base ? 400 : 403,
+    );
+  }
+  for (const invalid of [
+    {},
+    { version: 1 },
+    { version: 1, unknown: true },
+    null,
+    [],
+  ])
+    expect((await patch(invalid)).status).toBe(400);
+  for (const invalid of [
+    { version: null, attendance: 'absent' },
+    { version: 1, attendance: null },
+
+    { version: 1, lunchType: '1' },
+    { version: 1, lunchType: 2.5 },
+  ])
+    expect((await patch(invalid)).status).toBe(422);
+  expect(
+    (
+      await patch(
+        { version: 1, attendance: 'present', lunchType: 1 },
+        '/api/events/demo-event-02/participants/demo-member-01',
+      )
+    ).status,
+  ).toBe(422);
+  expect(
+    (
+      await patch(
+        { version: 1, attendance: 'present' },
+        `${event}/participants/missing`,
+      )
+    ).status,
+  ).toBe(404);
+  expect(await read(`${event}/summary`)).toMatchObject({
+    data: { present: 0, lunch: { total: 0 } },
+  });
+  expect((await patch({ version: 1, carpool: 'unanswered' })).status).toBe(200);
+});
+
+it('TC-029 real UPDATE failure is private and leaves version, DB rows and aggregate unchanged', async () => {
+  const before = await read(`${event}/summary`);
+  const original = await env.DB.prepare(
+    "SELECT * FROM event_participants WHERE event_id='demo-event-01' and member_id='demo-member-01'",
+  ).first();
+  await env.DB.prepare(
+    "CREATE TRIGGER fail_test_update BEFORE UPDATE ON event_participants BEGIN SELECT RAISE(ABORT, 'fixture opaque diagnostic'); END",
+  ).run();
+  try {
+    const r = await patch({ version: 1, attendance: 'present' });
+    expect(r.status).toBe(500);
+    const body = await r.json();
+    expect(body).toMatchObject({
+      success: false,
+      error: { code: 'INTERNAL_ERROR' },
+    });
+    expect(JSON.stringify(body)).not.toContain('fixture opaque diagnostic');
+    expect(await read(`${event}/summary`)).toEqual(before);
+    expect(
+      await env.DB.prepare(
+        "SELECT * FROM event_participants WHERE event_id='demo-event-01' and member_id='demo-member-01'",
+      ).first(),
+    ).toEqual(original);
+  } finally {
+    await env.DB.prepare('DROP TRIGGER fail_test_update').run();
+  }
+});
+
+it('MVP-TENANT rejects excluded rows and fails closed for non-existent configured team', async () => {
+  const other = '/api/events/unknown';
+  await env.DB.prepare(
+    "UPDATE event_participants SET excluded_at='2026-11-01T00:00:00Z' WHERE event_id='demo-event-01' and member_id='demo-member-01'",
+  ).run();
+  expect(
+    await (await patch({ version: 1, attendance: 'present' })).json(),
+  ).toEqual(await read(other));
+  expect(await read(`${event}/summary`)).toMatchObject({ data: { total: 29 } });
+  expect(await read(`${event}/participants`)).not.toMatchObject({
+    data: {
+      participants: expect.arrayContaining([
+        expect.objectContaining({ memberId: 'demo-member-01' }),
+      ]),
+    },
+  });
+  for (const team of ['unknown-valid', 'invalid/team']) {
+    const res = await app.fetch(new Request(base + event), {
+      DB: env.DB,
+      TEAM_ID: team,
+    });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({
+      success: false,
+      data: null,
+      error: { code: 'INTERNAL_ERROR' },
+    });
+  }
+});
+
+it('MVP-PERF does not add statements per event or participant', async () => {
+  let prepared = 0;
+  const counted = new Proxy(env.DB, {
+    get(target, property, receiver) {
+      if (property === 'prepare')
+        return (sql: string) => {
+          prepared++;
+          return target.prepare(sql);
+        };
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  const paths = [
+    '/api/events?month=2026-12',
+    `${event}/participants`,
+    `${event}/summary`,
+  ];
+  async function measure() {
+    const sizes: number[] = [];
+    const calls: number[] = [];
+    for (const path of paths) {
+      prepared = 0;
+      const response = await app.fetch(new Request(base + path), {
+        DB: counted,
+        TEAM_ID: env.TEAM_ID,
+      });
+      expect(response.status).toBe(200);
+      const payload = (await response.json()) as {
+        data: { events?: unknown[]; participants?: unknown[]; total?: number };
+      };
+      sizes.push(
+        payload.data.events?.length ??
+          payload.data.participants?.length ??
+          payload.data.total ??
+          -1,
+      );
+      calls.push(prepared);
+    }
+    return { sizes, calls };
+  }
+  const before = await measure();
+  await env.DB.batch([
+    env.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 31 UNION ALL SELECT i+1 FROM n WHERE i<100)
+      INSERT INTO members(id,team_id,last_name,first_name,grade) SELECT 'perf-member-'||i,?,'架空','測定',1 FROM n`,
+    ).bind(env.TEAM_ID),
+    env.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 13 UNION ALL SELECT i+1 FROM n WHERE i<100)
+      INSERT INTO events(id,team_id,title,event_type,event_date) SELECT 'perf-event-'||i,?,'測定','practice','2026-12-01' FROM n`,
+    ).bind(env.TEAM_ID),
+    env.DB.prepare(
+      `INSERT INTO event_participants(team_id,event_id,member_id)
+      SELECT team_id,'demo-event-01',id FROM members WHERE team_id=? AND id GLOB 'perf-member-*'`,
+    ).bind(env.TEAM_ID),
+  ]);
+  const after = await measure();
+  expect(before.sizes).toEqual([12, 30, 30]);
+  expect(after.sizes).toEqual([100, 100, 100]);
+  expect(after.calls).toEqual(before.calls);
+});
+
+it('MVP-ORIGIN rejects a valid update from a different or missing Origin without changing D1 or aggregates', async () => {
+  const update = {
+    version: 1,
+    attendance: 'present',
+    carpool: 'required',
+    lunchType: 2,
+  };
+  const snapshot = async () => ({
+    row: await env.DB.prepare(
+      'SELECT * FROM event_participants WHERE event_id=? AND member_id=?',
+    )
+      .bind('demo-event-01', 'demo-member-01')
+      .first(),
+    summary: await read(`${event}/summary`),
+    month: await read('/api/events?month=2026-12'),
+  });
+  const before = await snapshot();
+  for (const origin of [undefined, 'null', 'http://localhost:8000']) {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    if (origin !== undefined) headers.set('Origin', origin);
+    const response = await patch(update, answer, headers);
+    expect(response.status).toBe(403);
+    expect(await snapshot()).toEqual(before);
+  }
+  expect((await patch(update)).status).toBe(200);
+  expect(
+    (
+      await patch(
+        { version: 1, attendance: 'absent' },
+        `${event}/participants/demo-member-02`,
+      )
+    ).status,
+  ).toBe(200);
+  expect((await snapshot()).row).toMatchObject({
+    attendance: 'present',
+    carpool: 'required',
+    lunch_type: 2,
+    version: 2,
+  });
+  expect(await read('/api/events?month=2026-12')).toMatchObject({
+    data: {
+      events: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'demo-event-01',
+          present: 1,
+          absent: 1,
+          unanswered: 28,
+        }),
+      ]),
+    },
+  });
+});
+
+it('MVP-TENANT treats a real second-team answer and missing resources identically under the configured team', async () => {
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO teams(id,name) VALUES ('test-team-two','架空2')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO events(id,team_id,title,event_type,event_date) VALUES ('second-event','test-team-two','架空の別予定','practice','2026-12-06')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO members(id,team_id,last_name,first_name,grade) VALUES ('second-player','test-team-two','架空','二号',2)",
+    ),
+    env.DB.prepare(
+      "INSERT INTO event_participants(team_id,event_id,member_id) VALUES ('test-team-two','second-event','second-player')",
+    ),
+  ]);
+  const second = '/api/events/second-event',
+    missing = '/api/events/not-present';
+  const row = () =>
+    env.DB.prepare(
+      "SELECT * FROM event_participants WHERE team_id='test-team-two' AND member_id='second-player'",
+    ).first();
+  const own = () =>
+    Promise.all(
+      [
+        '/api/events?month=2026-12',
+        `${event}/participants`,
+        `${event}/summary`,
+      ].map(read),
+    );
+  const before = await row(),
+    ownBefore = await own();
+  expect(before).toMatchObject({ attendance: 'unanswered', version: 1 });
+  for (const suffix of ['', '/participants', '/summary']) {
+    const [denied, absent] = await Promise.all([
+      get(second + suffix),
+      get(missing + suffix),
+    ]);
+    expect([denied.status, absent.status]).toEqual([404, 404]);
+    expect(await denied.json()).toEqual(await absent.json());
+  }
+  const [denied, absent] = await Promise.all(
+    [second, missing].map((path) =>
+      patch(
+        { version: 1, attendance: 'present' },
+        `${path}/participants/second-player`,
+      ),
+    ),
+  );
+  expect([denied.status, absent.status]).toEqual([404, 404]);
+  expect(await denied.json()).toEqual(await absent.json());
+  expect(await row()).toEqual(before);
+  expect(await own()).toEqual(ownBefore);
+});
+
+it('F2/F4 rejects missing version, invalid explicit options for nonattendance, and updates under a deleted parent', async () => {
+  const participant = () =>
+    env.DB.prepare(
+      'SELECT * FROM event_participants WHERE event_id=? AND member_id=?',
+    )
+      .bind('demo-event-01', 'demo-member-01')
+      .first();
+  const initial = await participant();
+  const initialSummary = await read(`${event}/summary`);
+  const rejected = await patch({ attendance: 'present' });
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toMatchObject({
+    error: { code: 'INVALID_REQUEST' },
+  });
+  for (const value of [
+    { attendance: 'absent', carpool: 'required' },
+    { attendance: 'unanswered', lunchType: 2 },
+  ]) {
+    const response = await patch({ version: 1, ...value });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'VALIDATION_ERROR' },
+    });
+  }
+  expect(await participant()).toEqual(initial);
+  expect(await read(`${event}/summary`)).toEqual(initialSummary);
+  await env.DB.prepare('UPDATE events SET deleted_at=? WHERE id=?')
+    .bind('2026-11-01T00:00:00Z', 'demo-event-01')
+    .run();
+  const response = await patch({ version: 1, attendance: 'present' });
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual(await read('/api/events/not-present'));
+  expect(await participant()).toEqual(initial);
+  expect((await get(`${event}/summary`)).status).toBe(404);
+});

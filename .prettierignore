@@ -1,0 +1,13 @@
+/worker-configuration.d.ts
+/src/client/styles/musasabi.*
+/migrations/
+/dist/
+/.wrangler/
+/coverage/
+/playwright-report/
+/test-results/
+/docs/design-md-sistema-de-monitoreo-el-ctrico-wattvision-DESIGN.md
+/docs/SPEC.md
+/docs/DESIGN.md
+/AGENTS.md
+/CLAUDE.md

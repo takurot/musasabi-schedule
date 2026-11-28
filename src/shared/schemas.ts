@@ -1,0 +1,107 @@
+import { z } from 'zod';
+
+export const attendance = z.enum(['unanswered', 'present', 'absent']);
+export const carpool = z.enum(['unanswered', 'required', 'not_required']);
+export const lunchType = z.int().min(0).max(5);
+export const version = z.int().positive();
+export const errorCode = z.enum([
+  'INVALID_REQUEST',
+  'FORBIDDEN',
+  'DEADLINE_EXCEEDED',
+  'EVENT_CLOSED',
+  'NOT_FOUND',
+  'VERSION_CONFLICT',
+  'VALIDATION_ERROR',
+  'INTERNAL_ERROR',
+]);
+export type ErrorCode = z.infer<typeof errorCode>;
+const fields = { attendance, carpool, lunchType };
+export const answerValues = z.object(fields);
+export type AnswerValues = z.infer<typeof answerValues>;
+export const answerPatch = answerValues.partial().extend({ version });
+export type AnswerPatch = z.infer<typeof answerPatch>;
+export const patchStructure = z
+  .strictObject({
+    attendance: z.unknown().optional(),
+    carpool: z.unknown().optional(),
+    lunchType: z.unknown().optional(),
+    version: z.unknown(),
+  })
+  .refine(
+    (data) => Object.hasOwn(data, 'version') && Object.keys(data).length > 1,
+  );
+export const confirmedAnswer = answerValues.extend({
+  eventId: z.string(),
+  memberId: z.string(),
+  version,
+  updatedAt: z.string().nullable(),
+});
+export type ConfirmedAnswer = z.infer<typeof confirmedAnswer>;
+export const participant = confirmedAnswer.omit({ eventId: true }).extend({
+  name: z.string(),
+  furigana: z.string().nullable(),
+  grade: z.int().min(1).max(6),
+  editable: z.boolean(),
+});
+export type Participant = z.infer<typeof participant>;
+export const participantList = z.object({
+  eventId: z.string(),
+  eventDate: z.iso.date(),
+  title: z.string(),
+  participants: z.array(participant),
+});
+export const eventDetail = z.object({
+  id: z.string(),
+  title: z.string(),
+  eventType: z.string(),
+  eventDate: z.iso.date(),
+  meetingTime: z.string().nullable(),
+  startTime: z.string().nullable(),
+  endTime: z.string().nullable(),
+  location: z.string().nullable(),
+  mapUrl: z.string().nullable(),
+  opponent: z.string().nullable(),
+  description: z.string().nullable(),
+  responseDeadline: z.string().nullable(),
+  carpoolEnabled: z.boolean(),
+  lunchEnabled: z.boolean(),
+  status: z.enum(['scheduled', 'finished', 'cancelled']),
+});
+export type EventDetail = z.infer<typeof eventDetail>;
+const counts = {
+  present: z.int().nonnegative(),
+  absent: z.int().nonnegative(),
+  unanswered: z.int().nonnegative(),
+};
+export const monthlyEvent = eventDetail.extend(counts);
+export type MonthlyEvent = z.infer<typeof monthlyEvent>;
+export const monthlyEvents = z.object({
+  month: z.string(),
+  events: z.array(monthlyEvent),
+});
+export const summary = z.object({
+  eventId: z.string(),
+  eventDate: z.iso.date(),
+  ...counts,
+  total: z.int().nonnegative(),
+  responseRate: z.number().nullable(),
+  attendanceRate: z.number().nullable(),
+  carpool: z
+    .object({ required: z.int(), notRequired: z.int(), unanswered: z.int() })
+    .nullable(),
+  lunch: z
+    .object({ total: z.int(), byType: z.array(z.int()).length(5) })
+    .nullable(),
+});
+export type Summary = z.infer<typeof summary>;
+export const failedEnvelope = z.object({
+  success: z.literal(false),
+  data: z.null(),
+  error: z.object({
+    code: errorCode,
+    message: z.string(),
+    details: z.unknown(),
+  }),
+});
+export const successEnvelope = <T extends z.ZodType>(data: T) =>
+  z.object({ success: z.literal(true), data, error: z.null() });
