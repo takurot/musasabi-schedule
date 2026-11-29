@@ -94,3 +94,9 @@ node scripts/create-team-login.mjs --local "$state" "$team_id" admin "$login_nam
 管理の一括変更は、CSV最大80件・32,000文字、学年変更・未来への追加・予定編集の対象最大500件の範囲で、SQLと監査を単一のD1バッチにまとめる。予定登録・編集、選手操作の結果が不明なときは、同じログインで操作IDを照会し、元の書込を自動再送しない。
 
 8 GB環境で `npm run test:coverage` は16ファイル86件（行89.32%、分岐81.84%）。Workers試験に続いて `npm run build`、`npm run test:e2e` を直列実行し、Chromium 1 workerで26件が成功。管理・端末設定・認証をモバイル相当/デスクトップ相当の明暗で実操作し、主要な見出し・既存UIの主要テキストの実描画コントラストを未丸めの比で確認した。実機・リモート環境の証拠ではない。
+
+## OPS-22-CONFIG — 配信設定の非デプロイ検証
+
+アプリの基点 `b5b4c32` と承認済み計画 `320b65f` の差分。Redでは [配信検証テスト](../tests/delivery.test.mjs) の3件がworkflow／検証モジュール不足で失敗。Greenで検証専用workflowと架空環境のみの入力境界を追加。Refactor後はCLI引数の拒否ケースも含めて検証した。固定 Node/npm、Wrangler 4.169.0で、両環境のビルド済み資材とバインディングを読み取り、両方の `--dry-run: exiting now` を確認した。
+
+再現は [ローカル手順](deployment.md#ローカル検証ops-22-config) を参照。アプリの受入試験は別範囲であり、`OPS-22-LIVE`、GitHub上のworkflow実行、実リソース・デプロイ・承認ルールの適用はしていない。

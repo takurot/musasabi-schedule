@@ -1,0 +1,31 @@
+name: Validate delivery configuration (no deploy)
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Synthetic environment to validate (no cloud access)
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      DELIVERY_TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - run: node --test tests/delivery.test.mjs
+      - run: npm run build
+      - run: node scripts/verify-delivery.mjs "$DELIVERY_TARGET"
