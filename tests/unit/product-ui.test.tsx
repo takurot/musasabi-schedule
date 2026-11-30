@@ -256,13 +256,23 @@ it('stores team-scoped child filters, preserves other teams, and tolerates disab
   await fill(0, '長'.repeat(21));
   await click('端末設定を保存');
   expect(body()).toContain('操作者名・選手の選択数を確認してください');
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new Error('unavailable');
-  });
-  expect(writeDevice('memory-only', { ...settings, operator: '代理' })).toBe(
-    true,
+  const memoryKey = 'musasabi-device:memory-only';
+  expect(localStorage.getItem(memoryKey)).toBeNull();
+  const blockedWrite = vi
+    .spyOn(Storage.prototype, 'setItem')
+    .mockImplementation(() => {
+      throw new Error('unavailable');
+    });
+  const memoryOnly = { ...settings, only: true, operator: '代理' };
+  expect(writeDevice('memory-only', memoryOnly)).toBe(true);
+  expect(blockedWrite).toHaveBeenCalledWith(
+    memoryKey,
+    JSON.stringify(memoryOnly),
   );
-  expect(readDevice('memory-only').operator).toBe('代理');
+  expect(localStorage.getItem(memoryKey)).toBeNull();
+  expect(readDevice('memory-only')).toEqual(memoryOnly);
+  expect(preferredRows(rows, readDevice('memory-only'))).toEqual([rows[1]]);
+  expect(readDevice('settings-test')).toEqual(settings);
   vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
     throw new Error('unavailable');
   });

@@ -3,10 +3,12 @@ import { devices, expect, test, type Page } from '@playwright/test';
 
 async function login(
   page: Page,
-  role: 'admin' | 'general' = 'admin',
+  role: 'admin' | 'general' | 'other' = 'admin',
   password = role === 'admin'
     ? 'synthetic e2e password'
-    : 'synthetic general password',
+    : role === 'general'
+      ? 'synthetic general password'
+      : 'synthetic second team password',
 ) {
   await page.goto('/login');
   await page.getByLabel('ログイン名').fill(`e2e-${role}`);
@@ -260,6 +262,101 @@ for (const colorScheme of ['light', 'dark'] as const) {
         });
         await expect(updated).toHaveValue('not_required');
         await expect(updated).toBeDisabled();
+      });
+
+      await test.step('ATT-008: 端末の子供絞り込みと全体集計の分離', async () => {
+        const event = '/events/demo-event-01';
+        const own = ['架空 選手10', '架空 選手11'];
+        const excluded = '架空 選手12';
+        const summary = general.locator('#summary');
+        const screen = async () => {
+          const copy = summary.getByRole('button', {
+            name: 'LINE共有用テキストをコピー',
+          });
+          await expect(copy).toBeEnabled();
+          const totals = await summary.locator('dd').allTextContents();
+          expect(totals).toHaveLength(5);
+          await general.evaluate(() => {
+            Object.defineProperty(navigator, 'clipboard', {
+              configurable: true,
+              value: {
+                writeText: async () => {
+                  throw new DOMException(
+                    'Synthetic refusal',
+                    'NotAllowedError',
+                  );
+                },
+              },
+            });
+          });
+          await copy.click();
+          const text = await summary
+            .getByRole('textbox', { name: 'LINE共有用テキスト' })
+            .inputValue();
+          expect(text).toContain('■ 出欠状況');
+          return { totals, text };
+        };
+        const choose = async (selected: boolean, enabled: boolean) => {
+          await general.goto('/account');
+          for (const name of own) {
+            await general
+              .getByRole('checkbox', { name, exact: true })
+              .setChecked(selected);
+          }
+          await general
+            .getByRole('checkbox', { name: '自分の子供だけ表示' })
+            .setChecked(enabled);
+          await general.getByRole('button', { name: '端末設定を保存' }).click();
+          await expect(
+            general.getByText('この端末に保存しました'),
+          ).toBeVisible();
+        };
+
+        await general.goto(event);
+        await expect(rows).toHaveCount(30);
+        const baseline = await screen();
+        await choose(true, true);
+        await general.goto(event);
+        await expect(rows).toHaveCount(2);
+        for (const name of own)
+          await expect(rows.filter({ hasText: name })).toHaveCount(1);
+        await expect(rows.filter({ hasText: excluded })).toHaveCount(0);
+        expect(await screen()).toEqual(baseline);
+        await answers
+          .getByRole('combobox', { name: '学年で絞り込み' })
+          .selectOption('4');
+        await expect(rows).toHaveCount(1);
+        await expect(rows.filter({ hasText: own[0] })).toHaveCount(1);
+        expect(await screen()).toEqual(baseline);
+
+        await general.reload();
+        await expect(rows).toHaveCount(2);
+        await general.getByRole('button', { name: 'ログアウト' }).click();
+        await login(general, 'other');
+        await general.goto('/events/other-event');
+        await expect(rows).toHaveCount(1);
+        await expect(rows.filter({ hasText: '別組 選手' })).toHaveCount(1);
+        await general.goto('/account');
+        await expect(
+          general.getByRole('checkbox', { name: '自分の子供だけ表示' }),
+        ).not.toBeChecked();
+        await general.getByRole('button', { name: 'ログアウト' }).click();
+        await login(general, 'general');
+        await general.goto(event);
+        await expect(rows).toHaveCount(2);
+
+        await choose(false, true);
+        await general.goto(event);
+        await expect(rows).toHaveCount(0);
+        await expect(
+          general.getByText('絞り込み結果はありません'),
+        ).toBeVisible();
+        expect(await screen()).toEqual(baseline);
+        await choose(true, false);
+        await general.goto(event);
+        await expect(rows).toHaveCount(30);
+        await expect(rows.filter({ hasText: excluded })).toHaveCount(1);
+        expect(await screen()).toEqual(baseline);
       });
     } finally {
       await context.close();
