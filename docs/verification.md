@@ -139,3 +139,19 @@ npm run test:e2e -- --workers=1
 ```
 
 Node 24.13.1 / npm 11.8.0 で直列実行し、関連D1 25件、Vitest全体99件（行90.71%、分岐82.22%）、BASIC-CORE 4件とChromium全体36件が成功した。
+
+## 基本操作C — #25 LINE共有用テキスト
+
+日付別集計で、既存の集計応答と予定情報から[仕様の形式](SPEC.md#76-line共有用テキスト生成)のテキストを作り、利用者が明示的にコピーする。閲覧権限を変えず、個人の回答行や選手名を出力しない。無効な乗合・弁当欄は省略し、数値や弁当総数の再計算はしない。オフライン、集計の更新中・取得失敗、保存中や結果未確認時はコピーできない。クリップボードへの書き込みに失敗した場合は成功を表示せず、同じテキストを読み取り専用欄から手動選択できる。
+
+[整形の単体試験](../tests/unit/line-share.test.ts) は仕様例完全一致、JST日付繰越、任意項目、機能の全組合せと0件、弁当の順序と既存総数を検査する。`BASIC-CORE` は実ローカルD1の集計から生成したテキストを、Chromium内の合成クリップボード境界で確認する。コピー操作のキーボード利用と明暗コントラスト、合成拒否後の手動選択、管理訂正後の実集計応答を遅らせた間の無効化と再有効化も検証する。実OSのクリップボードやLINE利用、リモート環境・本番公開は対象外。
+
+```sh
+npm test -- --project unit tests/unit/line-share.test.ts
+npm run test:coverage
+npm run build
+npm run test:e2e -- tests/e2e/product.spec.ts --grep BASIC-CORE --workers=1
+npm run test:e2e -- --workers=1
+```
+
+Redは整形の7件の期待差分と初回Chromiumでのコピー操作未実装。Greenと再検証ではVitest全106件（行90.52%、分岐82.14%）、BASIC-CORE 4件、Chromium全体36件が成功した。

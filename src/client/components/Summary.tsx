@@ -2,16 +2,19 @@ import { Card } from '@astryxdesign/core/Card';
 import { VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import type { Participant, Summary as Data } from '../../shared/schemas';
+import { LineShare } from './LineShare';
 const rate = (n: number | null) =>
   n === null ? '―' : `${Math.round(n * 100)}%`;
 export function Summary({
   data,
   rows,
   stale,
+  shareText,
 }: {
   data: Data;
   rows: Participant[];
   stale: boolean;
+  shareText?: string;
 }) {
   const values = [
     ['出席', data.present],
@@ -24,6 +27,7 @@ export function Summary({
     <section id="summary" className="scroll-mt-4">
       <VStack gap={3}>
         <Heading level={2}>日付別集計</Heading>
+        <LineShare key={shareText} text={shareText} />
         {stale && <p role="status">集計の最新値を取得できませんでした</p>}
         <dl className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-5">
           {values.map(([name, count]) => (

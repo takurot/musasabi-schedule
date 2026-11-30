@@ -142,6 +142,63 @@ for (const colorScheme of ['light', 'dark'] as const) {
         summary.getByText('種類 2: 1 個', { exact: true }),
       ).toBeVisible();
 
+      await test.step('REP-006: 確定集計をコピー、拒否時は手動選択', async () => {
+        // Capture only this synthetic clipboard boundary; the OS clipboard stays intact.
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+              writeText: async (text: string) => {
+                document.body.dataset.lineCopy = text;
+              },
+            },
+          });
+        });
+        const copy = summary.getByRole('button', {
+          name: 'LINE共有用テキストをコピー',
+        });
+        await expect(copy).toBeEnabled();
+        await assertRenderedContrast(copy, 'LINE copy action');
+        await copy.focus();
+        await expect(copy).toBeFocused();
+        await copy.press('Enter');
+        await expect(
+          summary.getByText('コピーしました', { exact: true }),
+        ).toBeVisible();
+        const copied = await page
+          .locator('body')
+          .getAttribute('data-line-copy');
+        expect(copied).toContain(`）${title}】`);
+        expect(copied).toContain('出席：1名\n欠席：0名\n未回答：0名');
+        expect(copied).toContain('必要：1名\n不要：0名\n未回答：0名');
+        expect(copied).toContain('2番：1個\n合計：1個');
+        expect(copied).not.toContain(player);
+
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+              writeText: async () => {
+                throw new DOMException('Synthetic refusal', 'NotAllowedError');
+              },
+            },
+          });
+        });
+        await copy.click();
+        await expect(
+          summary.getByText('コピーしました', { exact: true }),
+        ).toHaveCount(0);
+        const fallback = summary.getByRole('textbox', {
+          name: 'LINE共有用テキスト',
+        });
+        await expect(fallback).toHaveValue(copied!);
+        await expect(fallback).toHaveAttribute('readonly', '');
+        await fallback.focus();
+        await expect(fallback).toBeFocused();
+        await fallback.press('ControlOrMeta+a');
+        await expect(fallback).toHaveJSProperty('selectionEnd', copied!.length);
+      });
+
       await test.step('TC-019: 管理者が期限を変更し、一般は閲覧・管理者は訂正できる', async () => {
         const expired = new Date(now - day);
         expired.setUTCHours(3, 4, 0, 0);
@@ -166,8 +223,32 @@ for (const colorScheme of ['light', 'dark'] as const) {
           exact: true,
         });
         await expect(correction).toBeEnabled();
-        await correction.selectOption('not_required');
+        const share = summary.getByRole('button', {
+          name: 'LINE共有用テキストをコピー',
+        });
+        let releaseSummary!: () => void;
+        const summaryGate = new Promise<void>((resolve) => {
+          releaseSummary = resolve;
+        });
+        await page.route(
+          `**/api${eventPath}/summary`,
+          async (route) => {
+            await summaryGate;
+            await route.continue();
+          },
+          { times: 1 },
+        );
+        try {
+          await correction.selectOption('not_required');
+          await expect(
+            page.getByText('集計を更新中…', { exact: true }),
+          ).toBeVisible();
+          await expect(share).toBeDisabled();
+        } finally {
+          releaseSummary();
+        }
         await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
+        await expect(share).toBeEnabled();
         await expect(
           summary.getByText('必要 0 ／ 不要 1 ／ 未回答 0', { exact: true }),
         ).toBeVisible();

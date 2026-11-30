@@ -16,6 +16,7 @@ import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
 import { preferredRows, readDevice } from '../hooks/device-settings';
+import { formatLineShare } from '../lib/line-share';
 import { eventKindLabels } from './Dashboard';
 
 const notFound = (error: unknown) =>
@@ -128,6 +129,16 @@ function Editor({
     (queue) =>
       queue.state === 'uncertain' && !missing.includes(queue.row.memberId),
   );
+  const hasUnconfirmedChange = [...queues.values()].some(
+    (queue) => queue.state === 'saving' || queue.state === 'conflict',
+  );
+  const shareText =
+    online &&
+    freshness === 'latest' &&
+    !awaitingReadback &&
+    !hasUnconfirmedChange
+      ? formatLineShare(event, summary)
+      : undefined;
   const visible = preferredRows(
     visibleRows(
       confirmed,
@@ -188,7 +199,12 @@ function Editor({
           ⦸ オフラインです。変更できません。
         </p>
       )}
-      <Summary data={summary} rows={confirmed} stale={freshness === 'failed'} />
+      <Summary
+        data={summary}
+        rows={confirmed}
+        stale={freshness === 'failed'}
+        shareText={shareText}
+      />
       {freshness === 'loading' && <p role="status">集計を更新中…</p>}
       {freshness === 'latest' && (
         <p role="status">
