@@ -108,3 +108,18 @@ node scripts/create-team-login.mjs --local "$state" "$team_id" admin "$login_nam
 アプリの基点 `b5b4c32` と承認済み計画 `320b65f` の差分。Redでは [配信検証テスト](../tests/delivery.test.mjs) の3件がworkflow／検証モジュール不足で失敗。Greenで検証専用workflowと架空環境のみの入力境界を追加。Refactor後はCLI引数の拒否ケースも含めて検証した。固定 Node/npm、Wrangler 4.169.0で、両環境のビルド済み資材とバインディングを読み取り、両方の `--dry-run: exiting now` を確認した。
 
 再現は [ローカル手順](deployment.md#ローカル検証ops-22-config) を参照。アプリの受入試験は別範囲であり、`OPS-22-LIVE`、GitHub上のworkflow実行、実リソース・デプロイ・承認ルールの適用はしていない。
+
+## BASIC-CORE — 基本操作Aの通し確認
+
+[Chromium受け入れテスト](../tests/e2e/product.spec.ts) の `BASIC-CORE` は、管理者が実UIで合成選手を新規登録し、その1人だけを対象に乗合と弁当を有効にした未来の予定を保存する。別ブラウザコンテキストの同じチームの一般利用者が出席・乗合必要・弁当種類2を順に保存する。毎回実PATCHの成功と画面の保存状態を確認し、再読込で3値を照合する。管理者は予定を新規に読み込み、出席1・欠席0・未回答0、乗合必要1、種類2が1個・弁当総数1を表示で確認する。モバイル相当とデスクトップ相当の明暗4通りで、日付別集計見出しの実描画コントラストも判定する。
+
+初回の失敗はアクセシブル名や回答セクションの探索範囲など、テスト側のロケーターが原因だった。対象4件はロケーター修正後、製品無変更で通過した。全体実行では既存のパスワード変更ケースが後続のプロジェクトに変更済みの一般資格情報を残すため、同ケースの後処理で合成fixtureを復元する。BASIC-COREの登録・回答・集計はモックせず、テスト用のローカルD1を使用する。実機・リモート環境、期限境界、LINEコピー、子供フィルターの追加検証はこの段階では行わない。
+
+```sh
+npm run test:coverage
+npm run build
+npm run test:e2e -- tests/e2e/product.spec.ts --grep BASIC-CORE --workers=1
+npm run test:e2e -- --workers=1
+```
+
+固定 Node 24.13.1 / npm 11.8.0 で直列実行し、Vitest 95件（行90.71%、分岐82.22%）、`BASIC-CORE` 単独4件、Chromium全体36件が成功した。

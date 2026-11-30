@@ -1,5 +1,5 @@
 import { assertRenderedContrast } from './contrast';
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 
 async function login(
   page: Page,
@@ -13,6 +13,138 @@ async function login(
   await page.getByLabel(/^パスワード/).fill(password);
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();
   await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`BASIC-CORE ${colorScheme}: register, answer and read the management totals`, async ({
+    browser,
+    baseURL,
+    page,
+  }, info) => {
+    const suffix = `${info.project.name}-${colorScheme}`;
+    const firstName = `基本操作-${suffix}`;
+    const player = `架空 ${firstName}`;
+    const title = `架空の基本予定 ${suffix}`;
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    await page.emulateMedia({ colorScheme });
+    await login(page);
+    await page.goto('/admin/members');
+    await page.getByRole('button', { name: '選手を登録', exact: true }).click();
+    await page.getByRole('textbox', { name: /^姓(?:\s|$)/ }).fill('架空');
+    await page.getByRole('textbox', { name: /^名(?:\s|$)/ }).fill(firstName);
+    await page.getByLabel('学年', { exact: true }).fill('3');
+    await page.getByRole('button', { name: '選手情報を保存' }).click();
+    await expect(
+      page.getByRole('button', { name: `${player}を編集`, exact: true }),
+    ).toBeVisible();
+
+    await page.goto('/admin/events/new');
+    await page.getByLabel('予定名').fill(title);
+    await page
+      .getByLabel('開催日')
+      .fill(new Date(now + 7 * day).toISOString().slice(0, 10));
+    await page
+      .getByLabel('回答期限')
+      .fill(new Date(now + 3 * day).toISOString());
+    await page.getByRole('checkbox', { name: '乗合を有効にする' }).check();
+    await page.getByRole('checkbox', { name: '弁当を有効にする' }).check();
+    await page
+      .getByRole('combobox', { name: '対象', exact: true })
+      .selectOption('members');
+    await page.getByRole('checkbox', { name: player, exact: true }).check();
+    await page.getByRole('button', { name: '予定を保存' }).click();
+    const heading = page.getByRole('heading', { name: title, exact: true });
+    await expect(heading).toBeVisible();
+    const eventPath = new URL(page.url()).pathname;
+    expect(eventPath).toMatch(/^\/events\/[^/]+$/);
+
+    const context = await browser.newContext({
+      ...devices[
+        info.project.name === 'mobile' ? 'iPhone 13' : 'Desktop Chrome'
+      ],
+      baseURL,
+      colorScheme,
+      timezoneId: info.project.use.timezoneId,
+    });
+    try {
+      const general = await context.newPage();
+      await general.bringToFront();
+      await login(general, 'general');
+      await general.goto(eventPath);
+      await expect(
+        general.getByRole('heading', { name: title, exact: true }),
+      ).toBeVisible();
+      const answers = general
+        .getByRole('heading', { name: '回答一覧', exact: true })
+        .locator('xpath=ancestor::section[1]');
+      const rows = answers.getByRole('listitem');
+      await expect(rows).toHaveCount(1);
+      const row = rows.filter({ hasText: player });
+      await expect(row).toHaveCount(1);
+      const values = [
+        ['出欠', 'present'],
+        ['乗合', 'required'],
+        ['弁当', '2'],
+      ] as const;
+      for (const [label, value] of values) {
+        await test.step(`${label}を保存`, async () => {
+          const input = row.getByRole('combobox', { name: label, exact: true });
+          await expect(input).toBeEnabled();
+          const [saved] = await Promise.all([
+            general.waitForResponse(
+              (response) =>
+                response.request().method() === 'PATCH' &&
+                new URL(response.url()).pathname.startsWith(
+                  `/api${eventPath}/participants/`,
+                ),
+              { timeout: 5000 },
+            ),
+            input.selectOption(value),
+          ]);
+          expect(saved.status()).toBe(200);
+          await expect(row.getByRole('status')).toHaveText('保存済み');
+        });
+      }
+      await general.reload();
+      await expect(rows).toHaveCount(1);
+      for (const [label, value] of values) {
+        await expect(
+          row.getByRole('combobox', { name: label, exact: true }),
+        ).toHaveValue(value);
+      }
+    } finally {
+      await context.close();
+    }
+
+    await page.goto(eventPath);
+    await expect(heading).toBeVisible();
+    const summary = page.locator('#summary');
+    await assertRenderedContrast(
+      summary.getByRole('heading', { name: '日付別集計' }),
+      'basic core summary',
+    );
+    for (const [label, value] of [
+      ['出席', '1'],
+      ['欠席', '0'],
+      ['未回答', '0'],
+    ]) {
+      const term = summary
+        .locator('dt')
+        .and(summary.getByText(label, { exact: true }));
+      await expect(term.locator('..').locator('dd')).toHaveText(value);
+    }
+    await expect(
+      summary.getByText('必要 1 ／ 不要 0 ／ 未回答 0', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      summary.getByRole('listitem').filter({ hasText: player }),
+    ).toHaveCount(1);
+    await expect(summary.getByText('総数 1', { exact: true })).toBeVisible();
+    await expect(
+      summary.getByText('種類 2: 1 個', { exact: true }),
+    ).toBeVisible();
+  });
 }
 
 for (const colorScheme of ['light', 'dark'] as const) {
@@ -114,10 +246,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
   }) => {
     await page.emulateMedia({ colorScheme });
     const other = await browser.newContext({ baseURL, colorScheme });
-    try {
-      const general = await other.newPage();
-      await login(page);
-      const reset = await page.request.put(
+    const resetGeneralFixture = async () => {
+      const response = await page.request.put(
         '/api/admin/logins/general/password',
         {
           headers: { Origin: baseURL! },
@@ -127,7 +257,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
           },
         },
       );
-      expect(reset.status()).toBe(200);
+      expect(response.status()).toBe(200);
+    };
+    let fixtureReady = false;
+    try {
+      const general = await other.newPage();
+      await login(page);
+      await resetGeneralFixture();
+      fixtureReady = true;
       await login(general, 'general');
       await general.goto('/admin/settings');
       await expect(
@@ -159,6 +296,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect((await page.request.get('/api/me')).status()).toBe(200);
     } finally {
       await other.close();
+      // The next Chromium project shares this run's local D1 fixture.
+      if (fixtureReady) await resetGeneralFixture();
     }
   });
 }
