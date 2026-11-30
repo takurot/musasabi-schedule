@@ -1,18 +1,367 @@
 import { assertRenderedContrast } from './contrast';
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 
 async function login(
   page: Page,
-  role: 'admin' | 'general' = 'admin',
+  role: 'admin' | 'general' | 'other' = 'admin',
   password = role === 'admin'
     ? 'synthetic e2e password'
-    : 'synthetic general password',
+    : role === 'general'
+      ? 'synthetic general password'
+      : 'synthetic second team password',
 ) {
   await page.goto('/login');
   await page.getByLabel('ログイン名').fill(`e2e-${role}`);
   await page.getByLabel(/^パスワード/).fill(password);
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();
   await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`BASIC-CORE ${colorScheme}: register, answer and read the management totals`, async ({
+    browser,
+    baseURL,
+    page,
+  }, info) => {
+    const suffix = `${info.project.name}-${colorScheme}`;
+    const firstName = `基本操作-${suffix}`;
+    const player = `架空 ${firstName}`;
+    const title = `架空の基本予定 ${suffix}`;
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    await page.emulateMedia({ colorScheme });
+    await login(page);
+    await page.goto('/admin/members');
+    await page.getByRole('button', { name: '選手を登録', exact: true }).click();
+    await page.getByRole('textbox', { name: /^姓(?:\s|$)/ }).fill('架空');
+    await page.getByRole('textbox', { name: /^名(?:\s|$)/ }).fill(firstName);
+    await page.getByLabel('学年', { exact: true }).fill('3');
+    await page.getByRole('button', { name: '選手情報を保存' }).click();
+    await expect(
+      page.getByRole('button', { name: `${player}を編集`, exact: true }),
+    ).toBeVisible();
+
+    await page.goto('/admin/events/new');
+    await page.getByLabel('予定名').fill(title);
+    await page
+      .getByLabel('開催日')
+      .fill(new Date(now + 7 * day).toISOString().slice(0, 10));
+    await page
+      .getByLabel('回答期限')
+      .fill(new Date(now + 3 * day).toISOString());
+    await page.getByRole('checkbox', { name: '乗合を有効にする' }).check();
+    await page.getByRole('checkbox', { name: '弁当を有効にする' }).check();
+    await page
+      .getByRole('combobox', { name: '対象', exact: true })
+      .selectOption('members');
+    await page.getByRole('checkbox', { name: player, exact: true }).check();
+    await page.getByRole('button', { name: '予定を保存' }).click();
+    const heading = page.getByRole('heading', { name: title, exact: true });
+    await expect(heading).toBeVisible();
+    const eventPath = new URL(page.url()).pathname;
+    expect(eventPath).toMatch(/^\/events\/[^/]+$/);
+
+    const context = await browser.newContext({
+      ...devices[
+        info.project.name === 'mobile' ? 'iPhone 13' : 'Desktop Chrome'
+      ],
+      baseURL,
+      colorScheme,
+      timezoneId: info.project.use.timezoneId,
+    });
+    try {
+      const general = await context.newPage();
+      await general.bringToFront();
+      await login(general, 'general');
+      await general.goto(eventPath);
+      await expect(
+        general.getByRole('heading', { name: title, exact: true }),
+      ).toBeVisible();
+      const answers = general
+        .getByRole('heading', { name: '回答一覧', exact: true })
+        .locator('xpath=ancestor::section[1]');
+      const rows = answers.getByRole('listitem');
+      await expect(rows).toHaveCount(1);
+      const row = rows.filter({ hasText: player });
+      await expect(row).toHaveCount(1);
+      const values = [
+        ['出欠', 'present'],
+        ['乗合', 'required'],
+        ['弁当', '2'],
+      ] as const;
+      for (const [label, value] of values) {
+        await test.step(`${label}を保存`, async () => {
+          const input = row.getByRole('combobox', { name: label, exact: true });
+          await expect(input).toBeEnabled();
+          const [saved] = await Promise.all([
+            general.waitForResponse(
+              (response) =>
+                response.request().method() === 'PATCH' &&
+                new URL(response.url()).pathname.startsWith(
+                  `/api${eventPath}/participants/`,
+                ),
+              { timeout: 5000 },
+            ),
+            input.selectOption(value),
+          ]);
+          expect(saved.status()).toBe(200);
+          await expect(row.getByRole('status')).toHaveText('保存済み');
+        });
+      }
+      await general.reload();
+      await expect(rows).toHaveCount(1);
+      for (const [label, value] of values) {
+        await expect(
+          row.getByRole('combobox', { name: label, exact: true }),
+        ).toHaveValue(value);
+      }
+
+      await page.goto(eventPath);
+      await expect(heading).toBeVisible();
+      const summary = page.locator('#summary');
+      await assertRenderedContrast(
+        summary.getByRole('heading', { name: '日付別集計' }),
+        'basic core summary',
+      );
+      for (const [label, value] of [
+        ['出席', '1'],
+        ['欠席', '0'],
+        ['未回答', '0'],
+      ]) {
+        const term = summary
+          .locator('dt')
+          .and(summary.getByText(label, { exact: true }));
+        await expect(term.locator('..').locator('dd')).toHaveText(value);
+      }
+      await expect(
+        summary.getByText('必要 1 ／ 不要 0 ／ 未回答 0', { exact: true }),
+      ).toBeVisible();
+      await expect(
+        summary.getByRole('listitem').filter({ hasText: player }),
+      ).toHaveCount(1);
+      await expect(summary.getByText('総数 1', { exact: true })).toBeVisible();
+      await expect(
+        summary.getByText('種類 2: 1 個', { exact: true }),
+      ).toBeVisible();
+
+      await test.step('REP-006: 確定集計をコピー、拒否時は手動選択', async () => {
+        // Capture only this synthetic clipboard boundary; the OS clipboard stays intact.
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+              writeText: async (text: string) => {
+                document.body.dataset.lineCopy = text;
+              },
+            },
+          });
+        });
+        const copy = summary.getByRole('button', {
+          name: 'LINE共有用テキストをコピー',
+        });
+        await expect(copy).toBeEnabled();
+        await assertRenderedContrast(copy, 'LINE copy action');
+        await copy.focus();
+        await expect(copy).toBeFocused();
+        await copy.press('Enter');
+        await expect(
+          summary.getByText('コピーしました', { exact: true }),
+        ).toBeVisible();
+        const copied = await page
+          .locator('body')
+          .getAttribute('data-line-copy');
+        expect(copied).toContain(`）${title}】`);
+        expect(copied).toContain('出席：1名\n欠席：0名\n未回答：0名');
+        expect(copied).toContain('必要：1名\n不要：0名\n未回答：0名');
+        expect(copied).toContain('2番：1個\n合計：1個');
+        expect(copied).not.toContain(player);
+
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+              writeText: async () => {
+                throw new DOMException('Synthetic refusal', 'NotAllowedError');
+              },
+            },
+          });
+        });
+        await copy.click();
+        await expect(
+          summary.getByText('コピーしました', { exact: true }),
+        ).toHaveCount(0);
+        const fallback = summary.getByRole('textbox', {
+          name: 'LINE共有用テキスト',
+        });
+        await expect(fallback).toHaveValue(copied!);
+        await expect(fallback).toHaveAttribute('readonly', '');
+        await fallback.focus();
+        await expect(fallback).toBeFocused();
+        await fallback.press('ControlOrMeta+a');
+        await expect(fallback).toHaveJSProperty('selectionEnd', copied!.length);
+      });
+
+      await test.step('TC-019: 管理者が期限を変更し、一般は閲覧・管理者は訂正できる', async () => {
+        const expired = new Date(now - day);
+        expired.setUTCHours(3, 4, 0, 0);
+        await page.getByRole('link', { name: '予定を編集' }).click();
+        await page.getByLabel('回答期限').fill(expired.toISOString());
+        await page.getByRole('button', { name: '予定を保存' }).click();
+        await expect(heading).toBeVisible();
+        await expect(page.getByText(/^回答期限:.*12:04 JST$/)).toBeVisible();
+
+        await general.bringToFront();
+        await general.reload();
+        await expect(general.getByText(/^回答期限:.*12:04 JST$/)).toBeVisible();
+        for (const [label, value] of values) {
+          const input = row.getByRole('combobox', { name: label, exact: true });
+          await expect(input).toHaveValue(value);
+          await expect(input).toBeDisabled();
+        }
+
+        await page.bringToFront();
+        const correction = page.getByRole('combobox', {
+          name: '乗合',
+          exact: true,
+        });
+        await expect(correction).toBeEnabled();
+        const share = summary.getByRole('button', {
+          name: 'LINE共有用テキストをコピー',
+        });
+        let releaseSummary!: () => void;
+        const summaryGate = new Promise<void>((resolve) => {
+          releaseSummary = resolve;
+        });
+        await page.route(
+          `**/api${eventPath}/summary`,
+          async (route) => {
+            await summaryGate;
+            await route.continue();
+          },
+          { times: 1 },
+        );
+        try {
+          await correction.selectOption('not_required');
+          await expect(
+            page.getByText('集計を更新中…', { exact: true }),
+          ).toBeVisible();
+          await expect(share).toBeDisabled();
+        } finally {
+          releaseSummary();
+        }
+        await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
+        await expect(share).toBeEnabled();
+        await expect(
+          summary.getByText('必要 0 ／ 不要 1 ／ 未回答 0', { exact: true }),
+        ).toBeVisible();
+        await general.bringToFront();
+        await general.reload();
+        const updated = row.getByRole('combobox', {
+          name: '乗合',
+          exact: true,
+        });
+        await expect(updated).toHaveValue('not_required');
+        await expect(updated).toBeDisabled();
+      });
+
+      await test.step('ATT-008: 端末の子供絞り込みと全体集計の分離', async () => {
+        const event = '/events/demo-event-01';
+        const own = ['架空 選手10', '架空 選手11'];
+        const excluded = '架空 選手12';
+        const summary = general.locator('#summary');
+        const screen = async () => {
+          const copy = summary.getByRole('button', {
+            name: 'LINE共有用テキストをコピー',
+          });
+          await expect(copy).toBeEnabled();
+          const totals = await summary.locator('dd').allTextContents();
+          expect(totals).toHaveLength(5);
+          await general.evaluate(() => {
+            Object.defineProperty(navigator, 'clipboard', {
+              configurable: true,
+              value: {
+                writeText: async () => {
+                  throw new DOMException(
+                    'Synthetic refusal',
+                    'NotAllowedError',
+                  );
+                },
+              },
+            });
+          });
+          await copy.click();
+          const text = await summary
+            .getByRole('textbox', { name: 'LINE共有用テキスト' })
+            .inputValue();
+          expect(text).toContain('■ 出欠状況');
+          return { totals, text };
+        };
+        const choose = async (selected: boolean, enabled: boolean) => {
+          await general.goto('/account');
+          for (const name of own) {
+            await general
+              .getByRole('checkbox', { name, exact: true })
+              .setChecked(selected);
+          }
+          await general
+            .getByRole('checkbox', { name: '自分の子供だけ表示' })
+            .setChecked(enabled);
+          await general.getByRole('button', { name: '端末設定を保存' }).click();
+          await expect(
+            general.getByText('この端末に保存しました'),
+          ).toBeVisible();
+        };
+
+        await general.goto(event);
+        await expect(rows).toHaveCount(30);
+        const baseline = await screen();
+        await choose(true, true);
+        await general.goto(event);
+        await expect(rows).toHaveCount(2);
+        for (const name of own)
+          await expect(rows.filter({ hasText: name })).toHaveCount(1);
+        await expect(rows.filter({ hasText: excluded })).toHaveCount(0);
+        expect(await screen()).toEqual(baseline);
+        await answers
+          .getByRole('combobox', { name: '学年で絞り込み' })
+          .selectOption('4');
+        await expect(rows).toHaveCount(1);
+        await expect(rows.filter({ hasText: own[0] })).toHaveCount(1);
+        expect(await screen()).toEqual(baseline);
+
+        await general.reload();
+        await expect(rows).toHaveCount(2);
+        await general.getByRole('button', { name: 'ログアウト' }).click();
+        await login(general, 'other');
+        await general.goto('/events/other-event');
+        await expect(rows).toHaveCount(1);
+        await expect(rows.filter({ hasText: '別組 選手' })).toHaveCount(1);
+        await general.goto('/account');
+        await expect(
+          general.getByRole('checkbox', { name: '自分の子供だけ表示' }),
+        ).not.toBeChecked();
+        await general.getByRole('button', { name: 'ログアウト' }).click();
+        await login(general, 'general');
+        await general.goto(event);
+        await expect(rows).toHaveCount(2);
+
+        await choose(false, true);
+        await general.goto(event);
+        await expect(rows).toHaveCount(0);
+        await expect(
+          general.getByText('絞り込み結果はありません'),
+        ).toBeVisible();
+        expect(await screen()).toEqual(baseline);
+        await choose(true, false);
+        await general.goto(event);
+        await expect(rows).toHaveCount(30);
+        await expect(rows.filter({ hasText: excluded })).toHaveCount(1);
+        expect(await screen()).toEqual(baseline);
+      });
+    } finally {
+      await context.close();
+    }
+  });
 }
 
 for (const colorScheme of ['light', 'dark'] as const) {
@@ -114,10 +463,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
   }) => {
     await page.emulateMedia({ colorScheme });
     const other = await browser.newContext({ baseURL, colorScheme });
-    try {
-      const general = await other.newPage();
-      await login(page);
-      const reset = await page.request.put(
+    const resetGeneralFixture = async () => {
+      const response = await page.request.put(
         '/api/admin/logins/general/password',
         {
           headers: { Origin: baseURL! },
@@ -127,7 +474,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
           },
         },
       );
-      expect(reset.status()).toBe(200);
+      expect(response.status()).toBe(200);
+    };
+    let fixtureReady = false;
+    try {
+      const general = await other.newPage();
+      await login(page);
+      await resetGeneralFixture();
+      fixtureReady = true;
       await login(general, 'general');
       await general.goto('/admin/settings');
       await expect(
@@ -159,6 +513,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect((await page.request.get('/api/me')).status()).toBe(200);
     } finally {
       await other.close();
+      // The next Chromium project shares this run's local D1 fixture.
+      if (fixtureReady) await resetGeneralFixture();
     }
   });
 }

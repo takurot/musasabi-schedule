@@ -108,3 +108,56 @@ node scripts/create-team-login.mjs --local "$state" "$team_id" admin "$login_nam
 アプリの基点 `b5b4c32` と承認済み計画 `320b65f` の差分。Redでは [配信検証テスト](../tests/delivery.test.mjs) の3件がworkflow／検証モジュール不足で失敗。Greenで検証専用workflowと架空環境のみの入力境界を追加。Refactor後はCLI引数の拒否ケースも含めて検証した。固定 Node/npm、Wrangler 4.169.0で、両環境のビルド済み資材とバインディングを読み取り、両方の `--dry-run: exiting now` を確認した。
 
 再現は [ローカル手順](deployment.md#ローカル検証ops-22-config) を参照。アプリの受入試験は別範囲であり、`OPS-22-LIVE`、GitHub上のworkflow実行、実リソース・デプロイ・承認ルールの適用はしていない。
+
+## BASIC-CORE — 基本操作Aの通し確認
+
+[Chromium受け入れテスト](../tests/e2e/product.spec.ts) の `BASIC-CORE` は、管理者が実UIで合成選手を新規登録し、その1人だけを対象に乗合と弁当を有効にした未来の予定を保存する。別ブラウザコンテキストの同じチームの一般利用者が出席・乗合必要・弁当種類2を順に保存する。毎回実PATCHの成功と画面の保存状態を確認し、再読込で3値を照合する。管理者は予定を新規に読み込み、出席1・欠席0・未回答0、乗合必要1、種類2が1個・弁当総数1を表示で確認する。モバイル相当とデスクトップ相当の明暗4通りで、日付別集計見出しの実描画コントラストも判定する。
+
+初回の失敗はアクセシブル名や回答セクションの探索範囲など、テスト側のロケーターが原因だった。対象4件はロケーター修正後、製品無変更で通過した。全体実行では既存のパスワード変更ケースが後続のプロジェクトに変更済みの一般資格情報を残すため、同ケースの後処理で合成fixtureを復元する。BASIC-COREの登録・回答・集計はモックせず、テスト用のローカルD1を使用する。実機・リモート環境、期限境界、LINEコピー、子供フィルターの追加検証はこの段階では行わない。
+
+```sh
+npm run test:coverage
+npm run build
+npm run test:e2e -- tests/e2e/product.spec.ts --grep BASIC-CORE --workers=1
+npm run test:e2e -- --workers=1
+```
+
+固定 Node 24.13.1 / npm 11.8.0 で直列実行し、Vitest 95件（行90.71%、分岐82.22%）、`BASIC-CORE` 単独4件、Chromium全体36件が成功した。
+
+## 基本操作B — #23 回答期限と管理者訂正
+
+[実D1の追加テスト](../tests/integration/answer-deadline.test.ts) は、明示期限・期限未設定で終了時刻あり・日付のみ（JST 23:59:59）の各境界について、直前1 msの一般利用者の保存成功と到達時の閲覧専用・拒否コードを比較する。中止時も、期限が未来のまま `EVENT_CLOSED` で拒否される。全ケースで拒否前後の回答全列と監査件数が不変であり、管理者の訂正と同一対象の操作者名付き監査を読み戻せることを確認する。[既存の監査試験](../tests/integration/answer-audit.test.ts) で強制監査失敗時の回答ロールバックと、競合時の単一成功も再検証する。
+
+`BASIC-CORE` ではAの集計確認後に同じ予定の回答期限を実UIで過去のUTC日時へ変更し、JST表示と一般の回答UIが全項目閲覧専用になることを確認する。管理者は乗合を「不要」に訂正でき、管理集計と一般の再読込が一致する。既存製品で新規D1ケースと最初のブラウザ対象が通ったため、製品コード・権限判定は変更していない。実機・リモート・通知は対象外。
+
+```sh
+npm test -- --project d1 tests/integration/answer-deadline.test.ts tests/integration/answer-audit.test.ts tests/integration/event-management.test.ts
+npm run test:coverage
+npm run build
+npm run test:e2e -- tests/e2e/product.spec.ts --grep BASIC-CORE --workers=1
+npm run test:e2e -- --workers=1
+```
+
+Node 24.13.1 / npm 11.8.0 で直列実行し、関連D1 25件、Vitest全体99件（行90.71%、分岐82.22%）、BASIC-CORE 4件とChromium全体36件が成功した。
+
+## 基本操作C — #25 LINE共有用テキスト
+
+日付別集計で、既存の集計応答と予定情報から[仕様の形式](SPEC.md#76-line共有用テキスト生成)のテキストを作り、利用者が明示的にコピーする。閲覧権限を変えず、個人の回答行や選手名を出力しない。無効な乗合・弁当欄は省略し、数値や弁当総数の再計算はしない。オフライン、集計の更新中・取得失敗、保存中や結果未確認時はコピーできない。クリップボードへの書き込みに失敗した場合は成功を表示せず、同じテキストを読み取り専用欄から手動選択できる。
+
+[整形の単体試験](../tests/unit/line-share.test.ts) は仕様例完全一致、JST日付繰越、任意項目、機能の全組合せと0件、弁当の順序と既存総数を検査する。`BASIC-CORE` は実ローカルD1の集計から生成したテキストを、Chromium内の合成クリップボード境界で確認する。コピー操作のキーボード利用と明暗コントラスト、合成拒否後の手動選択、管理訂正後の実集計応答を遅らせた間の無効化と再有効化も検証する。実OSのクリップボードやLINE利用、リモート環境・本番公開は対象外。
+
+```sh
+npm test -- --project unit tests/unit/line-share.test.ts
+npm run test:coverage
+npm run build
+npm run test:e2e -- tests/e2e/product.spec.ts --grep BASIC-CORE --workers=1
+npm run test:e2e -- --workers=1
+```
+
+Redは整形の7件の期待差分と初回Chromiumでのコピー操作未実装。Greenと再検証ではVitest全106件（行90.52%、分岐82.14%）、BASIC-CORE 4件、Chromium全体36件が成功した。
+
+## 基本操作D — 自分の子供フィルター（#27の一部）
+
+[ChromiumのBASIC-CORE](../tests/e2e/product.spec.ts) でA〜Cの予定を確認した後、既存の別の合成予定に移り、端末設定で選んだ2人だけの表示、学年との積、再読込、同一ブラウザでの別チームへの切替と元チームへの復帰を確認する。空選択でONは回答行0、選択を残してOFFは全30人に戻る。端末設定はチーム単位で、日付別画面に別の切替や保存先を追加していない。ON/OFF、学年との積、空選択の前後で、日付別の表示集計とLINE用テキストが完全に一致する。テキストはOSのクリップボードに書かず、合成拒否時の手動コピー欄から取得する。
+
+[端末設定の単体試験](../tests/unit/product-ui.test.tsx) では、ストレージ書き込みが拒否されると永続値は作られず、現在ページのチーム別メモリ内の設定だけで表示を絞り込めることを確認する。書き込み失敗後の再読込への保持は保証しない。初回の対象試験は既存製品で成功し、製品・権限や保存規約の変更はない。操作履歴画面、監査一覧API、他フィルター拡張、物理端末やリモートの検証はこの段階の対象外。
