@@ -3,6 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { useSession } from './hooks/use-session';
 import { Login } from './pages/Login';
 import { AdminSettings } from './pages/AdminSettings';
+import { AuditLogs } from './pages/AuditLogs';
 import { ManageEvent } from './pages/ManageEvent';
 import { ManageMembers } from './pages/ManageMembers';
 import { Theme } from '@astryxdesign/core/theme';
@@ -115,6 +116,8 @@ export function App() {
             <ManageEvent id={path.endsWith('/new') ? undefined : edit?.[1]} />
           ) : path === '/admin/members' ? (
             <ManageMembers />
+          ) : path === '/admin/audit-logs' ? (
+            <AuditLogs />
           ) : path === '/admin/settings' ? (
             session.role === 'admin' ? (
               <AdminSettings />

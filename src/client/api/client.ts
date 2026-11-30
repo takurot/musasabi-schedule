@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { activeOperator } from '../hooks/device-settings';
 import { eventInput } from '../../shared/event-input';
+import { auditPage } from '../../shared/audit-list';
 import { memberRecord } from '../../shared/member-input';
 import {
   confirmedAnswer,
@@ -123,6 +124,8 @@ export const api = {
         ),
       }),
     ),
+  auditPage: (query: string) =>
+    request(`/admin/audit-logs?${query}`, auditPage),
   managedEvent: (id: string) =>
     request(`/admin/events/${encodeURIComponent(id)}`, eventInput),
   writeEvent: (

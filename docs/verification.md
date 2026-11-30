@@ -161,3 +161,16 @@ Redは整形の7件の期待差分と初回Chromiumでのコピー操作未実�
 [ChromiumのBASIC-CORE](../tests/e2e/product.spec.ts) でA〜Cの予定を確認した後、既存の別の合成予定に移り、端末設定で選んだ2人だけの表示、学年との積、再読込、同一ブラウザでの別チームへの切替と元チームへの復帰を確認する。空選択でONは回答行0、選択を残してOFFは全30人に戻る。端末設定はチーム単位で、日付別画面に別の切替や保存先を追加していない。ON/OFF、学年との積、空選択の前後で、日付別の表示集計とLINE用テキストが完全に一致する。テキストはOSのクリップボードに書かず、合成拒否時の手動コピー欄から取得する。
 
 [端末設定の単体試験](../tests/unit/product-ui.test.tsx) では、ストレージ書き込みが拒否されると永続値は作られず、現在ページのチーム別メモリ内の設定だけで表示を絞り込めることを確認する。書き込み失敗後の再読込への保持は保証しない。初回の対象試験は既存製品で成功し、製品・権限や保存規約の変更はない。操作履歴画面、監査一覧API、他フィルター拡張、物理端末やリモートの検証はこの段階の対象外。
+
+## #27 — 管理者向け操作履歴（SCR-011）
+
+[ローカルD1](../tests/integration/audit-list.test.ts) で既存 `{ entries }`、公開列、no-store、匿名401・一般403、検索と続きの認証チーム境界、回答の複合ID、JST日付境界、同時刻ログと途中追加、不正な条件とカーソル、監査ログが読み取りで変化しないことを確認する。[UI単体](../tests/unit/product-ui.test.tsx) は旧応答の破棄・取得失敗時の再試行、[Chromium](../tests/e2e/product.spec.ts) は実ローカル設定変更から履歴を作り、絞り込み・空結果・前後ページ・リセット・キーボードと明暗コントラスト・一般直URL拒否を確認する。`BASIC-CORE` のATT-008とLINE共有も維持する。リモートや実データでは実行しない。
+
+```sh
+npm test -- --project d1 tests/integration/audit-list.test.ts tests/integration/answer-audit.test.ts tests/integration/member-management.test.ts
+npm test -- --project unit tests/unit/product-ui.test.tsx
+npm run test:coverage
+npm run build
+npm run test:e2e -- tests/e2e/product.spec.ts --grep 'SCR-011|BASIC-CORE' --workers=1
+npm run test:e2e -- --workers=1
+```
