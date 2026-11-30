@@ -113,37 +113,76 @@ for (const colorScheme of ['light', 'dark'] as const) {
           row.getByRole('combobox', { name: label, exact: true }),
         ).toHaveValue(value);
       }
+
+      await page.goto(eventPath);
+      await expect(heading).toBeVisible();
+      const summary = page.locator('#summary');
+      await assertRenderedContrast(
+        summary.getByRole('heading', { name: '日付別集計' }),
+        'basic core summary',
+      );
+      for (const [label, value] of [
+        ['出席', '1'],
+        ['欠席', '0'],
+        ['未回答', '0'],
+      ]) {
+        const term = summary
+          .locator('dt')
+          .and(summary.getByText(label, { exact: true }));
+        await expect(term.locator('..').locator('dd')).toHaveText(value);
+      }
+      await expect(
+        summary.getByText('必要 1 ／ 不要 0 ／ 未回答 0', { exact: true }),
+      ).toBeVisible();
+      await expect(
+        summary.getByRole('listitem').filter({ hasText: player }),
+      ).toHaveCount(1);
+      await expect(summary.getByText('総数 1', { exact: true })).toBeVisible();
+      await expect(
+        summary.getByText('種類 2: 1 個', { exact: true }),
+      ).toBeVisible();
+
+      await test.step('TC-019: 管理者が期限を変更し、一般は閲覧・管理者は訂正できる', async () => {
+        const expired = new Date(now - day);
+        expired.setUTCHours(3, 4, 0, 0);
+        await page.getByRole('link', { name: '予定を編集' }).click();
+        await page.getByLabel('回答期限').fill(expired.toISOString());
+        await page.getByRole('button', { name: '予定を保存' }).click();
+        await expect(heading).toBeVisible();
+        await expect(page.getByText(/^回答期限:.*12:04 JST$/)).toBeVisible();
+
+        await general.bringToFront();
+        await general.reload();
+        await expect(general.getByText(/^回答期限:.*12:04 JST$/)).toBeVisible();
+        for (const [label, value] of values) {
+          const input = row.getByRole('combobox', { name: label, exact: true });
+          await expect(input).toHaveValue(value);
+          await expect(input).toBeDisabled();
+        }
+
+        await page.bringToFront();
+        const correction = page.getByRole('combobox', {
+          name: '乗合',
+          exact: true,
+        });
+        await expect(correction).toBeEnabled();
+        await correction.selectOption('not_required');
+        await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
+        await expect(
+          summary.getByText('必要 0 ／ 不要 1 ／ 未回答 0', { exact: true }),
+        ).toBeVisible();
+        await general.bringToFront();
+        await general.reload();
+        const updated = row.getByRole('combobox', {
+          name: '乗合',
+          exact: true,
+        });
+        await expect(updated).toHaveValue('not_required');
+        await expect(updated).toBeDisabled();
+      });
     } finally {
       await context.close();
     }
-
-    await page.goto(eventPath);
-    await expect(heading).toBeVisible();
-    const summary = page.locator('#summary');
-    await assertRenderedContrast(
-      summary.getByRole('heading', { name: '日付別集計' }),
-      'basic core summary',
-    );
-    for (const [label, value] of [
-      ['出席', '1'],
-      ['欠席', '0'],
-      ['未回答', '0'],
-    ]) {
-      const term = summary
-        .locator('dt')
-        .and(summary.getByText(label, { exact: true }));
-      await expect(term.locator('..').locator('dd')).toHaveText(value);
-    }
-    await expect(
-      summary.getByText('必要 1 ／ 不要 0 ／ 未回答 0', { exact: true }),
-    ).toBeVisible();
-    await expect(
-      summary.getByRole('listitem').filter({ hasText: player }),
-    ).toHaveCount(1);
-    await expect(summary.getByText('総数 1', { exact: true })).toBeVisible();
-    await expect(
-      summary.getByText('種類 2: 1 個', { exact: true }),
-    ).toBeVisible();
   });
 }
 

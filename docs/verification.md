@@ -123,3 +123,19 @@ npm run test:e2e -- --workers=1
 ```
 
 固定 Node 24.13.1 / npm 11.8.0 で直列実行し、Vitest 95件（行90.71%、分岐82.22%）、`BASIC-CORE` 単独4件、Chromium全体36件が成功した。
+
+## 基本操作B — #23 回答期限と管理者訂正
+
+[実D1の追加テスト](../tests/integration/answer-deadline.test.ts) は、明示期限・期限未設定で終了時刻あり・日付のみ（JST 23:59:59）の各境界について、直前1 msの一般利用者の保存成功と到達時の閲覧専用・拒否コードを比較する。中止時も、期限が未来のまま `EVENT_CLOSED` で拒否される。全ケースで拒否前後の回答全列と監査件数が不変であり、管理者の訂正と同一対象の操作者名付き監査を読み戻せることを確認する。[既存の監査試験](../tests/integration/answer-audit.test.ts) で強制監査失敗時の回答ロールバックと、競合時の単一成功も再検証する。
+
+`BASIC-CORE` ではAの集計確認後に同じ予定の回答期限を実UIで過去のUTC日時へ変更し、JST表示と一般の回答UIが全項目閲覧専用になることを確認する。管理者は乗合を「不要」に訂正でき、管理集計と一般の再読込が一致する。既存製品で新規D1ケースと最初のブラウザ対象が通ったため、製品コード・権限判定は変更していない。実機・リモート・通知は対象外。
+
+```sh
+npm test -- --project d1 tests/integration/answer-deadline.test.ts tests/integration/answer-audit.test.ts tests/integration/event-management.test.ts
+npm run test:coverage
+npm run build
+npm run test:e2e -- tests/e2e/product.spec.ts --grep BASIC-CORE --workers=1
+npm run test:e2e -- --workers=1
+```
+
+Node 24.13.1 / npm 11.8.0 で直列実行し、関連D1 25件、Vitest全体99件（行90.71%、分岐82.22%）、BASIC-CORE 4件とChromium全体36件が成功した。
