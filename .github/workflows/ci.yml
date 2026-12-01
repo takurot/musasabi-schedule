@@ -16,6 +16,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - run: node --test tests/delivery.test.mjs tests/live-delivery.test.mjs tests/remote-bootstrap.test.mjs
       - run: npm run format:check
       - run: npm run lint
       - run: npm run policy:check

@@ -1,6 +1,6 @@
 # 配信準備と公開判定（#22）
 
-**状態: `OPS-22-CONFIG` は架空設定のローカル検証のみ。`OPS-22-LIVE` は未承認・未実行。** リソース作成、リモートD1移行、Secrets更新、Worker配信、Access/Environment/ルール変更はこの変更に含めません。#22は開いたままとし、この差分保持中はアプリを先に独立レビューする積み重ね型draftとします。
+検証専用の `OPS-22-CONFIG` と、実環境に配信する `OPS-22-LIVE` の手順を記載します。各環境の構成・適用・配信・実地検証は、承認記録と実行結果で判定します。
 
 ## ローカル検証（OPS-22-CONFIG）
 
@@ -16,16 +16,28 @@ node scripts/verify-delivery.mjs production
 
 [架空環境の例](../config/delivery.example.json) は合成値のみ。検証は [追跡Wrangler設定](../wrangler.jsonc) を固定版Wranglerで直接解釈し、DB・資材・レート枠のバインディング、Worker優先、移行ディレクトリ、互換日付、プレビューとルートの制約を照合します。契約と異なる設定や追加キーがあればdry-run前に停止します。追跡設定のアカウント値を架空設定に継承することはありません。Worker・D1・レート枠が環境別で、二つの組を厳密に検査して、選択の誤り・値の入れ替え・欠落・余分なキー・ローカル既定値の混入を拒否します。スクリプトの唯一の Wrangler 呼び出しは、検証用の一時HOME/作業ディレクトリ、資格情報を引き継がない環境、合成値、`--dry-run` に固定。利用者の資格情報や `.dev.vars` を与えず、URLやルート、リモートバインディングを生成しません。ログの `--dry-run: exiting now`、バインディング名、終了値を確認してください。この結果は設定・資材のローカル検査で、Cloudflare が設定を受け入れることや運用上の経路を証明しません。
 
-[検証専用workflow](../.github/workflows/deploy.yml) は手動入力 `staging` / `production` のみ、`contents: read`、固定SHAのActionを使用します。Secrets、OIDC、環境への紐付け、成果物配信、D1リモート適用はありません。既存のPR CIとも独立です。push・PR・merge・手動起動のいずれにもライブジョブがありません。Environment未設定や資格情報の不存在だけを防壁にしないでください。GitHub上の手動実行はこの作業では行いません。
+[検証専用workflow](../.github/workflows/deploy.yml) は手動入力 `staging` / `production` を受け、架空設定でビルドとdry-runを行います。使用する権限は `contents: read` です。
 
 保存・試験が失敗したときは、SHA、ローカル永続領域、時刻、終了値、読戻し結果を記録し、DBを削除せず保持します。別の新しい架空ローカル領域で開発seedを適用するのは初期状態の再現であり、元の回答の復旧ではありません。開発seedは決してリモートに使わないでください。
 
-## 追加承認後の別変更で満たす前提（OPS-22-LIVE）
+## 手動配信（OPS-22-LIVE）
 
-以下は設計・公開判定の手順で、実行コマンド・雛形の有効化手順ではありません。一項目でも不明なら停止します。
+[実配信用workflow](../.github/workflows/release.yml) は `main` から手動実行します。対象環境とレビュー済みの完全なコミットSHAを入力します。ビルドジョブはCloudflareの資格情報なしで固定lockfileからテスト・ビルドを行います。配信ジョブは同じ実行の成果物をIDで取得し、SHA-256とソースSHAを照合します。環境承認を待つ間に `main` が進んだ場合は停止します。
 
-1. **変更許可と独立承認**: 承認対象に環境・作業範囲・作業者・対象の固定SHAと有効時間を記載。ステージングと本番の承認は別。後日のライブ経路は明示的な手動起動に限定し、mainのマージやPR等には結び付けない。事前作成したGitHub Environmentsの承認者・自己承認禁止・ブランチ制限・管理者バイパス不可、未承認の実行停止を確認する。ステージング／本番への書込み主体は別々かつ最小権限。リモート操作は対象の環境／DB単位で直列化し、進行中の変更を別要求で中断・重複させない。
-2. **正しい成果物**: merged mainの信頼できる同一コミットについて、固定SHAのActionと固定lockfileによるビルド・テスト・最新head独立レビューの証跡を用意する。現行のMVP CIはPRのみなので、PR成果物や任意SHAをそのまま使用しない。別承認されたmain用ビルド証明が必要。許可したリポジトリ・ワークフロー・成功run ID・ソースSHAと、取得した不変の単一成果物のダイジェスト・ビルド来歴を独立照合する。任意URL、任意ref、別run、記録のない再ビルドは拒否。
+事前に GitHub の `staging` と `production` Environment を作成し、下記の承認・ブランチ制限を設定します。それぞれに対象アカウント限定の `CLOUDFLARE_API_TOKEN` と、非公開の `MUSASABI_LIVE_TARGETS` を登録します。トークンには D1 の読取りと対象 Worker の配信・読戻しに必要な権限を付けます。
+
+ビルド前に GitHub API で Environment の存在、必須レビュアーと自己承認禁止、`main` ブランチだけを指定したカスタムポリシーを確認します。配信前に同じ設定を再確認し、起動者と異なるレビュアーによる対象 Environment の承認が実行履歴に記録されてから Cloudflare の資格情報を使います。管理者バイパスの無効化は GitHub の設定画面で確認します。承認履歴は再実行単位では取得できないため、やり直す場合は新規の手動実行を起動します。
+
+本番 Worker と空の D1 は手動で作成済みです。通常 HTTPS URL の匿名アクセス拒否、CSP、Origin 検証と無効なログインの制限を確認しています。実チームのログイン登録、GitHub Environment 経由の配信、ステージングの実環境検証は未実施です。
+
+- `MUSASABI_LIVE_TARGETS` は `staging` と `production` をキーにしたJSONオブジェクトです。各項目に `accountId`、`worker`、`database`、`databaseId`、`namespace` を文字列で、`workersDev` を真偽値で指定します。
+- 両環境に別の Cloudflare アカウント、Worker、D1、レート制限の名前空間を割り当てます。このworkflowのステージングは `workersDev: false`、本番は `workersDev: true` です。本番は通常の `workers.dev` URL を公開し、版別URLは両環境とも無効です。
+- D1 の作成と移行は別の承認済み作業として行います。専用の非公開 Wrangler 設定で対象DBを照合し、復旧点を確認した後、`wrangler d1 migrations apply DB --remote --config <private-config>` を実行します。適用後はマイグレーション台帳と既存データを読み戻します。
+- 初期ログインは既存のチームIDを指定し、対象DBを照合できる専用のD1トークンを使います。コマンドは `node scripts/create-team-login.mjs --remote <absolute-target-json> <team-id> <admin|general> <login-name>` です。非公開JSONに `accountId`、`databaseId`、`databaseName` を指定します。パスワードは非エコーの標準入力、トークンは `CLOUDFLARE_API_TOKEN` で渡します。
+- 配信ジョブは選択したD1のID・名前と台帳を成果物と照合し、Workerを配信します。Cloudflare APIを読み戻して、指定バージョンへの100%配信、D1のバインディング、`workers.dev` と版別URLの有効状態を確認します。Cloudflare ダッシュボードの Worker の Domains & Routes でカスタムドメインと既存ルートが存在しないこと、Preview URLs が無効であることを独立承認の前に確認します。実HTTPの認証・権限・キャッシュ検証と公開判定は以下の手順で行います。
+
+1. **変更許可と独立承認**: 承認対象に環境・作業範囲・作業者・対象の固定SHAと有効時間を記載。ステージングと本番の承認は別。ライブ配信は手動で起動する。事前作成したGitHub Environmentsの承認者、自己承認禁止、`main` のブランチ制限と管理者バイパス不可を確認する。ステージング／本番への書込み主体は別々かつ最小権限。リモート操作は対象の環境／DB単位で直列化し、進行中の変更を別要求で中断・重複させない。
+2. **正しい成果物**: `main` のレビュー済みコミットについて、固定SHAのActionと固定lockfileによるビルド・テスト・独立レビューの証跡を用意する。配信元のリポジトリ、workflow、実行ID、ソースSHAと単一成果物のダイジェストを独立照合する。
 3. **明示の環境マップ**: 非公開の承認台帳から、環境別にアカウント、Worker、専用ルートとD1（名前・ID・バインディング）、レート枠、期待するSecrets名と専用資格情報を取り、操作前に別の担当者がCloudflareの読戻しと照合します。値はGitやログに含めず、環境間・ローカル既定値へのフォールバックはしない。両環境のD1が同じ・名前だけが一致・Secret不明・確認不能なら停止。アプリの共有ログインのパスワード初期化はD1へ保存するが、開発seed、平文、Cookie、ハッシュ値を証跡へ載せない。テスト・preview・`workers.dev` や別ホストで保護を迂回できないことを確認する。
 
 ### 非破壊移行と回復
