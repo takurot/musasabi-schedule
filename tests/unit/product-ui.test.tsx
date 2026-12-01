@@ -434,3 +434,71 @@ it('does not invalidate a fresh session when an older request returns unauthoriz
   });
   expect(body()).toContain('予定登録');
 });
+
+it('loads the monthly report, retries after a failure, and clears rows when the month changes', async () => {
+  history.replaceState(null, '', '/reports');
+  let requestedMonth = '';
+  let attempts = 0;
+  mock((path) => {
+    if (path === '/api/me') return ok({ ...session, role: 'general' });
+    const month = /^\/api\/reports\/monthly\?month=(.+)$/.exec(path)?.[1];
+    if (!month) throw new Error(`Unexpected path: ${path}`);
+    requestedMonth ||= month;
+    if (month !== requestedMonth) return ok({ month, members: [] });
+    if (++attempts === 1) return failure();
+    return ok({
+      month,
+      members: [
+        {
+          memberId: 'm1',
+          name: '架空 一郎',
+          grade: 3,
+          total: 4,
+          present: 2,
+          absent: 1,
+          unanswered: 1,
+          attendanceRate: 0.5,
+        },
+        {
+          memberId: 'm2',
+          name: '架空 次郎',
+          grade: 3,
+          total: 1,
+          present: 0,
+          absent: 1,
+          unanswered: 0,
+          attendanceRate: 0,
+        },
+        {
+          memberId: 'm3',
+          name: '架空 三郎',
+          grade: 3,
+          total: 1,
+          present: 0,
+          absent: 0,
+          unanswered: 1,
+          attendanceRate: null,
+        },
+      ],
+    });
+  });
+  await render(<App />);
+  expect(body()).toContain('月間集計を取得できませんでした');
+
+  await click('再試行');
+  const rows = [...host.querySelectorAll('tbody tr')];
+  for (const [index, [name, rate]] of [
+    ['架空 一郎', '50%'],
+    ['架空 次郎', '0%'],
+    ['架空 三郎', '―'],
+  ].entries()) {
+    expect(rows[index].textContent).toContain(name);
+    expect(rows[index].lastElementChild?.textContent).toBe(rate);
+  }
+
+  await click('前月');
+  expect(body()).toContain('対象の予定はありません');
+  expect(body()).not.toContain('架空 一郎');
+  await click('今月');
+  expect(body()).toContain('架空 一郎');
+});

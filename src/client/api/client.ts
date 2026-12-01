@@ -8,6 +8,7 @@ import {
   eventDetail,
   failedEnvelope,
   monthlyEvents,
+  monthlyReport,
   participantList,
   successEnvelope,
   summary,
@@ -218,6 +219,11 @@ export const api = {
     request(
       `/events?month=${encodeURIComponent(month)}${children.length ? `&children=${encodeURIComponent(children.join(','))}` : ''}`,
       monthlyEvents,
+    ),
+  monthlyReport: (month: string) =>
+    request(
+      `/reports/monthly?month=${encodeURIComponent(month)}`,
+      monthlyReport,
     ),
   event: (id: string) => request(eventPath(id), eventDetail),
   participants: (id: string) =>

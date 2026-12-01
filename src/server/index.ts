@@ -11,6 +11,7 @@ import { validMonth } from '../shared/jst';
 import {
   getEvent,
   getMonth,
+  getMonthlyReport,
   getParticipants,
   getSummary,
 } from './repositories/events';
@@ -129,6 +130,16 @@ function createApp({
   app.get('/api/admin/audit-logs', protect, auditList);
   app.get('/api/admin/operations/:key', protect, readOperation);
   app.put('/api/admin/logins/:role/password', protect, passwordChange(now));
+  app.get('/api/reports/monthly', protect, async (c) => {
+    const months = c.req.queries('month');
+    if (months?.length !== 1 || !validMonth(months[0]))
+      return failure(c, 'INVALID_REQUEST');
+    const { teamId, role } = c.get('principal');
+    return success(
+      c,
+      await getMonthlyReport(c.env.DB, teamId, months[0], now(), role),
+    );
+  });
   app.get('/api/me', protect, (c) => {
     const { teamId, role } = c.get('principal');
     return success(c, { teamId, role });

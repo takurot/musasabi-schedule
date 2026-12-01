@@ -85,6 +85,20 @@ export const monthlyEvents = z.object({
   month: z.string(),
   events: z.array(monthlyEvent),
 });
+export const monthlyReport = z.object({
+  month: z.string(),
+  members: z.array(
+    z.object({
+      memberId: z.string(),
+      name: z.string(),
+      grade: z.int().min(1).max(6),
+      total: z.int().nonnegative(),
+      ...counts,
+      attendanceRate: z.number().min(0).max(1).nullable(),
+    }),
+  ),
+});
+export type MonthlyReport = z.infer<typeof monthlyReport>;
 export const summary = z.object({
   eventId: z.string(),
   eventDate: z.iso.date(),

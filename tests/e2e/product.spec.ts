@@ -657,3 +657,88 @@ test('B1 foreground verification conceals a draft, then restores the same editor
   ).toBeVisible();
   await expect(draft).toHaveCount(0);
 });
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`SCR-005 ${colorScheme}: inspect monthly attendance and change the reporting month`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    await page.emulateMedia({ colorScheme });
+    if (info.project.name === 'mobile')
+      await page.setViewportSize({ width: 320, height: 640 });
+    await page.clock.setFixedTime(new Date('2026-11-30T15:30:00Z'));
+    await login(page);
+    const number =
+      info.project.name === 'mobile'
+        ? colorScheme === 'light'
+          ? '01'
+          : '02'
+        : colorScheme === 'light'
+          ? '03'
+          : '04';
+    const memberId = `demo-member-${number}`;
+    const player = `架空 選手${number}`;
+    const headers = { Origin: baseURL! };
+    const event = await page.request.post('/api/events', {
+      headers,
+      data: {
+        title: `月間集計用の練習 ${number}`,
+        eventDate: '2026-11-29',
+        eventType: 'practice',
+        targetType: 'members',
+        targetFilter: [memberId],
+      },
+    });
+    expect(event.ok()).toBe(true);
+    const {
+      data: { id },
+    } = await event.json();
+    const answer = await page.request.patch(
+      `/api/events/${id}/participants/${memberId}`,
+      {
+        headers,
+        data: { version: 1, attendance: 'present' },
+      },
+    );
+    expect(answer.ok()).toBe(true);
+
+    await page.getByRole('link', { name: '集計', exact: true }).click();
+    await expect(page).toHaveURL(/\/reports$/);
+    await expect(page.getByRole('heading', { name: '月間集計' })).toBeVisible();
+    const playerRow = page.getByRole('row').filter({
+      has: page.getByText(player, { exact: true }),
+    });
+    await expect(playerRow).toBeVisible();
+    await expect(playerRow.getByText('―', { exact: true })).toBeVisible();
+    await expect(playerRow.getByText(/^未回答 [0-9]+$/)).toBeVisible();
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+    expect(
+      await page.getByRole('table').evaluate((table) => {
+        const { left, right } = table.getBoundingClientRect();
+        return left >= 0 && right <= document.documentElement.clientWidth;
+      }),
+    ).toBe(true);
+    await assertRenderedContrast(
+      playerRow.getByText(player, { exact: true }),
+      'monthly player',
+    );
+    await page.getByRole('button', { name: '前月' }).click();
+    await expect(page.getByText('2026年11月', { exact: true })).toBeVisible();
+    await expect(playerRow.getByText('100%', { exact: true })).toBeVisible();
+    await assertRenderedContrast(
+      playerRow.getByText('100%', { exact: true }),
+      'monthly attendance rate',
+    );
+    await page.getByRole('button', { name: '前月' }).click();
+    await expect(
+      page.getByText('対象の予定はありません', { exact: true }),
+    ).toBeVisible();
+    await expect(playerRow).toHaveCount(0);
+  });
+}
