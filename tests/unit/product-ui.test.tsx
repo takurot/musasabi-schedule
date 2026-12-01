@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { Login } from '../../src/client/pages/Login';
 import { AdminSettings } from '../../src/client/pages/AdminSettings';
+import { AuditLogs } from '../../src/client/pages/AuditLogs';
 import { ManageEvent } from '../../src/client/pages/ManageEvent';
 import { ManageMembers } from '../../src/client/pages/ManageMembers';
 import { Settings } from '../../src/client/pages/Settings';
@@ -217,6 +218,47 @@ it('writes team privacy preference, renders audit names and reports password fai
   expect(
     calls.mock.calls.some(([path]) => path.includes('/admin/password')),
   ).toBe(true);
+});
+
+it('ignores obsolete audit responses and retries a failed current search', async () => {
+  let finishOld!: (response: Response) => void;
+  const old = new Promise<Response>((resolve) => {
+    finishOld = resolve;
+  });
+  const entry = (operatorName: string) => ({
+    id: operatorName,
+    operatorName,
+    loginId: null,
+    action: 'update',
+    entityType: 'member',
+    entityId: 'm1',
+    createdAt: '2026-12-05T15:00:00.000Z',
+  });
+  const result = (operatorName: string) =>
+    ok({ entries: [entry(operatorName)], nextCursor: null });
+  let reads = 0;
+  mock(() => {
+    reads += 1;
+    return reads === 1
+      ? old
+      : reads === 2
+        ? failure()
+        : result('有効な検索結果');
+  });
+  await render(<AuditLogs />);
+  expect(body()).toContain('変更履歴を読み込み中');
+  await fill(0, '有効な検索結果');
+  await submit();
+  expect(body()).toContain('変更履歴を取得できませんでした');
+  await act(async () => finishOld(result('古い検索結果')));
+  expect(body()).not.toContain('古い検索結果');
+  await click('再試行');
+  expect(body()).toContain('有効な検索結果');
+  expect(body()).toContain('2026/12/06 0:00:00');
+  await fill(2, '2026-02-30');
+  await submit();
+  expect(body()).toContain('日付の形式・順序を確認してください');
+  expect(reads).toBe(3);
 });
 
 it('shows failed team settings reads separately', async () => {
