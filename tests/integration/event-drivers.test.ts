@@ -19,6 +19,7 @@ function request(
   role?: keyof typeof tokens,
   body?: unknown,
   operationId?: string,
+  db = env.DB,
 ) {
   const headers: Record<string, string> = {
     Origin: origin,
@@ -34,15 +35,19 @@ function request(
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     },
-    { ...env, API_RATE_LIMITER: { limit: async () => ({ success: true }) } },
+    {
+      ...env,
+      DB: db,
+      API_RATE_LIMITER: { limit: async () => ({ success: true }) },
+    },
   );
 }
 
 const get = (path: string) => request('GET', path, 'admin');
 const post = (path: string, body: unknown, key?: string) =>
   request('POST', path, 'admin', body, key);
-const patch = (path: string, body: unknown, key?: string) =>
-  request('PATCH', path, 'admin', body, key);
+const patch = (path: string, body: unknown, key?: string, db?: D1Database) =>
+  request('PATCH', path, 'admin', body, key, db);
 const eventPath = (id: string) => `/api/events/${id}/drivers`;
 const audit = (id: string) =>
   env.DB.prepare(
@@ -151,9 +156,36 @@ it('upgrades existing D1 and records an idempotent, versioned registration lifec
   expect(
     (await patch(`${path}/${id}`, { version: 2, cancelled: true })).status,
   ).toBe(409);
+  const cancelKey = crypto.randomUUID();
+  const cancellation = { version: 3, cancelled: true };
+  let releaseCommits = () => {};
+  const bothCancels = new Promise<void>((resolve) => {
+    releaseCommits = resolve;
+  });
+  let atCommit = 0;
+  const concurrent = new Proxy(env.DB, {
+    get(target, key) {
+      if (key === 'batch')
+        return async (statements: D1PreparedStatement[]) => {
+          if (++atCommit === 2) releaseCommits();
+          await bothCancels;
+          return target.batch(statements);
+        };
+      const value = Reflect.get(target, key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const cancellations = await Promise.all([
+    patch(`${path}/${id}`, cancellation, cancelKey, concurrent),
+    patch(`${path}/${id}`, cancellation, cancelKey, concurrent),
+  ]);
+  for (const response of cancellations) {
+    expect(response.status).toBe(200);
+    expect((await response.json<{ data: unknown }>()).data).toEqual({ id });
+  }
   expect(
-    (await patch(`${path}/${id}`, { version: 3, cancelled: true })).status,
-  ).toBe(200);
+    (await patch(`${path}/${id}`, cancellation, crypto.randomUUID())).status,
+  ).toBe(404);
   expect((await (await get(path)).json<{ data: unknown }>()).data).toEqual({
     editable: true,
     drivers: [],

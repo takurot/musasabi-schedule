@@ -6,7 +6,11 @@ import {
 import { operatorName } from '../security/answer-policy';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
-import { operation, withOperation } from './operation-receipt';
+import {
+  committedOperation,
+  operation,
+  withOperation,
+} from './operation-receipt';
 
 const visibleEvent = 'e.team_id=? AND e.id=? AND e.deleted_at IS NULL';
 const editableEvent = "e.carpool_enabled=1 AND e.status='scheduled'";
@@ -151,8 +155,12 @@ export const writeEventDriver = (clock: () => number) => async (c: Ctx) => {
     ]);
     if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
     const state = prior.results[0];
-    if (!state || (revision !== null && state.version == null))
-      return failure(c, 'NOT_FOUND');
+    if (!state) return failure(c, 'NOT_FOUND');
+    if (revision !== null && state.version == null)
+      return (
+        (await committedOperation(c, operationKey, fingerprint)) ??
+        failure(c, 'NOT_FOUND')
+      );
     if (!state.editable) return failure(c, 'FORBIDDEN');
     if (revision !== null && state.version !== revision)
       return failure(c, 'VERSION_CONFLICT');
