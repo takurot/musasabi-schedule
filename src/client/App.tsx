@@ -135,6 +135,7 @@ export function App() {
                 id={match[1]}
                 summaryOnly={summaryOnly}
                 teamId={session.teamId}
+                manageDrivers={session.role === 'admin'}
               />
             </>
           ) : path === '/settings' || path === '/account' ? (

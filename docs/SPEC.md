@@ -303,7 +303,9 @@ R2、Cron Triggers、Turnstileは必要に応じて導入する。MVPではWorke
 
 予定の「乗合確認」が無効な場合、乗合プルダウンは非表示とし、値は `unanswered` のまま固定する。集計・未回答カウントにも含めない。
 
-MVPでは乗合希望の有無のみを管理し、車両への割り当てや運転手の管理は対象外とする。
+MVPでは乗合希望の有無を管理する。
+
+v0.5.0では、乗合を有効にした予定で管理用ログインが運転手の表示名と空席数を登録・変更・取消できる。空席数は運転手を除いた提供可能な席数とし、1以上の整数とする。終了後も管理用ログインで訂正できる。中止または乗合無効の間は既存の登録を保持し、変更を拒否する。一般用ログインには運転手一覧を提供しない。
 
 ### **6.4 弁当注文入力**
 
@@ -550,6 +552,7 @@ erDiagram
   teams ||--o{ events : has
   teams ||--|| team_settings : has
   team_logins ||--o{ sessions : has
+  events ||--o{ event_drivers : has
   events ||--o{ event_participants : has
   members ||--o{ event_participants : answers
   events ||--o{ event_lunch_menus : snapshots
@@ -568,6 +571,7 @@ erDiagram
 | `events` | 予定情報 |
 | `event_recurrences` | 繰り返し予定の定義 |
 | `event_participants` | 対象選手・回答情報 |
+| `event_drivers` | 予定別の運転手、空席数、版、取消日時 |
 | `lunch_menus` | 弁当マスタ |
 | `event_lunch_menus` | 予定別弁当メニュー（スナップショット） |
 | `sessions` | ログインセッション |
@@ -670,7 +674,7 @@ WHERE event_id = ? AND member_id = ? AND version = ?;
 
 回答変更と操作履歴の記録は、D1の`batch()`（単一トランザクション）で同一の原子的処理として実行する。
 
-記録対象：全ての予定・メンバー・設定の変更、全ての回答変更（一般・管理とも）、CSV出力、パスワード変更。操作者名は端末に保存された自己申告の表示名であり、本人確認ではない。
+記録対象：全ての予定・メンバー・運転手・設定の変更、全ての回答変更（一般・管理とも）、CSV出力、パスワード変更。操作者名は端末に保存された自己申告の表示名であり、本人確認ではない。
 
 ## **11. REST API仕様**
 
@@ -688,6 +692,9 @@ WHERE event_id = ? AND member_id = ? AND version = ?;
 | DELETE | `/api/events/:id` | 予定論理削除 |
 | GET | `/api/events/:id/participants` | 回答一覧取得 |
 | PATCH | `/api/events/:id/participants/:memberId` | 回答更新 |
+| GET | `/api/events/:id/drivers` | 運転手一覧（管理用） |
+| POST | `/api/events/:id/drivers` | 運転手登録（`displayName`・`seats`、管理用） |
+| PATCH | `/api/events/:id/drivers/:driverId` | 運転手変更（`version`・`displayName`・`seats`）または取消（`version`・`cancelled: true`、管理用） |
 | GET | `/api/events/:id/summary` | 集計取得 |
 | GET | `/api/events/:id/export` | CSV出力 |
 | GET | `/api/members` | メンバー一覧 |
