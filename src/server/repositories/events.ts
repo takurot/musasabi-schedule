@@ -1,6 +1,11 @@
-import type { EventDetail, Participant, Summary } from '../../shared/schemas';
+import type {
+  EventDetail,
+  MonthlyReport,
+  Participant,
+  Summary,
+} from '../../shared/schemas';
 import { eventStatus } from '../../shared/jst';
-import { answerDenial } from '../security/answer-policy';
+import { answerDenial, eventEnd } from '../security/answer-policy';
 import type { Role } from '../security/session';
 
 const projection = `e.id,e.title,e.event_type AS eventType,e.event_date AS eventDate,
@@ -9,6 +14,8 @@ const projection = `e.id,e.title,e.event_type AS eventType,e.event_date AS event
 const visible = 'e.team_id=? AND e.deleted_at IS NULL';
 const visibleParticipants =
   'p.team_id=e.team_id AND p.event_id=e.id AND p.excluded_at IS NULL';
+const memberName = `CASE WHEN s.member_name_display='last_name' AND ?='general'
+  THEN m.last_name ELSE m.last_name || ' ' || m.first_name END`;
 const count = (condition: string, name: string) =>
   `COUNT(CASE WHEN ${condition} THEN 1 END) AS ${name}`;
 const countAttendance = ['present', 'absent', 'unanswered']
@@ -89,7 +96,7 @@ export async function getParticipants(
   if (!event) return null;
   const rows = await db
     .prepare(
-      `SELECT p.member_id AS memberId, CASE WHEN s.member_name_display='last_name' AND ?='general' THEN m.last_name ELSE m.last_name || ' ' || m.first_name END AS name,
+      `SELECT p.member_id AS memberId, ${memberName} AS name,
      CASE WHEN s.member_name_display='last_name' AND ?='general' THEN NULL ELSE m.furigana END AS furigana,m.grade,
     p.attendance,p.carpool,p.lunch_type AS lunchType,p.version,p.updated_at AS updatedAt, (${answerDenial('?', '?')}) IS NULL AS canEdit
     FROM events e JOIN event_participants p ON ${visibleParticipants}
@@ -161,4 +168,31 @@ export async function getSummary(
       ? { byType, total: byType.reduce((sum, n) => sum + n, 0) }
       : null,
   };
+}
+
+export async function getMonthlyReport(
+  db: D1Database,
+  team: string,
+  month: string,
+  now: number,
+  role: Role,
+): Promise<MonthlyReport> {
+  const { results } = await db
+    .prepare(
+      `WITH eligible_events AS (
+        SELECT e.id,e.team_id,${eventEnd} <= ? AS finished
+        FROM events e WHERE ${visible} AND e.status='scheduled'
+        AND e.event_date BETWEEN ? AND ?
+      )
+      SELECT m.id AS memberId,${memberName} AS name,m.grade,COUNT(*) AS total,${countAttendance},
+        CAST(COUNT(CASE WHEN e.finished AND p.attendance='present' THEN 1 END) AS REAL)
+        / NULLIF(COUNT(CASE WHEN e.finished AND p.attendance IN ('present','absent') THEN 1 END),0) AS attendanceRate
+      FROM eligible_events e JOIN event_participants p ON ${visibleParticipants}
+      JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
+      LEFT JOIN team_settings s ON s.team_id=m.team_id
+      GROUP BY m.team_id,m.id ORDER BY m.grade,m.id`,
+    )
+    .bind(now, team, `${month}-01`, `${month}-31`, role)
+    .all<MonthlyReport['members'][number]>();
+  return { month, members: results };
 }
