@@ -444,7 +444,10 @@ MVPでは乗合希望の有無のみを管理し、車両への割り当てや�
 
 - 日本語版Excelでの文字化け防止のため、UTF-8 BOM付きCSVを採用する。
 - 数式インジェクション対策として、セルの先頭が `=` `+` `-` `@` タブ、CRの場合は先頭に `'` を付与する。
-- 出力権限は管理者のみ。出力操作は変更履歴に記録する。
+- 管理者は日付別集計と月間集計から CSV を保存できる。出力前に操作履歴へ対象と出力種別を記録する。
+- 月間出欠は開催日・予定名・選手名・学年・出欠を対象選手ごとに出力する。同日の別予定は別の行になる。対象は月間集計と同じとする。
+- 日付別は選択した予定を対象とする。乗合または弁当が無効な予定では、該当する一覧・集計には見出しだけを出力する。
+- CSV出力APIには `X-Musasabi-Export: 1` を付ける。成功時は `text/csv; charset=utf-8` の添付ファイルを返す。
 
 ### **7.6 LINE共有用テキスト生成**
 
@@ -689,7 +692,7 @@ WHERE event_id = ? AND member_id = ? AND version = ?;
 | GET | `/api/events/:id/participants` | 回答一覧取得 |
 | PATCH | `/api/events/:id/participants/:memberId` | 回答更新 |
 | GET | `/api/events/:id/summary` | 集計取得 |
-| GET | `/api/events/:id/export` | CSV出力 |
+| GET | `/api/events/:id/export?type=attendance` | 予定CSV（`attendance` / `carpool` / `lunch-orders` / `lunch-summary`） |
 | GET | `/api/members` | メンバー一覧 |
 | POST | `/api/members` | メンバー登録 |
 | PATCH | `/api/members/:id` | メンバー更新 |
@@ -697,6 +700,7 @@ WHERE event_id = ? AND member_id = ? AND version = ?;
 | GET | `/api/lunch-menus` | 弁当メニュー取得 |
 | PATCH | `/api/lunch-menus/:number` | メニュー変更 |
 | GET | `/api/reports/monthly?month=2026-12` | JSTの対象月（`YYYY-MM`）の月間集計 |
+| GET | `/api/reports/export?month=2026-12&type=summary` | 月間CSV（`attendance` / `summary`） |
 | PUT | `/api/admin/logins/:role/password` | 共有パスワード変更（role: admin / general） |
 | GET | `/api/admin/settings` | チーム設定取得 |
 | PATCH | `/api/admin/settings` | チーム設定更新 |

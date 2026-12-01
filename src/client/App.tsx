@@ -123,7 +123,7 @@ export function App() {
               <Heading level={1}>管理権限が必要です</Heading>
             )
           ) : path === '/reports' ? (
-            <MonthlyReport />
+            <MonthlyReport canExport={session.role === 'admin'} />
           ) : match ? (
             <>
               {session.role === 'admin' && (
@@ -139,6 +139,7 @@ export function App() {
                 id={match[1]}
                 summaryOnly={summaryOnly}
                 teamId={session.teamId}
+                canExport={session.role === 'admin'}
               />
             </>
           ) : path === '/settings' || path === '/account' ? (

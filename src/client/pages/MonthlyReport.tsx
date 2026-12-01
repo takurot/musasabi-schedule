@@ -18,6 +18,7 @@ import {
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { currentMonth, moveMonth } from '../../shared/jst';
 import { api } from '../api/client';
+import { CsvExport } from '../components/CsvExport';
 import { useResource } from '../hooks/useResource';
 
 const attendanceColumns = [
@@ -41,7 +42,7 @@ const attendanceColumns = [
   },
 ] as const;
 
-export function MonthlyReport() {
+export function MonthlyReport({ canExport = false }: { canExport?: boolean }) {
   const [month, setMonth] = useState(currentMonth);
   const { data, failed, retry } = useResource(month, api.monthlyReport);
 
@@ -70,6 +71,7 @@ export function MonthlyReport() {
               />
               <Button label="今月" onClick={() => setMonth(currentMonth())} />
             </HStack>
+            {canExport && <CsvExport key={month} month={month} />}
             <Text as="p" color="secondary">
               出欠は参加予定の回答です。出席率は終了した予定の出席・欠席回答から計算します。
             </Text>

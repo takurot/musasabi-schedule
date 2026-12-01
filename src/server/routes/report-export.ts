@@ -1,0 +1,210 @@
+import {
+  csvIntentHeader,
+  eventCsvOptions,
+  monthlyCsvOptions,
+} from '../../shared/csv-export';
+import { validMonth } from '../../shared/jst';
+import {
+  getMonthlyAttendance,
+  getMonthlyReport,
+  getParticipants,
+  getSummary,
+} from '../repositories/events';
+import { operatorName } from '../security/answer-policy';
+import { failure, type Ctx } from '../security/http';
+import { currentSession, sessionBindings } from '../security/session';
+import { encodeCsv, type CsvRow } from '../services/csv';
+
+type EventCsvType = (typeof eventCsvOptions)[number][0];
+type MonthlyCsvType = (typeof monthlyCsvOptions)[number][0];
+
+const attendance = { present: '出席', absent: '欠席', unanswered: '未回答' };
+const carpool = {
+  required: '必要',
+  not_required: '不要',
+  unanswered: '未回答',
+};
+
+async function eventRows(
+  db: D1Database,
+  team: string,
+  id: string,
+  type: EventCsvType,
+  now: number,
+): Promise<{ date: string; rows: CsvRow[] } | null> {
+  if (type !== 'attendance') {
+    const summary = await getSummary(db, team, id);
+    if (!summary) return null;
+    if (type === 'lunch-summary') {
+      return {
+        date: summary.eventDate,
+        rows: [
+          ['弁当', '注文数'],
+          ...(summary.lunch?.byType.map((count, i) => [i + 1, count]) ?? []),
+        ],
+      };
+    }
+    if (type === 'carpool' ? !summary.carpool : !summary.lunch) {
+      return {
+        date: summary.eventDate,
+        rows: [
+          type === 'carpool' ? ['選手名', '学年'] : ['選手名', '学年', '弁当'],
+        ],
+      };
+    }
+  }
+
+  const report = await getParticipants(db, team, id, now, 'admin');
+  if (!report) return null;
+  const rows: CsvRow[] = [];
+  if (type === 'attendance') {
+    rows.push(['選手名', '学年', '出欠', '乗合', '弁当']);
+    for (const row of report.participants) {
+      rows.push([
+        row.name,
+        row.grade,
+        attendance[row.attendance],
+        carpool[row.carpool],
+        row.lunchType || '不要',
+      ]);
+    }
+  } else if (type === 'carpool') {
+    rows.push(['選手名', '学年']);
+    for (const row of report.participants) {
+      if (row.attendance === 'present' && row.carpool === 'required')
+        rows.push([row.name, row.grade]);
+    }
+  } else {
+    rows.push(['選手名', '学年', '弁当']);
+    for (const row of report.participants) {
+      if (row.attendance === 'present' && row.lunchType > 0)
+        rows.push([row.name, row.grade, row.lunchType]);
+    }
+  }
+  return { date: report.eventDate, rows };
+}
+
+async function monthlyRows(
+  db: D1Database,
+  team: string,
+  month: string,
+  type: MonthlyCsvType,
+  now: number,
+): Promise<CsvRow[]> {
+  if (type === 'attendance') {
+    const rows = await getMonthlyAttendance(db, team, month);
+    return [
+      ['開催日', '予定名', '選手名', '学年', '出欠'],
+      ...rows.map((row) => [
+        row.date,
+        row.title,
+        row.name,
+        row.grade,
+        attendance[row.attendance],
+      ]),
+    ];
+  }
+
+  const report = await getMonthlyReport(db, team, month, now, 'admin');
+  return [
+    ['選手名', '学年', '対象予定数', '出席', '欠席', '未回答', '出席率'],
+    ...report.members.map((row) => [
+      row.name,
+      row.grade,
+      row.total,
+      row.present,
+      row.absent,
+      row.unanswered,
+      row.attendanceRate === null
+        ? null
+        : `${Math.round(row.attendanceRate * 100)}%`,
+    ]),
+  ];
+}
+
+export const reportExport =
+  (clock: () => number, scope: 'event' | 'report') => async (c: Ctx) => {
+    const actor = c.get('principal');
+    const site = c.req.header('Sec-Fetch-Site');
+    const origin = c.req.header('Origin');
+    if (
+      actor.role !== 'admin' ||
+      c.req.raw.method !== 'GET' ||
+      c.req.header(csvIntentHeader) !== '1' ||
+      (site !== undefined && site !== 'same-origin') ||
+      (origin !== undefined && origin !== new URL(c.req.url).origin)
+    )
+      return failure(c, 'FORBIDDEN');
+
+    const name = operatorName(c.req.header('X-Operator-Name'));
+    const types = c.req.queries('type');
+    if (name === undefined || types?.length !== 1)
+      return failure(c, 'INVALID_REQUEST');
+
+    const { teamId } = actor;
+    const db = c.env.DB;
+    const now = clock();
+    let entityId: string;
+    let filename: string;
+    let rows: CsvRow[];
+    if (scope === 'event') {
+      const option = eventCsvOptions.find(([type]) => type === types[0]);
+      if (!option) return failure(c, 'INVALID_REQUEST');
+      const id = c.req.param('id');
+      if (!id) return failure(c, 'INVALID_REQUEST');
+      const report = await eventRows(db, teamId, id, option[0], now);
+      if (!report) return failure(c, 'NOT_FOUND');
+      entityId = id;
+      filename = `event-${report.date}-${option[0]}.csv`;
+      rows = report.rows;
+    } else {
+      const option = monthlyCsvOptions.find(([type]) => type === types[0]);
+      const months = c.req.queries('month');
+      if (!option || months?.length !== 1 || !validMonth(months[0])) {
+        return failure(c, 'INVALID_REQUEST');
+      }
+      entityId = months[0];
+      filename = `monthly-${entityId}-${option[0]}.csv`;
+      rows = await monthlyRows(db, teamId, entityId, option[0], now);
+    }
+    const body = encodeCsv(rows);
+    const auditTime = clock();
+    const identity = sessionBindings(actor, auditTime);
+    const visible =
+      scope === 'event'
+        ? 'EXISTS (SELECT 1 FROM events WHERE team_id=? AND id=? AND deleted_at IS NULL)'
+        : '1';
+    const visibility = scope === 'event' ? [teamId, entityId] : [];
+    const [access, audit] = await db.batch<{ active: number; visible: number }>(
+      [
+        db
+          .prepare(`SELECT ${currentSession} AS active,${visible} AS visible`)
+          .bind(...identity, ...visibility),
+        db
+          .prepare(
+            `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,after_json,created_at)
+      SELECT ?,?,?,?,'export',?,?,json_object('type',?),? WHERE ${currentSession} AND ${visible}`,
+          )
+          .bind(
+            crypto.randomUUID(),
+            teamId,
+            actor.loginId,
+            name ?? '（未設定）',
+            scope,
+            entityId,
+            types[0],
+            new Date(auditTime).toISOString(),
+            ...identity,
+            ...visibility,
+          ),
+      ],
+    );
+    if (!access.results[0]?.active) return failure(c, 'UNAUTHORIZED');
+    if (!access.results[0].visible) return failure(c, 'NOT_FOUND');
+    if (audit.meta.changes !== 1) return failure(c, 'INTERNAL_ERROR');
+    return c.body(body, 200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Cache-Control': 'private, no-store',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    });
+  };

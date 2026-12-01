@@ -12,6 +12,7 @@ const projection = `e.id,e.title,e.event_type AS eventType,e.event_date AS event
   e.meeting_time AS meetingTime,e.start_time AS startTime,e.end_time AS endTime,e.location,e.map_url AS mapUrl,e.opponent,e.description,
   e.response_deadline AS responseDeadline,e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,e.status`;
 const visible = 'e.team_id=? AND e.deleted_at IS NULL';
+const reportEvents = `${visible} AND e.status='scheduled' AND e.event_date BETWEEN ? AND ?`;
 const visibleParticipants =
   'p.team_id=e.team_id AND p.event_id=e.id AND p.excluded_at IS NULL';
 const memberName = `CASE WHEN s.member_name_display='last_name' AND ?='general'
@@ -181,8 +182,7 @@ export async function getMonthlyReport(
     .prepare(
       `WITH eligible_events AS (
         SELECT e.id,e.team_id,${eventEnd} <= ? AS finished
-        FROM events e WHERE ${visible} AND e.status='scheduled'
-        AND e.event_date BETWEEN ? AND ?
+        FROM events e WHERE ${reportEvents}
       )
       SELECT m.id AS memberId,${memberName} AS name,m.grade,COUNT(*) AS total,${countAttendance},
         CAST(COUNT(CASE WHEN e.finished AND p.attendance='present' THEN 1 END) AS REAL)
@@ -195,4 +195,27 @@ export async function getMonthlyReport(
     .bind(now, team, `${month}-01`, `${month}-31`, role)
     .all<MonthlyReport['members'][number]>();
   return { month, members: results };
+}
+
+export async function getMonthlyAttendance(
+  db: D1Database,
+  team: string,
+  month: string,
+) {
+  const { results } = await db
+    .prepare(
+      `SELECT e.event_date AS date,e.title,m.last_name || ' ' || m.first_name AS name,m.grade,p.attendance
+    FROM events e JOIN event_participants p ON ${visibleParticipants}
+    JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
+    WHERE ${reportEvents}
+    ORDER BY e.event_date,e.start_time,e.id,m.grade,m.id`,
+    )
+    .bind(team, `${month}-01`, `${month}-31`)
+    .all<
+      Pick<Participant, 'name' | 'grade' | 'attendance'> & {
+        date: string;
+        title: string;
+      }
+    >();
+  return results;
 }
