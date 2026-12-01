@@ -1,3 +1,4 @@
+import { reportExport } from './routes/report-export';
 import { readOperation } from './routes/operation-receipt';
 import { Hono } from 'hono';
 import { type AppEnv, type Ctx, success, failure } from './security/http';
@@ -134,6 +135,7 @@ function createApp({
   app.get('/api/admin/audit-logs', protect, auditList);
   app.get('/api/admin/operations/:key', protect, readOperation);
   app.put('/api/admin/logins/:role/password', protect, passwordChange(now));
+  app.get('/api/reports/export', protect, reportExport(now, 'report'));
   app.get('/api/reports/monthly', protect, async (c) => {
     const months = c.req.queries('month');
     if (months?.length !== 1 || !validMonth(months[0]))
@@ -200,6 +202,7 @@ function createApp({
       ),
     ),
   );
+  events.get('/:id/export', reportExport(now, 'event'));
   events.get('/:id/summary', async (c) =>
     respond(
       c,

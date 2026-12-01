@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { activeOperator } from '../hooks/device-settings';
 import { eventInput } from '../../shared/event-input';
+import { csvIntentHeader } from '../../shared/csv-export';
 import { auditPage } from '../../shared/audit-list';
 import {
   driverList,
@@ -74,6 +75,42 @@ async function request<T extends z.ZodType>(
     throw new Rejected(code, details, message);
   }
   throw new Error('応答を確認できませんでした');
+}
+export async function downloadCsv(path: string) {
+  const generation = sessionGeneration;
+  const headers = new Headers({ [csvIntentHeader]: '1' });
+  const operator = activeOperator();
+  if (operator) headers.set('X-Operator-Name', encodeURIComponent(operator));
+  const response = await fetch(`/api${path}`, {
+    cache: 'no-store',
+    mode: 'same-origin',
+    redirect: 'error',
+    signal: AbortSignal.timeout(requestTimeoutMs),
+    headers,
+  });
+  if (response.status === 401 && generation === sessionGeneration) {
+    window.dispatchEvent(new Event('musasabi:unauthorized'));
+  }
+  const filename = response.headers
+    .get('Content-Disposition')
+    ?.match(/^attachment; filename="([A-Za-z0-9-]+\.csv)"$/)?.[1];
+  const mediaType = response.headers.get('Content-Type')?.split(';')[0];
+  if (!response.ok || mediaType !== 'text/csv' || !filename) {
+    throw new Error('CSVをダウンロードできませんでした');
+  }
+  const csv = await response.blob();
+  if (generation !== sessionGeneration) {
+    throw new Error('ログイン状態が変わりました');
+  }
+  const url = URL.createObjectURL(csv);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 }
 async function tracked<T extends z.ZodType>(
   path: string,

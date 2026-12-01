@@ -50,6 +50,7 @@ function Editor({
   summaryOnly,
   teamId,
   manageDrivers,
+  canExport,
 }: {
   event: EventDetail;
   rows: Participant[];
@@ -57,6 +58,7 @@ function Editor({
   summaryOnly: boolean;
   teamId?: string;
   manageDrivers?: boolean;
+  canExport?: boolean;
 }) {
   const [, render] = useState(0);
   const [summary, setSummary] = useState(initial);
@@ -210,6 +212,7 @@ function Editor({
         rows={confirmed}
         stale={freshness === 'failed'}
         shareText={shareText}
+        canExport={canExport}
       />
       {freshness === 'loading' && <p role="status">集計を更新中…</p>}
       {freshness === 'latest' && (
@@ -284,11 +287,13 @@ export function Event({
   summaryOnly,
   teamId,
   manageDrivers,
+  canExport,
 }: {
   id: string;
   summaryOnly: boolean;
   teamId?: string;
   manageDrivers?: boolean;
+  canExport?: boolean;
 }) {
   const { data, failed, retry } = useResource(id, load);
   return (
@@ -306,6 +311,7 @@ export function Event({
             summaryOnly={summaryOnly}
             teamId={teamId}
             manageDrivers={manageDrivers}
+            canExport={canExport}
           />
         ) : (
           <p role="status">回答を読み込み中…</p>

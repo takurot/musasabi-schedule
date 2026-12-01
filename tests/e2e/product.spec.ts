@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { assertRenderedContrast } from './contrast';
 import { devices, expect, test, type Page } from '@playwright/test';
 
@@ -772,4 +773,60 @@ test('F34 registers, edits, and cancels a driver on a carpool event', async ({
     drivers.getByRole('button', { name: '運転手を登録' }),
   ).toBeVisible();
   await expect(row).toHaveCount(0);
+});
+
+test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administrators', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-11-30T15:30:00Z'));
+  await login(page);
+  const eventUrl = '/events/demo-event-01?view=summary';
+  for (const [url, label, filename, heading] of [
+    [
+      eventUrl,
+      '日付別出欠CSV',
+      'event-2026-12-06-attendance.csv',
+      '選手名,学年,出欠,乗合,弁当',
+    ],
+    [
+      '/reports',
+      '月間集計CSV',
+      'monthly-2026-12-summary.csv',
+      '選手名,学年,対象予定数,出席,欠席,未回答,出席率',
+    ],
+  ]) {
+    await page.goto(url);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: label, exact: true }).click(),
+    ]);
+    expect(download.suggestedFilename()).toBe(filename);
+    const bytes = await readFile((await download.path())!);
+    expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(bytes.subarray(3).toString('utf8')).toMatch(
+      new RegExp(`^${heading}\r\n`),
+    );
+    expect(bytes.toString('utf8')).toContain('架空 選手01');
+  }
+
+  await page.route('**/api/reports/export?*', (route) =>
+    route.fulfill({ status: 500 }),
+  );
+  await page.getByRole('button', { name: '月間集計CSV', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText(
+    'CSVをダウンロードできませんでした',
+  );
+  await page.unrouteAll();
+  await page.getByRole('button', { name: 'ログアウト' }).click();
+  await login(page, 'general');
+  await page.goto(eventUrl);
+  await expect(page.getByRole('heading', { name: '日付別集計' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: '日付別出欠CSV', exact: true }),
+  ).toHaveCount(0);
+  await page.goto('/reports');
+  await expect(page.getByRole('table')).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: '月間集計CSV', exact: true }),
+  ).toHaveCount(0);
 });

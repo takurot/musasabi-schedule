@@ -3,6 +3,7 @@ import { VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import type { Participant, Summary as Data } from '../../shared/schemas';
 import { LineShare } from './LineShare';
+import { CsvExport } from './CsvExport';
 const rate = (n: number | null) =>
   n === null ? '―' : `${Math.round(n * 100)}%`;
 export function Summary({
@@ -10,11 +11,13 @@ export function Summary({
   rows,
   stale,
   shareText,
+  canExport = false,
 }: {
   data: Data;
   rows: Participant[];
   stale: boolean;
   shareText?: string;
+  canExport?: boolean;
 }) {
   const values = [
     ['出席', data.present],
@@ -28,6 +31,7 @@ export function Summary({
       <VStack gap={3}>
         <Heading level={2}>日付別集計</Heading>
         <LineShare key={shareText} text={shareText} />
+        {canExport && <CsvExport eventId={data.eventId} />}
         {stale && <p role="status">集計の最新値を取得できませんでした</p>}
         <dl className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-5">
           {values.map(([name, count]) => (
