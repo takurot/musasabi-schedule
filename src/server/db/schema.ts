@@ -125,6 +125,37 @@ export const events = sqliteTable(
     ),
   ],
 );
+export const eventDrivers = sqliteTable(
+  'event_drivers',
+  {
+    id: text().primaryKey().notNull(),
+    teamId: teamId(),
+    eventId: text('event_id').notNull(),
+    displayName: text('display_name').notNull(),
+    seats: integer().notNull(),
+    version: integer().notNull().default(1),
+    cancelledAt: text('cancelled_at'),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.teamId, t.eventId],
+      foreignColumns: [events.teamId, events.id],
+    }),
+    index('event_drivers_event').on(t.teamId, t.eventId, t.cancelledAt),
+    check(
+      'event_drivers_name',
+      sql`length(trim(${t.displayName})) BETWEEN 1 AND 60`,
+    ),
+    check(
+      'event_drivers_seats',
+      sql`typeof(${t.seats}) = 'integer' AND ${t.seats} BETWEEN 1 AND 9007199254740991`,
+    ),
+    check(
+      'event_drivers_version',
+      sql`typeof(${t.version}) = 'integer' AND ${t.version} BETWEEN 1 AND 9007199254740991`,
+    ),
+  ],
+);
 export const eventParticipants = sqliteTable(
   'event_participants',
   {

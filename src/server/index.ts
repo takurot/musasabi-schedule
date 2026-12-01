@@ -27,6 +27,7 @@ import {
   eventEditData,
 } from './routes/event-management';
 import { editEvent } from './routes/event-edit';
+import { readEventDrivers, writeEventDriver } from './routes/event-drivers';
 import { bulkMembers } from './routes/member-bulk';
 import {
   auditList,
@@ -114,6 +115,9 @@ function createApp({
   events.post('/', createEvent(now));
   events.delete('/:id', deleteEvent(now));
   events.patch('/:id', editEvent(now));
+  events.get('/:id/drivers', readEventDrivers);
+  events.post('/:id/drivers', writeEventDriver(now));
+  events.patch('/:id/drivers/:driverId', writeEventDriver(now));
   app.get('/api/account/member-choices', protect, listChildChoices);
   app.get('/api/members', protect, listMembers);
   app.get('/api/admin/events/:id', protect, eventEditData);
