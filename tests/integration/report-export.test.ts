@@ -82,6 +82,7 @@ beforeAll(async () => {
         ('cancelled','demo','2026-12-10','中止の練習','practice','cancelled',NULL,1,1),
         ('deleted','demo','2026-12-10','削除済み練習','practice','scheduled','2026-12-10T00:00:00Z',1,1),
         ('disabled','demo','2026-11-29','設定無効','practice','scheduled',NULL,0,0),
+        ('empty','demo','2026-11-29','参加者なし','practice','scheduled',NULL,1,1),
         ('foreign','other','2026-12-09','別チームの練習','practice','scheduled',NULL,1,1)`,
       )
       .bind('架空,「練習」"A"'),
@@ -93,7 +94,7 @@ beforeAll(async () => {
         ('demo','future','m3','unanswered','unanswered',0,NULL),
         ('demo','cancelled','m1','present','required',2,NULL),
         ('demo','deleted','m1','present','required',2,NULL),
-        ('demo','disabled','m1','present','unanswered',0,NULL),
+        ('demo','disabled','m1','present','required',2,NULL),
         ('other','foreign','other-player','present','required',1,NULL)`),
   ]);
 });
@@ -178,7 +179,16 @@ it('TC-022 downloads all six CSVs and records only the target and selection in t
   );
 });
 
-it('exports only headings for disabled features and retains cancelled daily history', async () => {
+it('exports defaults for disabled options while retaining stored answers and cancelled history', async () => {
+  expect(
+    await csv(
+      daily('attendance', 'disabled'),
+      'event-2026-11-29-attendance.csv',
+    ),
+  ).toEqual(['選手名,学年,出欠,乗合,弁当', '架空 選手一,3,出席,未回答,不要']);
+  expect(
+    await csv(daily('attendance', 'empty'), 'event-2026-11-29-attendance.csv'),
+  ).toEqual(['選手名,学年,出欠,乗合,弁当']);
   expect(
     await csv(daily('carpool', 'disabled'), 'event-2026-11-29-carpool.csv'),
   ).toEqual(['選手名,学年']);
@@ -197,6 +207,13 @@ it('exports only headings for disabled features and retains cancelled daily hist
   expect(
     await csv(daily('carpool', 'cancelled'), 'event-2026-12-10-carpool.csv'),
   ).toContain('架空 選手一,3');
+  expect(
+    await db
+      .prepare(
+        "SELECT carpool,lunch_type FROM event_participants WHERE event_id='disabled'",
+      )
+      .first(),
+  ).toEqual({ carpool: 'required', lunch_type: 2 });
 });
 
 it('TC-015-CSV rejects unauthorized and invalid requests without attachment or export audit', async () => {

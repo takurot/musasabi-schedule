@@ -171,6 +171,39 @@ export async function getSummary(
   };
 }
 
+export async function getEventAttendanceExport(
+  db: D1Database,
+  team: string,
+  id: string,
+) {
+  const { results } = await db
+    .prepare(
+      `SELECT e.event_date AS date,e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
+        m.last_name || ' ' || m.first_name AS name,m.grade,p.attendance,p.carpool,p.lunch_type AS lunchType
+      FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
+      LEFT JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
+      WHERE ${visible} AND e.id=? ORDER BY p.member_id`,
+    )
+    .bind(team, id)
+    .all<
+      { date: string; carpoolEnabled: 0 | 1; lunchEnabled: 0 | 1 } & (
+        | Pick<
+            Participant,
+            'name' | 'grade' | 'attendance' | 'carpool' | 'lunchType'
+          >
+        | { name: null }
+      )
+    >();
+  const event = results[0];
+  if (!event) return null;
+  return {
+    date: event.date,
+    carpoolEnabled: event.carpoolEnabled,
+    lunchEnabled: event.lunchEnabled,
+    participants: results.filter((row) => row.name !== null),
+  };
+}
+
 export async function getMonthlyReport(
   db: D1Database,
   team: string,

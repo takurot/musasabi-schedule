@@ -5,9 +5,9 @@ import {
 } from '../../shared/csv-export';
 import { validMonth } from '../../shared/jst';
 import {
+  getEventAttendanceExport,
   getMonthlyAttendance,
   getMonthlyReport,
-  getParticipants,
   getSummary,
 } from '../repositories/events';
 import { operatorName } from '../security/answer-policy';
@@ -30,31 +30,20 @@ async function eventRows(
   team: string,
   id: string,
   type: EventCsvType,
-  now: number,
 ): Promise<{ date: string; rows: CsvRow[] } | null> {
-  if (type !== 'attendance') {
+  if (type === 'lunch-summary') {
     const summary = await getSummary(db, team, id);
     if (!summary) return null;
-    if (type === 'lunch-summary') {
-      return {
-        date: summary.eventDate,
-        rows: [
-          ['弁当', '注文数'],
-          ...(summary.lunch?.byType.map((count, i) => [i + 1, count]) ?? []),
-        ],
-      };
-    }
-    if (type === 'carpool' ? !summary.carpool : !summary.lunch) {
-      return {
-        date: summary.eventDate,
-        rows: [
-          type === 'carpool' ? ['選手名', '学年'] : ['選手名', '学年', '弁当'],
-        ],
-      };
-    }
+    return {
+      date: summary.eventDate,
+      rows: [
+        ['弁当', '注文数'],
+        ...(summary.lunch?.byType.map((count, i) => [i + 1, count]) ?? []),
+      ],
+    };
   }
 
-  const report = await getParticipants(db, team, id, now, 'admin');
+  const report = await getEventAttendanceExport(db, team, id);
   if (!report) return null;
   const rows: CsvRow[] = [];
   if (type === 'attendance') {
@@ -64,24 +53,32 @@ async function eventRows(
         row.name,
         row.grade,
         attendance[row.attendance],
-        carpool[row.carpool],
-        row.lunchType || '不要',
+        report.carpoolEnabled ? carpool[row.carpool] : carpool.unanswered,
+        (report.lunchEnabled && row.lunchType) || '不要',
       ]);
     }
   } else if (type === 'carpool') {
     rows.push(['選手名', '学年']);
     for (const row of report.participants) {
-      if (row.attendance === 'present' && row.carpool === 'required')
+      if (
+        report.carpoolEnabled &&
+        row.attendance === 'present' &&
+        row.carpool === 'required'
+      )
         rows.push([row.name, row.grade]);
     }
   } else {
     rows.push(['選手名', '学年', '弁当']);
     for (const row of report.participants) {
-      if (row.attendance === 'present' && row.lunchType > 0)
+      if (
+        report.lunchEnabled &&
+        row.attendance === 'present' &&
+        row.lunchType > 0
+      )
         rows.push([row.name, row.grade, row.lunchType]);
     }
   }
-  return { date: report.eventDate, rows };
+  return { date: report.date, rows };
 }
 
 async function monthlyRows(
@@ -152,7 +149,7 @@ export const reportExport =
       if (!option) return failure(c, 'INVALID_REQUEST');
       const id = c.req.param('id');
       if (!id) return failure(c, 'INVALID_REQUEST');
-      const report = await eventRows(db, teamId, id, option[0], now);
+      const report = await eventRows(db, teamId, id, option[0]);
       if (!report) return failure(c, 'NOT_FOUND');
       entityId = id;
       filename = `event-${report.date}-${option[0]}.csv`;
