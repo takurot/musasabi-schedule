@@ -3,6 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { useSession } from './hooks/use-session';
 import { Login } from './pages/Login';
 import { AdminSettings } from './pages/AdminSettings';
+import { AuditLogs } from './pages/AuditLogs';
 import { ManageEvent } from './pages/ManageEvent';
 import { ManageMembers } from './pages/ManageMembers';
 import { Theme } from '@astryxdesign/core/theme';
@@ -11,6 +12,7 @@ import { Heading } from '@astryxdesign/core/Text';
 import { musasabiTheme } from './styles/musasabi.js';
 import { Dashboard } from './pages/Dashboard';
 import { Event } from './pages/Event';
+import { MonthlyReport } from './pages/MonthlyReport';
 import { readMode, rememberMode, Settings } from './pages/Settings';
 import { validScheduleDate } from '../shared/jst';
 
@@ -54,7 +56,7 @@ export function App() {
   const nav = [
     ['/', '予定'],
     [match ? match[0] : '/answers', '回答'],
-    [match ? `${match[0]}?view=summary` : '/summary', '集計'],
+    [match ? `${match[0]}?view=summary` : '/reports', '集計'],
     ['/account', '設定'],
   ];
   const current = match
@@ -63,7 +65,7 @@ export function App() {
       : '回答'
     : path === '/answers'
       ? '回答'
-      : path === '/summary'
+      : path === '/summary' || path === '/reports'
         ? '集計'
         : path === '/settings' || path === '/account'
           ? '設定'
@@ -115,12 +117,16 @@ export function App() {
             <ManageEvent id={path.endsWith('/new') ? undefined : edit?.[1]} />
           ) : path === '/admin/members' ? (
             <ManageMembers />
+          ) : path === '/admin/audit-logs' ? (
+            <AuditLogs />
           ) : path === '/admin/settings' ? (
             session.role === 'admin' ? (
               <AdminSettings />
             ) : (
               <Heading level={1}>管理権限が必要です</Heading>
             )
+          ) : path === '/reports' ? (
+            <MonthlyReport />
           ) : match ? (
             <>
               {session.role === 'admin' && (
@@ -131,6 +137,7 @@ export function App() {
                   予定を編集
                 </a>
               )}
+              {summaryOnly && <Button label="月間集計" href="/reports" />}
               <Event
                 id={match[1]}
                 summaryOnly={summaryOnly}

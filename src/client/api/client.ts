@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { activeOperator } from '../hooks/device-settings';
 import { eventInput } from '../../shared/event-input';
+import { auditPage } from '../../shared/audit-list';
 import {
   driverList,
   type DriverDraft,
@@ -12,6 +13,7 @@ import {
   eventDetail,
   failedEnvelope,
   monthlyEvents,
+  monthlyReport,
   participantList,
   successEnvelope,
   summary,
@@ -128,6 +130,8 @@ export const api = {
         ),
       }),
     ),
+  auditPage: (query: string) =>
+    request(`/admin/audit-logs?${query}`, auditPage),
   managedEvent: (id: string) =>
     request(`/admin/events/${encodeURIComponent(id)}`, eventInput),
   writeEvent: (
@@ -220,6 +224,11 @@ export const api = {
     request(
       `/events?month=${encodeURIComponent(month)}${children.length ? `&children=${encodeURIComponent(children.join(','))}` : ''}`,
       monthlyEvents,
+    ),
+  monthlyReport: (month: string) =>
+    request(
+      `/reports/monthly?month=${encodeURIComponent(month)}`,
+      monthlyReport,
     ),
   eventDrivers: (id: string) => request(`${eventPath(id)}/drivers`, driverList),
   writeEventDriver: (

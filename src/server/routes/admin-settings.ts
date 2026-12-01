@@ -64,13 +64,4 @@ export const writeSettings = (clock: () => number) => async (c: Ctx) => {
     throw new Error('Settings update did not commit');
   return success(c, input.data);
 };
-export async function auditList(c: Ctx) {
-  const actor = c.get('principal');
-  if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
-  const { results } = await c.env.DB.prepare(
-    `SELECT id,login_id AS loginId,operator_name AS operatorName,action,entity_type AS entityType,entity_id AS entityId,created_at AS createdAt FROM audit_logs WHERE team_id=? ORDER BY created_at DESC,id DESC LIMIT 100`,
-  )
-    .bind(actor.teamId)
-    .all();
-  return success(c, { entries: results });
-}
+export { auditList } from './audit-list';

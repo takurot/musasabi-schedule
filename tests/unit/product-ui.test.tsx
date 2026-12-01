@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { Login } from '../../src/client/pages/Login';
 import { AdminSettings } from '../../src/client/pages/AdminSettings';
+import { AuditLogs } from '../../src/client/pages/AuditLogs';
 import { ManageEvent } from '../../src/client/pages/ManageEvent';
 import { ManageMembers } from '../../src/client/pages/ManageMembers';
 import { Settings } from '../../src/client/pages/Settings';
@@ -220,6 +221,47 @@ it('writes team privacy preference, renders audit names and reports password fai
   ).toBe(true);
 });
 
+it('ignores obsolete audit responses and retries a failed current search', async () => {
+  let finishOld!: (response: Response) => void;
+  const old = new Promise<Response>((resolve) => {
+    finishOld = resolve;
+  });
+  const entry = (operatorName: string) => ({
+    id: operatorName,
+    operatorName,
+    loginId: null,
+    action: 'update',
+    entityType: 'member',
+    entityId: 'm1',
+    createdAt: '2026-12-05T15:00:00.000Z',
+  });
+  const result = (operatorName: string) =>
+    ok({ entries: [entry(operatorName)], nextCursor: null });
+  let reads = 0;
+  mock(() => {
+    reads += 1;
+    return reads === 1
+      ? old
+      : reads === 2
+        ? failure()
+        : result('有効な検索結果');
+  });
+  await render(<AuditLogs />);
+  expect(body()).toContain('変更履歴を読み込み中');
+  await fill(0, '有効な検索結果');
+  await submit();
+  expect(body()).toContain('変更履歴を取得できませんでした');
+  await act(async () => finishOld(result('古い検索結果')));
+  expect(body()).not.toContain('古い検索結果');
+  await click('再試行');
+  expect(body()).toContain('有効な検索結果');
+  expect(body()).toContain('2026/12/06 0:00:00');
+  await fill(2, '2026-02-30');
+  await submit();
+  expect(body()).toContain('日付の形式・順序を確認してください');
+  expect(reads).toBe(3);
+});
+
 it('shows failed team settings reads separately', async () => {
   mock(failure);
   await render(<AdminSettings />);
@@ -392,6 +434,74 @@ it('does not invalidate a fresh session when an older request returns unauthoriz
     await staleRequest;
   });
   expect(body()).toContain('予定登録');
+});
+
+it('loads the monthly report, retries after a failure, and clears rows when the month changes', async () => {
+  history.replaceState(null, '', '/reports');
+  let requestedMonth = '';
+  let attempts = 0;
+  mock((path) => {
+    if (path === '/api/me') return ok({ ...session, role: 'general' });
+    const month = /^\/api\/reports\/monthly\?month=(.+)$/.exec(path)?.[1];
+    if (!month) throw new Error(`Unexpected path: ${path}`);
+    requestedMonth ||= month;
+    if (month !== requestedMonth) return ok({ month, members: [] });
+    if (++attempts === 1) return failure();
+    return ok({
+      month,
+      members: [
+        {
+          memberId: 'm1',
+          name: '架空 一郎',
+          grade: 3,
+          total: 4,
+          present: 2,
+          absent: 1,
+          unanswered: 1,
+          attendanceRate: 0.5,
+        },
+        {
+          memberId: 'm2',
+          name: '架空 次郎',
+          grade: 3,
+          total: 1,
+          present: 0,
+          absent: 1,
+          unanswered: 0,
+          attendanceRate: 0,
+        },
+        {
+          memberId: 'm3',
+          name: '架空 三郎',
+          grade: 3,
+          total: 1,
+          present: 0,
+          absent: 0,
+          unanswered: 1,
+          attendanceRate: null,
+        },
+      ],
+    });
+  });
+  await render(<App />);
+  expect(body()).toContain('月間集計を取得できませんでした');
+
+  await click('再試行');
+  const rows = [...host.querySelectorAll('tbody tr')];
+  for (const [index, [name, rate]] of [
+    ['架空 一郎', '50%'],
+    ['架空 次郎', '0%'],
+    ['架空 三郎', '―'],
+  ].entries()) {
+    expect(rows[index].textContent).toContain(name);
+    expect(rows[index].lastElementChild?.textContent).toBe(rate);
+  }
+
+  await click('前月');
+  expect(body()).toContain('対象の予定はありません');
+  expect(body()).not.toContain('架空 一郎');
+  await click('今月');
+  expect(body()).toContain('架空 一郎');
 });
 
 it('validates driver registration and reads the saved row before presenting it', async () => {

@@ -17,6 +17,100 @@ async function login(
   await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
 }
 
+for (const scheme of ['light', 'dark'] as const) {
+  test(`SCR-011 ${scheme}: filter and page through team audit history`, async ({
+    page,
+  }, info) => {
+    const operator = `履歴-${scheme}-${info.project.name}`;
+    await page.emulateMedia({ colorScheme: scheme });
+    await login(page);
+    await page.goto('/account');
+    await page.getByLabel('操作者名').fill(operator);
+    await page.getByRole('button', { name: '端末設定を保存' }).click();
+    await expect(page.getByText('この端末に保存しました')).toBeVisible();
+    await page.goto('/admin/settings');
+    await page.getByRole('button', { name: '表示名設定を保存' }).click();
+    await expect(page.getByText('表示名設定を保存しました')).toBeVisible();
+    const currentChoice = await page
+      .getByRole('combobox', { name: '一般ログインの表示' })
+      .inputValue();
+    // Generate the continuation through the same real local D1 mutation route.
+    for (let i = 0; i < 25; i++) {
+      const response = await page.request.patch('/api/admin/settings', {
+        headers: {
+          Origin: new URL(page.url()).origin,
+          'X-Operator-Name': encodeURIComponent(operator),
+        },
+        data: { memberNameDisplay: currentChoice },
+      });
+      expect(response.status()).toBe(200);
+    }
+    const history = page.getByRole('link', { name: '変更履歴', exact: true });
+    await expect(history).toBeVisible();
+    await history.press('Enter');
+    const heading = page.getByRole('heading', {
+      name: '変更履歴',
+      exact: true,
+    });
+    await expect(heading).toBeVisible();
+    await assertRenderedContrast(heading, 'audit history heading');
+    const search = page.getByRole('button', { name: '絞り込む' });
+    const operatorInput = page.getByRole('textbox', { name: '操作者' });
+    await operatorInput.fill(operator);
+    await page
+      .getByRole('combobox', { name: '対象種別' })
+      .selectOption('team_settings');
+    await page
+      .getByRole('textbox', { name: '対象ID' })
+      .fill('team-musasabi-demo');
+    const day = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'Asia/Tokyo',
+      dateStyle: 'short',
+    }).format(new Date());
+    await page.getByRole('textbox', { name: '開始日（JST）' }).fill(day);
+    await page.getByRole('textbox', { name: '終了日（JST）' }).fill(day);
+    await search.press('Enter');
+    await expect(page.getByText(operator, { exact: true })).toHaveCount(25);
+    const next = page.getByRole('button', { name: '次へ' });
+    const previous = page.getByRole('button', { name: '前へ' });
+    await expect(previous).toBeDisabled();
+    await assertRenderedContrast(
+      page.getByText(operator, { exact: true }).first(),
+      'audit result',
+    );
+    await next.press('Enter');
+    await expect(page.getByText('2ページ', { exact: true })).toBeVisible();
+    await expect(page.getByText(operator, { exact: true })).toHaveCount(1);
+    await expect(next).toBeDisabled();
+    await previous.press('Enter');
+    await expect(page.getByText(operator, { exact: true })).toHaveCount(25);
+    await operatorInput.fill('一致なし');
+    await search.click();
+    await expect(page.getByText('一致する変更履歴はありません')).toBeVisible();
+    await page.getByRole('button', { name: 'リセット' }).click();
+    await expect(operatorInput).toBeEmpty();
+    await expect(
+      page.getByText(operator, { exact: true }).first(),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'ログアウト' }).click();
+    const auditGets: string[] = [];
+    page.on('request', (r) => {
+      if (new URL(r.url()).pathname === '/api/admin/audit-logs')
+        auditGets.push(r.method());
+    });
+    await login(page, 'general');
+    await expect(
+      page.getByRole('link', { name: '変更履歴', exact: true }),
+    ).toHaveCount(0);
+    await page.goto('/admin/audit-logs');
+    await expect(
+      page.getByRole('heading', { name: '管理権限が必要です' }),
+    ).toBeVisible();
+    await expect(heading).toHaveCount(0);
+    expect(auditGets).toEqual([]);
+  });
+}
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`BASIC-CORE ${colorScheme}: register, answer and read the management totals`, async ({
     browser,
@@ -563,6 +657,91 @@ test('B1 foreground verification conceals a draft, then restores the same editor
   ).toBeVisible();
   await expect(draft).toHaveCount(0);
 });
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`SCR-005 ${colorScheme}: inspect monthly attendance and change the reporting month`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    await page.emulateMedia({ colorScheme });
+    if (info.project.name === 'mobile')
+      await page.setViewportSize({ width: 320, height: 640 });
+    await page.clock.setFixedTime(new Date('2026-11-30T15:30:00Z'));
+    await login(page);
+    const number =
+      info.project.name === 'mobile'
+        ? colorScheme === 'light'
+          ? '01'
+          : '02'
+        : colorScheme === 'light'
+          ? '03'
+          : '04';
+    const memberId = `demo-member-${number}`;
+    const player = `架空 選手${number}`;
+    const headers = { Origin: baseURL! };
+    const event = await page.request.post('/api/events', {
+      headers,
+      data: {
+        title: `月間集計用の練習 ${number}`,
+        eventDate: '2026-11-29',
+        eventType: 'practice',
+        targetType: 'members',
+        targetFilter: [memberId],
+      },
+    });
+    expect(event.ok()).toBe(true);
+    const {
+      data: { id },
+    } = await event.json();
+    const answer = await page.request.patch(
+      `/api/events/${id}/participants/${memberId}`,
+      {
+        headers,
+        data: { version: 1, attendance: 'present' },
+      },
+    );
+    expect(answer.ok()).toBe(true);
+
+    await page.getByRole('link', { name: '集計', exact: true }).click();
+    await expect(page).toHaveURL(/\/reports$/);
+    await expect(page.getByRole('heading', { name: '月間集計' })).toBeVisible();
+    const playerRow = page.getByRole('row').filter({
+      has: page.getByText(player, { exact: true }),
+    });
+    await expect(playerRow).toBeVisible();
+    await expect(playerRow.getByText('―', { exact: true })).toBeVisible();
+    await expect(playerRow.getByText(/^未回答 [0-9]+$/)).toBeVisible();
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+    expect(
+      await page.getByRole('table').evaluate((table) => {
+        const { left, right } = table.getBoundingClientRect();
+        return left >= 0 && right <= document.documentElement.clientWidth;
+      }),
+    ).toBe(true);
+    await assertRenderedContrast(
+      playerRow.getByText(player, { exact: true }),
+      'monthly player',
+    );
+    await page.getByRole('button', { name: '前月' }).click();
+    await expect(page.getByText('2026年11月', { exact: true })).toBeVisible();
+    await expect(playerRow.getByText('100%', { exact: true })).toBeVisible();
+    await assertRenderedContrast(
+      playerRow.getByText('100%', { exact: true }),
+      'monthly attendance rate',
+    );
+    await page.getByRole('button', { name: '前月' }).click();
+    await expect(
+      page.getByText('対象の予定はありません', { exact: true }),
+    ).toBeVisible();
+    await expect(playerRow).toHaveCount(0);
+  });
+}
 
 test('F34 registers, edits, and cancels a driver on a carpool event', async ({
   page,

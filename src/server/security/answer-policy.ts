@@ -1,11 +1,12 @@
+const milliseconds = (value: string) =>
+  `CAST(round(unixepoch(${value},'subsec')*1000) AS INTEGER)`;
+export const eventEnd = milliseconds(
+  "e.event_date || 'T' || coalesce(e.end_time || ':00','23:59:59') || '+09:00'",
+);
+
 // The same predicate drives read editability and the final D1 write decision.
 // `e` is the current event row; `role` and `now` are bound SQL operands.
 export function answerDenial(role: string, now: string) {
-  const milliseconds = (value: string) =>
-    `CAST(round(unixepoch(${value},'subsec')*1000) AS INTEGER)`;
-  const eventEnd = milliseconds(
-    "e.event_date || 'T' || coalesce(e.end_time || ':00','23:59:59') || '+09:00'",
-  );
   const deadline = milliseconds('e.response_deadline');
   return `(SELECT CASE WHEN policy_role='admin' THEN NULL
     WHEN e.status='cancelled' OR ${eventEnd} IS NULL OR policy_now>=${eventEnd} THEN 'EVENT_CLOSED'

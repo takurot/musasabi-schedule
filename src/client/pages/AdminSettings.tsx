@@ -150,6 +150,7 @@ function TeamSettings() {
         />
         {message && <output aria-live="polite">{message}</output>}
         <Heading level={2}>最近の操作履歴</Heading>
+        <Button label="変更履歴" href="/admin/audit-logs" />
         {audit.failed && (
           <output role="alert">操作履歴を取得できませんでした</output>
         )}
