@@ -2,6 +2,11 @@ import { z } from 'zod';
 import { activeOperator } from '../hooks/device-settings';
 import { eventInput } from '../../shared/event-input';
 import { auditPage } from '../../shared/audit-list';
+import {
+  driverList,
+  type DriverDraft,
+  type DriverPatch,
+} from '../../shared/event-drivers';
 import { memberRecord } from '../../shared/member-input';
 import {
   confirmedAnswer,
@@ -224,6 +229,17 @@ export const api = {
     request(
       `/reports/monthly?month=${encodeURIComponent(month)}`,
       monthlyReport,
+    ),
+  eventDrivers: (id: string) => request(`${eventPath(id)}/drivers`, driverList),
+  writeEventDriver: (
+    id: string,
+    value: DriverDraft | DriverPatch,
+    driverId?: string,
+  ) =>
+    tracked(
+      `${eventPath(id)}/drivers${driverId ? `/${encodeURIComponent(driverId)}` : ''}`,
+      z.object({ id: z.string() }),
+      { method: driverId ? 'PATCH' : 'POST', body: value },
     ),
   event: (id: string) => request(eventPath(id), eventDetail),
   participants: (id: string) =>

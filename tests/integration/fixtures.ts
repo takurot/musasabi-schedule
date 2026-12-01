@@ -20,7 +20,9 @@ export async function migrate(
     | 'after-initial'
     | 'a0'
     | 'before-audit-key'
-    | 'audit-key' = 'all',
+    | 'audit-key'
+    | 'through-audit-key'
+    | 'after-audit-key' = 'all',
 ) {
   const names =
     phase === 'initial'
@@ -29,6 +31,8 @@ export async function migrate(
           .filter((name) => {
             if (phase === 'audit-key') return name === auditKeyMigration;
             if (phase === 'before-audit-key') return name < auditKeyMigration;
+            if (phase === 'through-audit-key') return name <= auditKeyMigration;
+            if (phase === 'after-audit-key') return name > auditKeyMigration;
             if (phase === 'a0') return name <= a0Migration;
             return phase === 'all' || name > initialMigration;
           })

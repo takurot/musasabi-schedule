@@ -12,6 +12,7 @@ import { api, Rejected } from '../api/client';
 import { AnswerFilters } from '../components/AnswerFilters';
 import { AnswerRow } from '../components/AnswerRow';
 import { Summary } from '../components/Summary';
+import { EventDrivers } from '../components/EventDrivers';
 import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
@@ -48,12 +49,14 @@ function Editor({
   summary: initial,
   summaryOnly,
   teamId,
+  manageDrivers,
 }: {
   event: EventDetail;
   rows: Participant[];
   summary: SummaryData;
   summaryOnly: boolean;
   teamId?: string;
+  manageDrivers?: boolean;
 }) {
   const [, render] = useState(0);
   const [summary, setSummary] = useState(initial);
@@ -199,6 +202,9 @@ function Editor({
           ⦸ オフラインです。変更できません。
         </p>
       )}
+      {manageDrivers && event.carpoolEnabled && (
+        <EventDrivers eventId={event.id} online={online} />
+      )}
       <Summary
         data={summary}
         rows={confirmed}
@@ -277,10 +283,12 @@ export function Event({
   id,
   summaryOnly,
   teamId,
+  manageDrivers,
 }: {
   id: string;
   summaryOnly: boolean;
   teamId?: string;
+  manageDrivers?: boolean;
 }) {
   const { data, failed, retry } = useResource(id, load);
   return (
@@ -297,6 +305,7 @@ export function Event({
             {...data}
             summaryOnly={summaryOnly}
             teamId={teamId}
+            manageDrivers={manageDrivers}
           />
         ) : (
           <p role="status">回答を読み込み中…</p>

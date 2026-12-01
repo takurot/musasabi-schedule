@@ -10,6 +10,7 @@ import { ManageMembers } from '../../src/client/pages/ManageMembers';
 import { Settings } from '../../src/client/pages/Settings';
 import { App } from '../../src/client/App';
 import { api } from '../../src/client/api/client';
+import { EventDrivers } from '../../src/client/components/EventDrivers';
 import {
   activeOperator,
   preferredRows,
@@ -501,4 +502,73 @@ it('loads the monthly report, retries after a failure, and clears rows when the 
   expect(body()).not.toContain('架空 一郎');
   await click('今月');
   expect(body()).toContain('架空 一郎');
+});
+
+it('validates driver registration and reads the saved row before presenting it', async () => {
+  const draft = { displayName: '架空 運転手', seats: 4 };
+  const saved = { id: 'driver', ...draft, version: 1 };
+  let drivers: (typeof saved)[] = [];
+  let submitted = 0;
+  mock((path, init) => {
+    expect(path).toBe('/api/events/e/drivers');
+    if (init?.method === 'POST') {
+      submitted += 1;
+      expect(JSON.parse(String(init.body))).toEqual(draft);
+      drivers = [saved];
+      return ok({ id: saved.id });
+    }
+    return ok({ editable: true, drivers });
+  });
+  await render(<EventDrivers eventId="e" online />);
+  expect(body()).toContain('登録済みの運転手はいません。');
+  await click('運転手を登録');
+  await fill(0, '架空 運転手');
+  await fill(1, '0');
+  await submit();
+  expect(body()).toContain('1以上の空席数');
+  expect(submitted).toBe(0);
+  await fill(1, '4');
+  await submit();
+  expect(submitted).toBe(1);
+  expect(body()).toContain('空席 4席');
+  expect(textFields()).toHaveLength(0);
+});
+
+it('refreshes a conflicted driver edit and shows read-only entries after cancellation of the event', async () => {
+  const driver = {
+    id: 'driver',
+    displayName: '架空 運転手',
+    seats: 2,
+    version: 1,
+  };
+  let enabled = true;
+  let unavailable = true;
+  mock((path, init) => {
+    if (init?.method === 'PATCH') {
+      expect(path).toBe('/api/events/e/drivers/driver');
+      expect(JSON.parse(String(init.body))).toEqual({
+        version: 1,
+        displayName: '架空 運転手',
+        seats: 3,
+      });
+      enabled = false;
+      driver.seats = 5;
+      driver.version = 2;
+      return denied(409, 'VERSION_CONFLICT');
+    }
+    expect(path).toBe('/api/events/e/drivers');
+    return unavailable
+      ? failure()
+      : ok({ editable: enabled, drivers: [driver] });
+  });
+  await render(<EventDrivers eventId="e" online />);
+  expect(body()).toContain('運転手一覧を取得できませんでした');
+  unavailable = false;
+  await click('一覧を再取得');
+  await click('変更');
+  await fill(1, '3');
+  await submit();
+  expect(body()).toContain('拒否しました');
+  expect(body()).toContain('空席 5席');
+  expect(body()).toContain('この予定の運転手は変更できません。');
 });

@@ -742,3 +742,34 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(playerRow).toHaveCount(0);
   });
 }
+
+test('F34 registers, edits, and cancels a driver on a carpool event', async ({
+  page,
+}, info) => {
+  await login(page);
+  const eventPath = '/events/demo-event-01';
+  await page.goto(eventPath);
+  const drivers = page.getByRole('region', { name: '運転手と空席数' });
+  const name = `架空 運転手 ${info.project.name}`;
+  await drivers.getByRole('button', { name: '運転手を登録' }).click();
+  await drivers.getByRole('textbox', { name: '運転手の表示名' }).fill(name);
+  await drivers.getByRole('textbox', { name: '空席数' }).fill('4');
+  await drivers.getByRole('button', { name: '保存' }).click();
+  const row = drivers.getByRole('listitem').filter({ hasText: name });
+  await expect(row.getByText('空席 4席')).toBeVisible();
+
+  await page.reload();
+  await expect(row.getByText('空席 4席')).toBeVisible();
+  await row.getByRole('button', { name: '変更' }).click();
+  await drivers.getByRole('textbox', { name: '空席数' }).fill('3');
+  await drivers.getByRole('button', { name: '保存' }).click();
+  await expect(row.getByText('空席 3席')).toBeVisible();
+
+  await row.getByRole('button', { name: '登録を取り消す' }).click();
+  await expect(row).toHaveCount(0);
+  await page.reload();
+  await expect(
+    drivers.getByRole('button', { name: '運転手を登録' }),
+  ).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
