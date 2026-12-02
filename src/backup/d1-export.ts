@@ -303,7 +303,7 @@ export async function exportBackupStep(
   )
     throw new Error('Invalid D1 backup bookmark');
   if (
-    result.status === undefined &&
+    (result.status === undefined || result.status === 'active') &&
     result.result === undefined &&
     validBookmark(current)
   )

@@ -144,9 +144,15 @@ it('verifies only the exact account-scoped D1 UUID and name with credentials', a
 it('starts and polls the documented D1 contract with one unchanged bookmark', async () => {
   const { bucket, put } = r2();
   const fetcher = transport(
-    data({ success: true, type: 'export', at_bookmark: bookmark }),
+    data({
+      success: true,
+      type: 'export',
+      status: 'active',
+      at_bookmark: bookmark,
+      messages: [],
+    }),
     data({ success: true, at_bookmark: bookmark }),
-    data({ success: true, at_bookmark: alternateBookmark }),
+    data({ success: true, status: 'active', at_bookmark: alternateBookmark }),
   );
   await expect(
     exportBackupStep(source, bucket, key, startTime, undefined, fetcher),
@@ -211,6 +217,14 @@ it('rejects terminal, malformed, or untrusted responses with no payload or crede
     data({ success: false, status: 'error', error: source.token }),
     data({ success: true, status: 'complete', signed_url: signedUrl }),
     data({ success: true, at_bookmark: signedUrl }),
+    data({ success: true, status: 'pending', at_bookmark: bookmark }),
+    data({ success: true, status: 'active' }),
+    data({
+      success: true,
+      status: 'active',
+      at_bookmark: bookmark,
+      result: { signed_url: signedUrl },
+    }),
     complete(
       'https://fixture.r2.cloudflarestorage.com.evil.test/dump.sql?q=private',
     ),
