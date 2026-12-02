@@ -10,6 +10,7 @@ import {
   text,
   unique,
 } from 'drizzle-orm/sqlite-core';
+import { notificationKinds } from '../../shared/notifications';
 
 const timestamp = (name: string) =>
   text(name)
@@ -149,6 +150,30 @@ export const events = sqliteTable(
     ),
   ],
 );
+export const eventNotifications = sqliteTable(
+  'event_notifications',
+  {
+    teamId: teamId(),
+    eventId: text('event_id').notNull(),
+    kind: text({ enum: notificationKinds }).notNull(),
+    sourceKey: text('source_key').notNull(),
+    createdAt: integer('created_at').notNull(),
+    deadlineAt: integer('deadline_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.teamId, t.eventId, t.kind, t.sourceKey] }),
+    foreignKey({
+      columns: [t.teamId, t.eventId],
+      foreignColumns: [events.teamId, events.id],
+    }),
+    index('notifications_team_created').on(t.teamId, t.createdAt),
+    check(
+      'notifications_kind',
+      sql`${t.kind} IN ('event_created','event_changed','event_cancelled','attendance_due','deadline_reached','carpool_due','lunch_confirmed')`,
+    ),
+  ],
+);
+
 export const eventDrivers = sqliteTable(
   'event_drivers',
   {

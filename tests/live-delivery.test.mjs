@@ -101,6 +101,7 @@ test('uses built Worker and assets and closes all version URLs', async () => {
       { binding: 'LUNCH_IMAGES', bucket_name: target.lunchImagesBucket },
     ]);
     assert.equal(config.ratelimits[0].namespace_id, target.namespace);
+    assert.deepEqual(config.triggers, { crons: ['*/15 * * * *'] });
   }
 });
 
@@ -220,7 +221,7 @@ test('verifies the account-scoped R2 bucket exists and has no public domains', a
   }
 });
 
-test('confirms active Worker version, URL exposure, D1, R2 and API rate limit', async () => {
+test('confirms active Worker version, URL exposure, D1, R2, rate limit and Cron', async () => {
   const { verifyWorker } = await release();
   const target = targets.production;
   const version = '33333333-3333-4333-8333-333333333333';
@@ -242,20 +243,32 @@ test('confirms active Worker version, URL exposure, D1, R2 and API rate limit', 
       deployments: [{ versions: [{ version_id: version, percentage: 100 }] }],
     },
     settings: { bindings: [database, limiter, bucket] },
+    schedules: {
+      schedules: [{ cron: '*/15 * * * *', created_on: '2026-12-01T00:00:00Z' }],
+    },
   };
-  const fetchFixture = (overrides) => async (url) => {
-    const endpoint = String(url).split('/').at(-1);
-    assert.ok(
-      String(url).includes(
-        `/accounts/${target.accountId}/workers/scripts/${target.worker}/`,
-      ),
-    );
+  const endpoints = [];
+  const fetchFixture = (overrides) => async (url, options) => {
+    const expectedBase = `https://api.cloudflare.com/client/v4/accounts/${target.accountId}/workers/scripts/${target.worker}/`;
+    assert.ok(url.startsWith(expectedBase));
+    assert.equal(options.method, 'GET');
+    const endpoint = url.slice(expectedBase.length);
+    assert.ok(Object.hasOwn(state, endpoint));
+    endpoints.push(endpoint);
+    const result = { ...state, ...overrides }[endpoint];
+    if (result instanceof Response) return result;
     return Response.json({
       success: true,
-      result: { ...state, ...overrides }[endpoint],
+      result,
     });
   };
   await verifyWorker(target, 'fixture-token', version, fetchFixture());
+  assert.deepEqual(endpoints.sort(), [
+    'deployments',
+    'schedules',
+    'settings',
+    'subdomain',
+  ]);
   for (const override of [
     { subdomain: { ...state.subdomain, previews_enabled: true } },
     {
@@ -309,12 +322,32 @@ test('confirms active Worker version, URL exposure, D1, R2 and API rate limit', 
     ].map((bindings) => ({
       settings: { bindings: [database, limiter, ...bindings] },
     })),
+    { schedules: {} },
+    { schedules: { schedules: [] } },
+    { schedules: { schedules: ['*/15 * * * *'] } },
+    { schedules: { schedules: [{ cron: '*/5 * * * *' }] } },
+    {
+      schedules: {
+        schedules: [...state.schedules.schedules, { cron: '0 0 * * *' }],
+      },
+    },
   ]) {
     await assert.rejects(
       verifyWorker(target, 'fixture-token', version, fetchFixture(override)),
       /readback mismatch/i,
     );
   }
+  await assert.rejects(
+    verifyWorker(
+      target,
+      'fixture-token',
+      version,
+      fetchFixture({
+        schedules: new Response('', { status: 403 }),
+      }),
+    ),
+    /Cloudflare readback failed/i,
+  );
 });
 
 test('manual release verifies artifact and SHA before environment secrets reach deploy', async () => {

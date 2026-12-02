@@ -41,6 +41,7 @@ beforeEach(async () => {
     'team_logins',
     'event_participants',
     'event_lunch_menus',
+    'event_notifications',
     'events',
     'lunch_menus',
     'members',

@@ -386,21 +386,57 @@ it('bounds CSV writes at 80 rows without a partial apply over the limit', async 
   expect(await count()).toBe(80);
 });
 
-it('counts only selected, visible and unanswered children for the month', async () => {
-  const response = await call(
-    'GET',
-    '/api/events?month=2026-12&children=demo-member-01,demo-member-02,unknown',
-    undefined,
-    'general',
+it('counts selected visible child replies and uses the general answer window for either role', async () => {
+  const deadline = new Date(now).toISOString();
+  const participants = env.DB.prepare(
+    `UPDATE event_participants SET attendance=?,carpool='unanswered',excluded_at=?
+     WHERE team_id='team-musasabi-demo' AND event_id='demo-event-01' AND member_id=?`,
   );
-  expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
-    data: {
-      events: expect.arrayContaining([
-        expect.objectContaining({ id: 'demo-event-01', myUnanswered: 2 }),
-      ]),
-    },
-  });
+  const cutoff = env.DB.prepare(
+    "UPDATE events SET response_deadline=? WHERE team_id='team-musasabi-demo' AND id='demo-event-01'",
+  );
+  const expectMonth = async (
+    role: 'admin' | 'general',
+    responseOpen: boolean,
+  ) => {
+    const response = await call(
+      'GET',
+      '/api/events?month=2026-12&children=demo-member-01,demo-member-01,demo-member-02,demo-member-03,unknown',
+      undefined,
+      role,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      data: {
+        events: expect.arrayContaining([
+          expect.objectContaining({
+            id: 'demo-event-01',
+            status: 'scheduled',
+            myUnanswered: 1,
+            myCarpoolUnanswered: 1,
+            responseOpen,
+          }),
+        ]),
+      },
+    });
+  };
+  try {
+    await env.DB.batch([
+      participants.bind('present', null, 'demo-member-01'),
+      participants.bind('present', deadline, 'demo-member-03'),
+      participants.bind('present', null, 'demo-member-04'),
+    ]);
+    await expectMonth('general', true);
+    await cutoff.bind(deadline).run();
+    await expectMonth('admin', false);
+  } finally {
+    await env.DB.batch([
+      participants.bind('unanswered', null, 'demo-member-01'),
+      participants.bind('unanswered', null, 'demo-member-03'),
+      participants.bind('unanswered', null, 'demo-member-04'),
+      cutoff.bind(null),
+    ]);
+  }
 });
 
 it('partial member edits keep inactive and withdrawn status; empty edits write no audit', async () => {

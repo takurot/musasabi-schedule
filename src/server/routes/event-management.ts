@@ -14,6 +14,7 @@ import { operatorName } from '../security/answer-policy';
 import { snapshotMenuColumns, snapshotMenuValues } from './event-lunch-menus';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, digest, sessionBindings } from '../security/session';
+import { recordEventNotifications } from '../services/event-notifications';
 
 export const eligible = `m.team_id=?1 AND m.status='active' AND CASE ?2
   WHEN 'all' THEN 1 WHEN 'grades' THEN m.grade IN(SELECT value FROM json_each(?3))
@@ -181,6 +182,7 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
           "SELECT CASE WHEN EXISTS(SELECT 1 FROM audit_logs WHERE id=? AND after_json IS NULL) THEN json('invalid') END",
         )
         .bind(auditId),
+      ...recordEventNotifications(db, team, [auditId], now),
     ]);
     if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
     if (
@@ -366,6 +368,12 @@ async function createSeries(
         "SELECT CASE WHEN EXISTS(SELECT 1 FROM audit_logs WHERE id=? AND after_json IS NULL) THEN json('invalid') END",
       )
       .bind(auditId),
+    ...recordEventNotifications(
+      db,
+      teamId,
+      occurrences.map(([, noticeAuditId]) => noticeAuditId),
+      now,
+    ),
   ]);
   if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
   if (!staged.meta.changes) return failure(c, 'VALIDATION_ERROR');

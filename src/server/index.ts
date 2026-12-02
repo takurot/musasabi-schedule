@@ -1,4 +1,6 @@
 import { reportExport } from './routes/report-export';
+import { readNotifications } from './routes/notifications';
+import { scanDeadlineNotifications } from './services/deadline-notifications';
 import { readOperation } from './routes/operation-receipt';
 import { Hono } from 'hono';
 import { type AppEnv, type Ctx, success, failure } from './security/http';
@@ -9,6 +11,7 @@ import {
   patchStructure,
 } from '../shared/schemas';
 import { validMonth } from '../shared/jst';
+import { notificationCron } from '../shared/notifications';
 import {
   getEvent,
   getMonth,
@@ -133,6 +136,7 @@ function createApp({
   events.patch('/:id/drivers/:driverId', writeEventDriver(now));
   app.get('/api/account/member-choices', protect, listChildChoices);
   app.get('/api/members', protect, listMembers);
+  app.get('/api/notifications', protect, readNotifications(now));
   app.get('/api/lunch-menus', protect, readLunchMenus);
   app.patch('/api/lunch-menus/:number', protect, writeLunchMenu(now));
   app.get('/api/lunch-menus/:number/image', protect, readLunchMenuImage);
@@ -278,4 +282,10 @@ function createApp({
   return app;
 }
 export { createApp };
-export default createApp();
+export default {
+  fetch: createApp().fetch,
+  async scheduled(controller, env) {
+    if (controller.cron === notificationCron)
+      await scanDeadlineNotifications(env.DB, controller.scheduledTime);
+  },
+} satisfies ExportedHandler<AppEnv['Bindings']>;

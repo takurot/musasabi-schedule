@@ -80,6 +80,7 @@ test('validates distinct synthetic environments and produces no public route', a
   const tracked = readTrackedConfig();
   const stage = makeConfig('staging', data, paths, tracked);
   const prod = makeConfig('production', data, paths, tracked);
+  assert.deepEqual(tracked.triggers, { crons: ['*/15 * * * *'] });
   for (const config of [stage, prod]) {
     assert.equal(config.workers_dev, false);
     assert.equal(config.preview_urls, false);
@@ -87,6 +88,7 @@ test('validates distinct synthetic environments and produces no public route', a
     assert.equal(config.main, paths.main);
     assert.equal(config.d1_databases[0].binding, 'DB');
     assert.equal(config.ratelimits[0].name, 'API_RATE_LIMITER');
+    assert.deepEqual(config.triggers, { crons: ['*/15 * * * *'] });
     assert.ok(!('routes' in config));
     assert.ok(!('account_id' in config));
     assert.ok(!('vars' in config));
@@ -193,6 +195,18 @@ test('rejects drift in the tracked runtime config rather than validating the fix
     },
     (x) => {
       x.r2_buckets[0].binding = 'WRONG_BUCKET';
+    },
+    (x) => {
+      delete x.triggers;
+    },
+    (x) => {
+      x.triggers = { crons: [] };
+    },
+    (x) => {
+      x.triggers = { crons: ['*/5 * * * *'] };
+    },
+    (x) => {
+      x.triggers = { crons: ['*/15 * * * *', '0 0 * * *'] };
     },
     (x) => {
       x.ratelimits[0].name = 'WRONG_LIMITER';

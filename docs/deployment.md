@@ -52,6 +52,14 @@ node scripts/verify-delivery.mjs production
 2. バックアップまたはD1 Time Travel復旧点を確保し、別の承認済み隔離先に復旧できることとRPO/RTOを先に実測する。ステージングの架空データで移行前後の件数、参照整合性、回答・除外・version・集計・履歴、台帳の再検査を行う。既存DBの結果が不明なら再送せず台帳とデータを読み直す。
 3. 独立承認後、対象環境の移行→安全な初期共有ログインの用意→固定成果物の新Worker→負例を含むsmokeを順に行う。移行・ビルド・配信・バインディングのどれかが不一致なら遮断を維持し、失敗状況を記録。匿名のv0.1.0を公開状態のまま戻さない。復旧は承認済みの復旧点と手順で別判断し、確認なしに再開しない。
 
+### 通知の Cron Trigger（#30）
+
+配信前に対象アカウントと Worker を照合し、稼働中の版IDと `GET /accounts/{account_id}/workers/scripts/{script_name}/schedules` の Cron 一覧を記録します。追跡 Wrangler 設定、架空の dry-run 設定、実配信設定では `*/15 * * * *` を一件だけ指定します。配信後の API 読み戻しでは `result.schedules[].cron` が指定の一件と一致することを確認します。直接配信でも同じ照合を行います。 [スケジュール取得API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/get/)
+
+Cron は UTC で、変更の伝播に最大15分かかります。APIへの登録を確認した後、伝播後の次回実行を Worker の実行記録と、承認済みの架空予定で作られた D1 通知で確認します。読み戻しの不一致で失敗した場合は、Worker の版と Cron 一覧を再確認してから対応します。 [Cron の反映と実行](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+
+復旧時は版と Cron 一覧をそれぞれ戻します。対象 Worker のスケジュール更新APIに配信前の Cron 一覧を `[{"cron":"…"}]` 形式で送ります。旧版に `scheduled` ハンドラーがない場合は、先に `[]` を設定し、削除の読み戻しと伝播を確認してから旧版に戻します。復旧後は指定した版への100%配信と Cron 一覧を照合します。 [スケジュール更新API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/update/)
+
 ### ステージングの HTTPS 照合（#51）
 
 レビュー済み成果物に含まれる `dist/client` の絶対パスと、承認済みのステージング `workers.dev` オリジンを指定します。対象 Worker 全体を Cloudflare Access で保護し、プレビューが無効であることを事前に読み戻します。この試験専用の有効な Service Auth 資格情報を `CF_ACCESS_CLIENT_ID` と `CF_ACCESS_CLIENT_SECRET`、資格情報の送信先として承認した完全なオリジンを `CF_ACCESS_EXPECTED_ORIGIN` として、信頼できる設定からプロセスの環境に渡します。

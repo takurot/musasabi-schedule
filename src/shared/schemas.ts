@@ -80,6 +80,8 @@ const counts = {
 export const monthlyEvent = eventDetail.extend({
   ...counts,
   myUnanswered: z.int().nonnegative().optional(),
+  myCarpoolUnanswered: z.int().nonnegative().optional(),
+  responseOpen: z.boolean().optional(),
 });
 export type MonthlyEvent = z.infer<typeof monthlyEvent>;
 export const monthlyEvents = z.object({

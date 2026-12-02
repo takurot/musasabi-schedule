@@ -1068,3 +1068,80 @@ test('TC-030 keeps the event lunch price and image until an explicit refresh', a
   ).toBeDisabled();
   await expect(oldImage).toHaveCount(0);
 });
+
+test('NTF-001 shows team notices and only highlights open child replies', async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date(e2eNow));
+  await page.emulateMedia({
+    colorScheme: info.project.name === 'mobile' ? 'dark' : 'light',
+  });
+  await login(page);
+  await page.goto('/account');
+  for (const member of ['架空 選手01', '架空 選手02']) {
+    await page.getByRole('checkbox', { name: member, exact: true }).check();
+  }
+  await page.getByRole('button', { name: '端末設定を保存' }).click();
+  await expect(page.getByText('この端末に保存しました')).toBeVisible();
+  const create = async (title: string, responseDeadline: string) => {
+    const response = await page.request.post('/api/events', {
+      headers: { Origin: new URL(page.url()).origin },
+      data: {
+        title,
+        eventType: 'practice',
+        eventDate: '2026-12-04',
+        responseDeadline,
+        targetType: 'members',
+        targetFilter: ['demo-member-01', 'demo-member-02'],
+      },
+    });
+    expect(response.status()).toBe(200);
+    const { data } = (await response.json()) as { data: { id: string } };
+    return data.id;
+  };
+  const openTitle = `架空の受付中予定 ${info.project.name}`;
+  const closedTitle = `架空の回答締切済み予定 ${info.project.name}`;
+  const openId = await create(openTitle, '2026-12-02T00:00:00.000Z');
+  const closedId = await create(closedTitle, '2026-11-30T15:00:00.000Z');
+  const ride = await page.request.patch(
+    `/api/events/${openId}/participants/demo-member-02`,
+    {
+      headers: { Origin: new URL(page.url()).origin },
+      data: { attendance: 'present', version: 1 },
+    },
+  );
+  expect(ride.status()).toBe(200);
+  await page.goto('/');
+  const notices = page.getByRole('region', { name: 'チームの通知' });
+  const recorded = notices.getByRole('link', {
+    name: `＋ 予定を登録しました · ${openTitle}`,
+  });
+  await expect(recorded).toHaveAttribute('href', `/events/${openId}`);
+  await assertRenderedContrast(recorded, 'team notification');
+  const card = (id: string, title: string) =>
+    page
+      .getByRole('link', { name: title, exact: true })
+      .and(page.locator(`a[href="/events/${id}"]`))
+      .locator('xpath=ancestor::li[1]');
+  const activeHint = card(openId, openTitle).getByText(
+    /自分の子供の出欠未回答 1人.*乗合未回答 1人/,
+  );
+  await expect(activeHint).toBeVisible();
+  await assertRenderedContrast(activeHint, 'my children reminder');
+  const ended = card(closedId, closedTitle);
+  await expect(ended).toBeVisible();
+  await expect(ended.getByText(/自分の子供の/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'カレンダー', exact: true }).click();
+  const day = page
+    .getByRole('list', { name: '月間カレンダー' })
+    .getByRole('link', {
+      name: /^4日 \d+件 自分の子供に未回答あり$/,
+    });
+  await expect(day.getByText('◷ 未回答')).toBeVisible();
+  await recorded.focus();
+  await expect(recorded).toBeFocused();
+  await recorded.press('Enter');
+  await expect(
+    page.getByRole('heading', { name: openTitle, exact: true }),
+  ).toBeVisible();
+});
