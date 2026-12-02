@@ -1,0 +1,61 @@
+{
+  // Synthetic configuration for scripts/verify-backup.mjs only.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "musasabi-backup-fixture",
+  "main": "src/backup/index.ts",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "logpush": false,
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false, "invocation_logs": false },
+    "traces": { "enabled": false },
+  },
+  "triggers": { "crons": ["0 18 * * *"] },
+  "env": {
+    "staging": {
+      "name": "musasabi-backup-fixture-staging",
+      "vars": {
+        "D1_ACCOUNT_ID": "00000000000000000000000000000031",
+        "D1_DATABASE_ID": "00000000-0000-4000-8000-000000000031",
+        "D1_DATABASE_NAME": "musasabi-backup-source-fixture-staging",
+      },
+      "r2_buckets": [
+        {
+          "binding": "BACKUP_BUCKET",
+          "bucket_name": "musasabi-backup-bucket-fixture-staging",
+        },
+      ],
+      "workflows": [
+        {
+          "binding": "BACKUP_WORKFLOW",
+          "name": "musasabi-backup-workflow-fixture-staging",
+          "class_name": "D1Backup",
+        },
+      ],
+    },
+    "production": {
+      "name": "musasabi-backup-fixture-production",
+      "vars": {
+        "D1_ACCOUNT_ID": "00000000000000000000000000000032",
+        "D1_DATABASE_ID": "00000000-0000-4000-8000-000000000032",
+        "D1_DATABASE_NAME": "musasabi-backup-source-fixture-production",
+      },
+      "r2_buckets": [
+        {
+          "binding": "BACKUP_BUCKET",
+          "bucket_name": "musasabi-backup-bucket-fixture-production",
+        },
+      ],
+      "workflows": [
+        {
+          "binding": "BACKUP_WORKFLOW",
+          "name": "musasabi-backup-workflow-fixture-production",
+          "class_name": "D1Backup",
+        },
+      ],
+    },
+  },
+}

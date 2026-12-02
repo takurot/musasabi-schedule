@@ -68,6 +68,10 @@ PWA 導入前の Worker に戻すと、端末の Service Worker 登録は有効�
 
 別タブが古い画面を開いたままの場合、すでに配信が終わった旧版の静的資材を取得できないことがあります。入力と保存状況を確認し、そのタブの更新操作から画面を再読み込みします。
 
+### 定期バックアップと月次復旧（#32）
+
+バックアップ専用 Worker は公開アプリと別に配信します。対象の D1、非公開 R2、30日で削除するライフサイクル、予定された Workflow の実行と保存結果を確認します。 [専用 Worker の配信と復旧手順](backup-recovery.md)
+
 ### ステージングの HTTPS 照合（#51）
 
 レビュー済み成果物に含まれる `dist/client` の絶対パスと、承認済みのステージング `workers.dev` オリジンを指定します。対象 Worker 全体を Cloudflare Access で保護し、プレビューが無効であることを事前に読み戻します。この試験専用の有効な Service Auth 資格情報を `CF_ACCESS_CLIENT_ID` と `CF_ACCESS_CLIENT_SECRET`、資格情報の送信先として承認した完全なオリジンを `CF_ACCESS_EXPECTED_ORIGIN` として、信頼できる設定からプロセスの環境に渡します。
