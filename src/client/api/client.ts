@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { activeOperator } from '../hooks/device-settings';
-import { eventInput } from '../../shared/event-input';
+import {
+  type createEventInput,
+  managedEventInput,
+  type recurrenceScope,
+} from '../../shared/event-input';
 import { csvIntentHeader } from '../../shared/csv-export';
 import { auditPage } from '../../shared/audit-list';
 import {
@@ -170,9 +174,16 @@ export const api = {
   auditPage: (query: string) =>
     request(`/admin/audit-logs?${query}`, auditPage),
   managedEvent: (id: string) =>
-    request(`/admin/events/${encodeURIComponent(id)}`, eventInput),
+    request(
+      `/admin/events/${encodeURIComponent(id)}?includeRecurrence=1`,
+      managedEventInput,
+    ),
   writeEvent: (
-    value: z.input<typeof eventInput> & { confirmation?: string },
+    value: z.input<typeof createEventInput> & {
+      confirmation?: string;
+      recurrenceScope?: z.infer<typeof recurrenceScope>;
+      editBaseline?: string;
+    },
     id?: string,
   ) =>
     tracked(id ? eventPath(id) : '/events', z.object({ id: z.string() }), {

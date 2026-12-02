@@ -70,8 +70,11 @@ export const createEventInput = eventInput.safeExtend({
   recurrence: eventRecurrenceInput.optional(),
 });
 
+export const eventEditBaseline = z.string().regex(/^[a-f0-9]{64}$/);
+
 export const managedEventInput = eventInput.safeExtend({
   recurrenceId: z.string().nullable().optional(),
+  editBaseline: eventEditBaseline.optional(),
 });
 
 export const recurrenceScope = z.enum(['single', 'following', 'all']);

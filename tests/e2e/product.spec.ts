@@ -831,3 +831,85 @@ test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administr
     page.getByRole('button', { name: '月間集計CSV', exact: true }),
   ).toHaveCount(0);
 });
+
+test('TC-035 creates a weekly series and edits following events without losing an answer', async ({
+  page,
+}, info) => {
+  const title = `架空の繰り返し予定 ${info.project.name}`;
+  await page.emulateMedia({
+    colorScheme: info.project.name === 'mobile' ? 'dark' : 'light',
+  });
+  await login(page);
+  await page.goto('/admin/events/new');
+  await page.getByLabel('予定名').fill(title);
+  await page.getByLabel('開催日').fill('2026-12-05');
+  await page.getByRole('radio', { name: '毎週', exact: true }).click();
+  await page.getByRole('checkbox', { name: '土曜日' }).click();
+  await page.getByLabel('繰り返し終了日').fill('2026-12-19');
+  await page.getByRole('button', { name: '予定を保存' }).click();
+  await expect(
+    page.getByRole('heading', { name: title, exact: true }),
+  ).toBeVisible();
+
+  const month = async () => {
+    const response = await page.request.get('/api/events?month=2026-12');
+    expect(response.status()).toBe(200);
+    const { data } = (await response.json()) as {
+      data: { events: { id: string; eventDate: string; title: string }[] };
+    };
+    return data.events;
+  };
+  const series = (await month())
+    .filter((event) => event.title === title)
+    .sort((a, b) => a.eventDate.localeCompare(b.eventDate));
+  expect(series.map((event) => event.eventDate)).toEqual([
+    '2026-12-05',
+    '2026-12-12',
+    '2026-12-19',
+  ]);
+  expect(new Set(series.map((event) => event.id)).size).toBe(3);
+  const [first, selected, last] = series;
+  const participantPath = `/api/events/${selected.id}/participants`;
+  const before = await page.request.get(participantPath);
+  expect(before.status()).toBe(200);
+  const participant = (await before.json()).data.participants[0];
+  const result = await page.request.patch(
+    `${participantPath}/${participant.memberId}`,
+    {
+      headers: { Origin: new URL(page.url()).origin },
+      data: { attendance: 'present', version: participant.version },
+    },
+  );
+  expect(result.status()).toBe(200);
+  const updated = (await result.json()).data;
+
+  await page.goto(`/admin/events/${selected.id}`);
+  await page.getByRole('radio', { name: '以降の予定' }).click();
+  await page.getByLabel('予定名').fill(`${title} 変更`);
+  await page.getByLabel('開催日').fill('2026-12-13');
+  await page.getByRole('button', { name: '予定を保存' }).click();
+  await expect(
+    page.getByRole('heading', { name: `${title} 変更`, exact: true }),
+  ).toBeVisible();
+  const edits = await month();
+  expect(edits.find((event) => event.id === first.id)).toMatchObject(first);
+  expect(edits.find((event) => event.id === selected.id)).toMatchObject({
+    eventDate: '2026-12-13',
+    title: `${title} 変更`,
+  });
+  expect(edits.find((event) => event.id === last.id)).toMatchObject({
+    eventDate: '2026-12-20',
+    title: `${title} 変更`,
+  });
+  const reread = await page.request.get(participantPath);
+  expect(reread.status()).toBe(200);
+  expect((await reread.json()).data.participants).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        memberId: participant.memberId,
+        attendance: 'present',
+        version: updated.version,
+      }),
+    ]),
+  );
+});

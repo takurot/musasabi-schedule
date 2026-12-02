@@ -1,12 +1,20 @@
 import { operation, withOperation } from './operation-receipt';
 import { z } from 'zod';
-import { eligible, rowJSON } from './event-management';
-import { eventInput, targets } from '../../shared/event-input';
+import { eligible, recurrenceEditBaseline, rowJSON } from './event-management';
+import {
+  eventEditBaseline,
+  eventInput,
+  recurrenceScope,
+  targets,
+} from '../../shared/event-input';
+import { auditedEvent, editRecurrence } from './recurrence-edit';
 import { operatorName } from '../security/answer-policy';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, digest, sessionBindings } from '../security/session';
 
 const input = eventInput.safeExtend({
+  recurrenceScope: recurrenceScope.optional(),
+  editBaseline: eventEditBaseline.optional(),
   confirmation: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
@@ -15,8 +23,6 @@ const input = eventInput.safeExtend({
 const exclusionState = `(SELECT json_group_array(json_array(member_id,version,attendance)) FROM (SELECT p.member_id,p.version,p.attendance
   FROM event_participants p WHERE p.team_id=?1 AND p.event_id=?4 AND p.excluded_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM members m WHERE m.id=p.member_id AND ${eligible}) ORDER BY p.member_id))`;
-const targetsJSON = `(SELECT json_group_array(member_id) FROM (SELECT member_id FROM event_participants p WHERE p.team_id=e.team_id AND p.event_id=e.id AND p.excluded_at IS NULL ORDER BY member_id))`;
-const auditedEvent = `json_set(${rowJSON},'$.targetIds',json(${targetsJSON}))`;
 const eventValues = (e: z.infer<typeof eventInput>) => [
   e.title,
   e.eventType,
@@ -43,14 +49,16 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
   const visible = () =>
     db
       .prepare(
-        `SELECT ${rowJSON} AS snapshot FROM events e WHERE e.team_id=? AND e.id=? AND e.deleted_at IS NULL`,
+        `SELECT ${rowJSON} AS snapshot,e.updated_at AS updatedAt FROM events e WHERE e.team_id=? AND e.id=? AND e.deleted_at IS NULL`,
       )
       .bind(team, id)
-      .first<string>('snapshot');
-  const previous = await visible();
-  if (!previous) return failure(c, 'NOT_FOUND');
+      .first<{ snapshot: string; updatedAt: string }>();
+  const loaded = await visible();
+  if (!loaded) return failure(c, 'NOT_FOUND');
+  const { snapshot: previous, updatedAt } = loaded;
   if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
-  const parsed = input.safeParse(await c.req.json().catch(() => null));
+  const body: object = await c.req.json().catch(() => null);
+  const parsed = input.safeParse(body);
   const name = operatorName(c.req.header('X-Operator-Name'));
   if (!parsed.success || name === undefined)
     return failure(c, 'INVALID_REQUEST');
@@ -62,7 +70,13 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
     new Set<string | number>(targetFilter).size !== targetFilter.length
   )
     return failure(c, 'VALIDATION_ERROR');
-  const pending = await operation(c, parsed.data);
+  const { confirmation, recurrenceScope, editBaseline, ...changes } =
+    parsed.data;
+  const bulk = recurrenceScope === 'following' || recurrenceScope === 'all';
+  const pending = await operation(
+    c,
+    bulk ? [parsed.data, Object.keys(body).sort()] : parsed.data,
+  );
   if (pending.error) return pending.error;
   const { auditId, operationKey, fingerprint } = pending;
   return withOperation(c, operationKey, fingerprint, async () => {
@@ -79,6 +93,32 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
     const targetChanged =
       previousEvent.targetType !== targetType ||
       sorted(previousEvent.targetFilter) !== sorted(targetFilter);
+    if (bulk) {
+      if (!editBaseline) return failure(c, 'VALIDATION_ERROR');
+      if (editBaseline !== (await recurrenceEditBaseline(previous, updatedAt)))
+        return failure(c, 'VERSION_CONFLICT');
+      if (
+        targetChanged &&
+        (Object.hasOwn(body, 'targetType') ||
+          Object.hasOwn(body, 'targetFilter'))
+      )
+        return failure(c, 'VALIDATION_ERROR');
+      return editRecurrence(
+        c,
+        id,
+        loaded,
+        changes,
+        body,
+        recurrenceScope,
+        {
+          auditId,
+          operationKey,
+          fingerprint,
+          operator: name ?? '（未設定）',
+        },
+        clock,
+      );
+    }
     const filter = targetFilter ? JSON.stringify(targetFilter) : null;
     const scope = [team, targetType, filter, id] as const;
     const snapshot = () =>
@@ -89,7 +129,6 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
             .bind(...scope)
             .first<string>('exclusions');
     const exclusions = await snapshot();
-    const { confirmation, ...changes } = parsed.data;
     const rescheduled = (
       ['eventDate', 'meetingTime', 'startTime', 'endTime'] as const
     ).some((field) => (changes[field] ?? null) !== previousEvent[field]);
@@ -214,7 +253,7 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
         ? failure(
             c,
             'VERSION_CONFLICT',
-            await confirmationFor((await snapshot()) ?? '[]', latest),
+            await confirmationFor((await snapshot()) ?? '[]', latest.snapshot),
           )
         : failure(c, 'NOT_FOUND');
     }
