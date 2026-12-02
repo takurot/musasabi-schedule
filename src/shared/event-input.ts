@@ -55,3 +55,23 @@ export const eventInput = z
   .refine(
     ({ startTime, endTime }) => !startTime || !endTime || startTime < endTime,
   );
+
+export const eventRecurrenceInput = z.strictObject({
+  frequency: z.enum(['weekly', 'biweekly', 'monthly']),
+  weekdays: z
+    .array(z.int().min(0).max(6))
+    .min(1)
+    .max(7)
+    .refine((values) => new Set(values).size === values.length),
+  endDate: z.string().refine(validScheduleDate),
+});
+
+export const createEventInput = eventInput.safeExtend({
+  recurrence: eventRecurrenceInput.optional(),
+});
+
+export const managedEventInput = eventInput.safeExtend({
+  recurrenceId: z.string().nullable().optional(),
+});
+
+export const recurrenceScope = z.enum(['single', 'following', 'all']);
