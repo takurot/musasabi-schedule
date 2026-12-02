@@ -98,12 +98,38 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
       display_order: null,
     })),
   );
-  expect(rest.slice(0, -1)).toEqual(beforeRest.slice(0, -1));
+  const [events, ...restAfterEvents] = rest;
+  const [beforeEvents, ...beforeRestAfterEvents] = beforeRest;
+  expect(events).toEqual(
+    beforeEvents.map((row) => ({ ...row, recurrence_id: null })),
+  );
+  expect(restAfterEvents.slice(0, -1)).toEqual(
+    beforeRestAfterEvents.slice(0, -1),
+  );
   const unchangedSchema = (rows: Record<string, unknown>[]) =>
     rows.filter((row) => row.name !== 'members');
-  expect(unchangedSchema(rest.at(-1)!)).toEqual(
-    unchangedSchema(beforeRest.at(-1)!),
+  const afterSchema = unchangedSchema(rest.at(-1)!);
+  expect(afterSchema).toContainEqual(
+    expect.objectContaining({
+      type: 'index',
+      name: 'events_team_recurrence_date',
+    }),
   );
+  const eventSchema = afterSchema.find((row) => row.name === 'events');
+  const addedColumn = ', `recurrence_id` text REFERENCES event_recurrences(id)';
+  expect(eventSchema?.sql).toContain(addedColumn);
+  expect(
+    afterSchema
+      .filter((row) => row.name !== 'events_team_recurrence_date')
+      .map((row) =>
+        row.name === 'events'
+          ? { ...row, sql: String(row.sql).replace(addedColumn, '') }
+          : row,
+      ),
+  ).toEqual(unchangedSchema(beforeRest.at(-1)!));
+  expect(await db.prepare('PRAGMA foreign_key_check').all()).toMatchObject({
+    results: [],
+  });
   const migrated = await businessSnapshot();
   await db
     .prepare(

@@ -7,12 +7,25 @@ import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
-import { eventInput } from '../../shared/event-input';
+import {
+  CheckboxList,
+  CheckboxListItem,
+} from '@astryxdesign/core/CheckboxList';
+import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
+import {
+  eventRecurrenceInput,
+  type eventInput,
+  type managedEventInput,
+  type recurrenceScope,
+} from '../../shared/event-input';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
 
 type Draft = z.infer<typeof eventInput>;
-const initial: Draft = {
+type ManagedDraft = z.infer<typeof managedEventInput>;
+type Frequency = z.infer<typeof eventRecurrenceInput>['frequency'];
+type EditScope = z.infer<typeof recurrenceScope>;
+const initial: ManagedDraft = {
   title: '',
   eventType: 'practice',
   eventDate: '',
@@ -43,6 +56,15 @@ const fields = {
   opponent: '対戦相手',
   responseDeadline: '回答期限（UTC ISO 8601）',
 } as const;
+const weekdayLabels = [
+  '日曜日',
+  '月曜日',
+  '火曜日',
+  '水曜日',
+  '木曜日',
+  '金曜日',
+  '土曜日',
+];
 
 export function ManageEvent({ id }: { id?: string }) {
   const resource = useResource(id ?? '', readDraft);
@@ -64,8 +86,20 @@ export function ManageEvent({ id }: { id?: string }) {
   );
 }
 
-function Editor({ id, initialValue }: { id?: string; initialValue: Draft }) {
-  const [draft, setDraft] = useState(initialValue);
+function Editor({
+  id,
+  initialValue,
+}: {
+  id?: string;
+  initialValue: ManagedDraft;
+}) {
+  const { recurrenceId, editBaseline, ...initialDraft } = initialValue;
+  const [draft, setDraft] = useState(initialDraft);
+  const [frequency, setFrequency] = useState<Frequency | 'none'>('none');
+  const [weekdays, setWeekdays] = useState<string[]>([]);
+  const [endDate, setEndDate] = useState('');
+  const [scope, setScope] = useState<EditScope>('single');
+  const bulkEdit = scope !== 'single';
   const [filter, setFilter] = useState(() =>
     Array.isArray(initialValue.targetFilter)
       ? initialValue.targetFilter.join(', ')
@@ -80,6 +114,23 @@ function Editor({ id, initialValue }: { id?: string; initialValue: Draft }) {
     setDraft((old) => ({ ...old, [key]: value }));
   const save = async (confirmation?: string) => {
     if (busy) return;
+    if (bulkEdit && !editBaseline) {
+      setError('予定を再読み込みしてからまとめて編集してください。');
+      return;
+    }
+    let recurrence: z.infer<typeof eventRecurrenceInput> | undefined;
+    if (!id && frequency !== 'none') {
+      const parsed = eventRecurrenceInput.safeParse({
+        frequency,
+        weekdays: weekdays.map(Number).sort((a, b) => a - b),
+        endDate,
+      });
+      if (!parsed.success) {
+        setError('繰り返しの曜日と終了日を確認してください。');
+        return;
+      }
+      recurrence = parsed.data;
+    }
     setBusy(true);
     setError('');
     try {
@@ -90,12 +141,16 @@ function Editor({ id, initialValue }: { id?: string; initialValue: Draft }) {
       const result = await api.writeEvent(
         {
           ...draft,
-          targetFilter:
-            draft.targetType === 'all'
+          targetType: bulkEdit ? initialDraft.targetType : draft.targetType,
+          targetFilter: bulkEdit
+            ? initialDraft.targetFilter
+            : draft.targetType === 'all'
               ? null
               : draft.targetType === 'grades'
                 ? values.map(Number)
                 : values,
+          ...(recurrence && { recurrence }),
+          ...(bulkEdit && { recurrenceScope: scope, editBaseline }),
           confirmation,
         },
         id,
@@ -103,6 +158,12 @@ function Editor({ id, initialValue }: { id?: string; initialValue: Draft }) {
       location.assign(`/events/${encodeURIComponent(result.id)}`);
     } catch (cause) {
       if (cause instanceof Rejected && cause.code === 'VERSION_CONFLICT') {
+        if (bulkEdit) {
+          setError(
+            `${cause.message}。予定を再読み込みしてから、変更をやり直してください。`,
+          );
+          return;
+        }
         const details = z
           .object({ confirmation: z.string(), answered: z.array(z.string()) })
           .safeParse(cause.details);
@@ -127,6 +188,17 @@ function Editor({ id, initialValue }: { id?: string; initialValue: Draft }) {
         }}
       >
         <VStack gap={4}>
+          {recurrenceId && (
+            <RadioList
+              label="編集範囲"
+              value={scope}
+              onChange={(value) => setScope(value as EditScope)}
+            >
+              <RadioListItem label="この予定のみ" value="single" />
+              <RadioListItem label="以降の予定" value="following" />
+              <RadioListItem label="全予定" value="all" />
+            </RadioList>
+          )}
           {Object.entries(fields).map(([field, label]) => {
             const key = field as keyof typeof fields;
             return (
@@ -146,6 +218,48 @@ function Editor({ id, initialValue }: { id?: string; initialValue: Draft }) {
               />
             );
           })}
+          {!id && (
+            <RadioList
+              label="繰り返し"
+              value={frequency}
+              onChange={(value) => setFrequency(value as Frequency | 'none')}
+            >
+              <RadioListItem label="繰り返さない" value="none" />
+              <RadioListItem label="毎週" value="weekly" />
+              <RadioListItem label="隔週" value="biweekly" />
+              <RadioListItem label="毎月（同じ順番の曜日）" value="monthly" />
+            </RadioList>
+          )}
+          {!id && frequency !== 'none' && (
+            <>
+              {frequency === 'monthly' && (
+                <Text>
+                  開催日が8〜14日なら、毎月第2月曜日のように同じ順番の曜日に登録します。該当する曜日がない月は省きます。
+                </Text>
+              )}
+              <CheckboxList
+                label="繰り返す曜日"
+                value={weekdays}
+                onChange={setWeekdays}
+                isRequired
+              >
+                {weekdayLabels.map((label, index) => (
+                  <CheckboxListItem
+                    key={label}
+                    label={label}
+                    value={String(index)}
+                  />
+                ))}
+              </CheckboxList>
+              <TextInput
+                label="繰り返し終了日（YYYY-MM-DD）"
+                value={endDate}
+                onChange={setEndDate}
+                size="lg"
+                isRequired
+              />
+            </>
+          )}
           <label className="grid gap-2">
             種別
             <select
@@ -177,34 +291,42 @@ function Editor({ id, initialValue }: { id?: string; initialValue: Draft }) {
             value={draft.lunchEnabled}
             onChange={(value) => update('lunchEnabled', value)}
           />
-          <label className="grid gap-2">
-            対象
-            <select
-              className="min-h-tap"
-              value={String(draft.targetType)}
-              onChange={(e) => {
-                update('targetType', e.target.value);
-                setFilter('');
-              }}
-            >
-              <option value="all">全員</option>
-              <option value="grades">学年</option>
-              <option value="groups">グループ</option>
-              <option value="members">個別選手</option>
-            </select>
-          </label>
-          {draft.targetType === 'members' ? (
-            <MemberPicker filter={filter} onChange={setFilter} />
+          {bulkEdit ? (
+            <Text>
+              対象選手は予定ごとに維持されます。変更する場合は「この予定のみ」を選んでください。
+            </Text>
           ) : (
-            draft.targetType !== 'all' && (
-              <TextInput
-                label="対象条件（カンマ区切り）"
-                value={filter}
-                onChange={setFilter}
-                size="lg"
-                isRequired
-              />
-            )
+            <>
+              <label className="grid gap-2">
+                対象
+                <select
+                  className="min-h-tap"
+                  value={String(draft.targetType)}
+                  onChange={(e) => {
+                    update('targetType', e.target.value);
+                    setFilter('');
+                  }}
+                >
+                  <option value="all">全員</option>
+                  <option value="grades">学年</option>
+                  <option value="groups">グループ</option>
+                  <option value="members">個別選手</option>
+                </select>
+              </label>
+              {draft.targetType === 'members' ? (
+                <MemberPicker filter={filter} onChange={setFilter} />
+              ) : (
+                draft.targetType !== 'all' && (
+                  <TextInput
+                    label="対象条件（カンマ区切り）"
+                    value={filter}
+                    onChange={setFilter}
+                    size="lg"
+                    isRequired
+                  />
+                )
+              )}
+            </>
           )}
           <label className="grid gap-2">
             予定状態
@@ -233,7 +355,7 @@ function Editor({ id, initialValue }: { id?: string; initialValue: Draft }) {
       </form>
       {id && (
         <Button
-          label="予定を削除"
+          label={recurrenceId ? 'この予定を削除' : '予定を削除'}
           variant="destructive"
           onClick={() => setReview('delete')}
         />
