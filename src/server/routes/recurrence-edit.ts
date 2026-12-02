@@ -7,6 +7,7 @@ import {
 } from '../../shared/recurrence';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
+import { recordEventNotifications } from '../services/event-notifications';
 import { rowJSON } from './event-management';
 import { initializeLunchSnapshots } from './event-lunch-menus';
 
@@ -246,6 +247,12 @@ export async function editRecurrence(
          THEN json('invalid') END`,
       )
       .bind(audit.auditId, rows.length, payload),
+    ...recordEventNotifications(
+      db,
+      team,
+      patches.map(({ auditId }) => auditId),
+      now,
+    ),
   ]);
   if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
   if (!staged.meta.changes) return failure(c, 'VERSION_CONFLICT');

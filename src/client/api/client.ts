@@ -7,6 +7,7 @@ import {
 } from '../../shared/event-input';
 import { csvIntentHeader } from '../../shared/csv-export';
 import { auditPage } from '../../shared/audit-list';
+import { notificationFeed } from '../../shared/notifications';
 import {
   eventLunchMenuList,
   lunchMenu,
@@ -159,6 +160,7 @@ const session = z.object({
 export type Session = z.infer<typeof session>;
 export const api = {
   me: () => request('/me', session),
+  notifications: () => request('/notifications', notificationFeed),
   lunchMenus: () => request('/lunch-menus', lunchMenuList),
   writeLunchMenu: (number: number, body: z.input<typeof lunchMenuUpdate>) =>
     request(`/lunch-menus/${number}`, lunchMenu, { method: 'PATCH', body }),

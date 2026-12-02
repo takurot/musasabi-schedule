@@ -3,14 +3,17 @@ const milliseconds = (value: string) =>
 export const eventEnd = milliseconds(
   "e.event_date || 'T' || coalesce(e.end_time || ':00','23:59:59') || '+09:00'",
 );
+const responseDeadline = milliseconds('e.response_deadline');
+// The response window closes at event end or an earlier explicit deadline.
+export const eventDeadline = `CASE WHEN e.response_deadline IS NULL THEN ${eventEnd}
+  ELSE min(${eventEnd},${responseDeadline}) END`;
 
 // The same predicate drives read editability and the final D1 write decision.
 // `e` is the current event row; `role` and `now` are bound SQL operands.
 export function answerDenial(role: string, now: string) {
-  const deadline = milliseconds('e.response_deadline');
   return `(SELECT CASE WHEN policy_role='admin' THEN NULL
     WHEN e.status='cancelled' OR ${eventEnd} IS NULL OR policy_now>=${eventEnd} THEN 'EVENT_CLOSED'
-    WHEN e.response_deadline IS NOT NULL AND (${deadline} IS NULL OR policy_now>=${deadline}) THEN 'DEADLINE_EXCEEDED'
+    WHEN e.response_deadline IS NOT NULL AND (${responseDeadline} IS NULL OR policy_now>=${responseDeadline}) THEN 'DEADLINE_EXCEEDED'
     ELSE NULL END FROM (SELECT ${role} AS policy_role, ${now} AS policy_now))`;
 }
 

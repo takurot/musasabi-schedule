@@ -58,22 +58,36 @@ export async function getMonth(
   now: number,
   children: string[] = [],
 ) {
+  const selectedChild = 'p.member_id IN (SELECT id FROM children)';
   const { results } = await db
     .prepare(
-      `SELECT ${projection},${countAttendance},COUNT(CASE WHEN p.attendance='unanswered' AND p.member_id IN(SELECT value FROM json_each(?)) THEN 1 END) AS myUnanswered
-    FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
-    WHERE ${visible} AND e.event_date >= ? AND e.event_date <= ? GROUP BY e.id ORDER BY e.event_date,e.start_time,e.id`,
+      `WITH children(id) AS (SELECT value FROM json_each(?))
+       SELECT ${projection},${countAttendance},
+         ${count(`p.attendance='unanswered' AND ${selectedChild}`, 'myUnanswered')},
+         ${count(`e.carpool_enabled=1 AND p.attendance='present' AND p.carpool='unanswered' AND ${selectedChild}`, 'myCarpoolUnanswered')},
+         (${answerDenial("'general'", '?')}) IS NULL AS responseOpen
+       FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
+       WHERE ${visible} AND e.event_date >= ? AND e.event_date <= ?
+       GROUP BY e.id ORDER BY e.event_date,e.start_time,e.id`,
     )
-    .bind(JSON.stringify(children), team, `${month}-01`, `${month}-31`)
+    .bind(JSON.stringify(children), now, team, `${month}-01`, `${month}-31`)
     .all<
       EventRow & {
         present: number;
         absent: number;
         unanswered: number;
         myUnanswered: number;
+        myCarpoolUnanswered: number;
+        responseOpen: 0 | 1;
       }
     >();
-  return { month, events: results.map((e) => describe(e, now)) };
+  return {
+    month,
+    events: results.map((e) => ({
+      ...describe(e, now),
+      responseOpen: !!e.responseOpen,
+    })),
+  };
 }
 export async function getEvent(
   db: D1Database,

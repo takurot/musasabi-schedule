@@ -31,6 +31,7 @@ const runtimeContract = {
   compatibility_date: '2026-03-01',
   workers_dev: false,
   preview_urls: false,
+  triggers: { crons: ['*/15 * * * *'] },
   assets: {
     binding: 'ASSETS',
     run_worker_first: true,

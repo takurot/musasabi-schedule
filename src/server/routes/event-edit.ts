@@ -12,6 +12,7 @@ import { operatorName } from '../security/answer-policy';
 import { initializeLunchSnapshots } from './event-lunch-menus';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, digest, sessionBindings } from '../security/session';
+import { recordEventNotifications } from '../services/event-notifications';
 
 const input = eventInput.safeExtend({
   recurrenceScope: recurrenceScope.optional(),
@@ -247,6 +248,7 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           `SELECT CASE WHEN EXISTS(SELECT 1 FROM audit_logs WHERE id=? AND after_json IS NULL) THEN json('invalid') END`,
         )
         .bind(auditId),
+      ...recordEventNotifications(db, team, [auditId], now),
     ]);
     if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
     if (!exists.results[0]?.found) return failure(c, 'NOT_FOUND');

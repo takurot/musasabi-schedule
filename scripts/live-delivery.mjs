@@ -199,6 +199,7 @@ export function makeLiveConfig(target, artifact) {
     workers_dev: target.workersDev,
     preview_urls: false,
     routes: [],
+    triggers: tracked.triggers,
     assets: {
       binding: 'ASSETS',
       not_found_handling: 'single-page-application',
@@ -306,8 +307,8 @@ export async function verifyLunchImagesBucket(target, token, fetcher = fetch) {
 
 export async function verifyWorker(target, token, version, fetcher = fetch) {
   const path = `workers/scripts/${target.worker}`;
-  const [subdomain, deployed, settings] = await Promise.all(
-    ['subdomain', 'deployments', 'settings'].map((resource) =>
+  const [subdomain, deployed, settings, schedule] = await Promise.all(
+    ['subdomain', 'deployments', 'settings', 'schedules'].map((resource) =>
       api(target, token, `${path}/${resource}`, fetcher),
     ),
   );
@@ -324,7 +325,8 @@ export async function verifyWorker(target, token, version, fetcher = fetch) {
       binding.name === 'LUNCH_IMAGES' || binding.type === 'r2_bucket',
   );
   const bucket = r2Bindings?.[0];
-  const { limit, period } = readTrackedConfig().ratelimits[0].simple;
+  const { ratelimits, triggers } = readTrackedConfig();
+  const { limit, period } = ratelimits[0].simple;
   if (
     subdomain.enabled !== target.workersDev ||
     subdomain.previews_enabled !== false ||
@@ -341,7 +343,12 @@ export async function verifyWorker(target, token, version, fetcher = fetch) {
     bucket?.name !== 'LUNCH_IMAGES' ||
     bucket?.type !== 'r2_bucket' ||
     bucket?.bucket_name !== target.lunchImagesBucket ||
-    (bucket.jurisdiction !== undefined && bucket.jurisdiction !== 'default')
+    (bucket.jurisdiction !== undefined && bucket.jurisdiction !== 'default') ||
+    !Array.isArray(schedule?.schedules) ||
+    !isDeepStrictEqual(
+      schedule.schedules.map((entry) => entry?.cron),
+      triggers.crons,
+    )
   )
     throw new Error(
       'Deployment readback mismatch. Check the deployed Worker before retrying.',
