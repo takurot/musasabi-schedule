@@ -22,7 +22,9 @@ const fields = { operator: '', entityType: '', entityId: '', from: '', to: '' };
 const labels = {
   answer: '回答',
   event: '予定',
+  event_driver: '配車担当',
   member: '選手',
+  report: '帳票',
   team_settings: 'チーム設定',
   team_login: '共有ログイン',
   lunch_menu: '弁当メニュー',
@@ -124,7 +126,7 @@ export function AuditLogs() {
                 <TextInput
                   label="対象ID"
                   description={
-                    '対象種別の指定が必要です。回答は ["予定ID","選手ID"] の形式です。'
+                    '対象種別の指定が必要です。回答は ["予定ID","選手ID"]、帳票は YYYY-MM の形式です。'
                   }
                   value={draft.entityId}
                   onChange={(v) => update('entityId', v)}
@@ -142,7 +144,10 @@ export function AuditLogs() {
                   onChange={(v) => update('to', v)}
                 />
                 {error && (
-                  <p role="alert">
+                  <p
+                    role="alert"
+                    className="bg-schedule-danger-surface p-2 text-schedule-danger"
+                  >
                     ⚠ 操作者名、対象ID、日付の形式・順序を確認してください。
                   </p>
                 )}
@@ -165,7 +170,12 @@ export function AuditLogs() {
             <Heading level={2}>検索結果</Heading>
             {list.failed ? (
               <VStack gap={2}>
-                <p role="alert">⚠ 変更履歴を取得できませんでした</p>
+                <p
+                  role="alert"
+                  className="bg-schedule-danger-surface p-2 text-schedule-danger"
+                >
+                  ⚠ 変更履歴を取得できませんでした
+                </p>
                 <Button label="再試行" onClick={list.retry} />
               </VStack>
             ) : !list.data ? (

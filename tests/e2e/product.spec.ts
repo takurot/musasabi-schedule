@@ -19,6 +19,54 @@ async function login(
   await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
 }
 
+test('TC-026 pins both siblings before filtering the participant list', async ({
+  page,
+}) => {
+  const event = '/events/demo-event-01';
+  const children = ['架空 選手10', '架空 選手11'];
+  const rows = page
+    .getByRole('heading', { name: '回答一覧', exact: true })
+    .locator('xpath=ancestor::section[1]')
+    .getByRole('listitem');
+  const childName = /架空\s+選手(?:10|11)/;
+  const save = async () => {
+    await page.getByRole('button', { name: '端末設定を保存' }).click();
+    await expect(page.getByText('この端末に保存しました')).toBeVisible();
+  };
+  const pin = page.getByRole('checkbox', { name: '自分の子供を先頭に表示' });
+  const only = page.getByRole('checkbox', { name: '自分の子供だけ表示' });
+  const assertPinned = async () => {
+    await expect(rows).toHaveCount(30);
+    await expect(rows.nth(0)).toHaveText(childName);
+    await expect(rows.nth(1)).toHaveText(childName);
+    await expect(rows.filter({ hasText: childName })).toHaveCount(2);
+  };
+
+  await login(page, 'general');
+  await page.goto(event);
+  await expect(rows).toHaveCount(30);
+  await expect(rows.nth(0)).not.toHaveText(childName);
+  await expect(rows.nth(1)).not.toHaveText(childName);
+  await page.goto('/account');
+  for (const name of children)
+    await page.getByRole('checkbox', { name, exact: true }).check();
+  await pin.check();
+  await expect(only).not.toBeChecked();
+  await save();
+  await page.goto(event);
+  await assertPinned();
+  await page.reload();
+  await assertPinned();
+
+  await page.goto('/account');
+  await only.check();
+  await save();
+  await page.goto(event);
+  await expect(rows).toHaveCount(2);
+  for (const name of children)
+    await expect(rows.filter({ hasText: name })).toHaveCount(1);
+});
+
 for (const scheme of ['light', 'dark'] as const) {
   test(`SCR-011 ${scheme}: filter and page through team audit history`, async ({
     page,
@@ -89,6 +137,11 @@ for (const scheme of ['light', 'dark'] as const) {
     await operatorInput.fill('一致なし');
     await search.click();
     await expect(page.getByText('一致する変更履歴はありません')).toBeVisible();
+    await page.getByRole('textbox', { name: '開始日（JST）' }).fill('invalid');
+    await search.click();
+    const invalidFilters = page.getByRole('alert');
+    await expect(invalidFilters).toHaveText(/形式・順序を確認/);
+    await assertRenderedContrast(invalidFilters, 'audit validation alert');
     await page.getByRole('button', { name: 'リセット' }).click();
     await expect(operatorInput).toBeEmpty();
     await expect(

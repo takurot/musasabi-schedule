@@ -4,7 +4,9 @@ import { validScheduleDate } from './jst';
 export const auditTargetTypes = [
   'answer',
   'event',
+  'event_driver',
   'member',
+  'report',
   'team_settings',
   'team_login',
   'lunch_menu',
