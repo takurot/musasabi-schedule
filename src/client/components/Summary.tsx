@@ -6,6 +6,7 @@ import { LineShare } from './LineShare';
 import { CsvExport } from './CsvExport';
 const rate = (n: number | null) =>
   n === null ? '―' : `${Math.round(n * 100)}%`;
+const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 export function Summary({
   data,
   rows,
@@ -76,12 +77,33 @@ export function Summary({
               <Heading level={3}>弁当集計</Heading>
               <Text>総数 {data.lunch.total}</Text>
               <ul>
-                {data.lunch.byType.map((n, i) => (
-                  <li key={i}>
-                    種類 {i + 1}: {n} 個
-                  </li>
-                ))}
+                {data.lunch.byType.map((n, i) => {
+                  const menu = data.lunch?.pricing?.menus[i];
+                  return (
+                    <li key={i}>
+                      <Text>
+                        {menu?.name ?? `種類 ${i + 1}`}: {n} 個
+                      </Text>
+                      {menu && (n > 0 || menu.priceYen !== null) && (
+                        <Text>
+                          小計{' '}
+                          {menu.subtotalYen === null
+                            ? '算出不可'
+                            : yen(menu.subtotalYen)}
+                        </Text>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
+              {data.lunch.pricing && (
+                <Text>
+                  総額{' '}
+                  {data.lunch.pricing.totalYen === null
+                    ? '算出不可（単価未設定）'
+                    : yen(data.lunch.pricing.totalYen)}
+                </Text>
+              )}
             </VStack>
           </Card>
         )}

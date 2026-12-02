@@ -4,6 +4,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading } from '@astryxdesign/core/Text';
 import { attendance, carpool, lunchType } from '../../shared/schemas';
+import { type LunchMenu } from '../../shared/lunch-menu';
 import type { AnswerValues, EventDetail } from '../../shared/schemas';
 import type { SaveQueue } from '../hooks/saveQueue';
 import { selectClass } from './AnswerFilters';
@@ -27,11 +28,13 @@ const messages = {
 export function AnswerRow({
   queue,
   event,
+  menus,
   online,
   reload,
 }: {
   queue: SaveQueue;
   event: EventDetail;
+  menus: LunchMenu[] | undefined;
   online: boolean;
   reload: () => Promise<void>;
 }) {
@@ -112,7 +115,7 @@ export function AnswerRow({
                 弁当
                 <select
                   className={selectClass}
-                  disabled={disabled || row.attendance !== 'present'}
+                  disabled={disabled || row.attendance !== 'present' || !menus}
                   value={row.lunchType}
                   onChange={(e) =>
                     queue.enqueue({
@@ -121,11 +124,19 @@ export function AnswerRow({
                   }
                 >
                   <option value="0">不要</option>
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <option key={n} value={n}>
-                      種類 {n}
+                  {menus?.map(({ menuNumber, name, enabled }) => (
+                    <option
+                      key={menuNumber}
+                      value={menuNumber}
+                      disabled={!enabled}
+                    >
+                      {name ?? `種類 ${menuNumber}`}
+                      {enabled ? '' : '（注文停止）'}
                     </option>
                   ))}
+                  {!menus && row.lunchType > 0 && (
+                    <option value={row.lunchType}>種類 {row.lunchType}</option>
+                  )}
                 </select>
               </label>
             )}

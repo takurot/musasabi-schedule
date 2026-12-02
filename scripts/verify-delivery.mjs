@@ -13,12 +13,14 @@ const fixtures = {
     worker: 'musasabi-offline-staging',
     database: 'musasabi-fixture-staging',
     databaseId: '00000000-0000-4000-8000-000000000022',
+    lunchImagesBucket: 'musasabi-lunch-images-fixture-staging',
     namespace: '22',
   },
   production: {
     worker: 'musasabi-offline-production',
     database: 'musasabi-fixture-production',
     databaseId: '00000000-0000-4000-8000-000000000023',
+    lunchImagesBucket: 'musasabi-lunch-images-fixture-production',
     namespace: '23',
   },
 };
@@ -36,6 +38,7 @@ const runtimeContract = {
   },
 };
 const databaseContract = { binding: 'DB', migrations_dir: 'migrations' };
+const lunchImagesContract = { binding: 'LUNCH_IMAGES' };
 const limiterContract = {
   name: 'API_RATE_LIMITER',
   simple: { limit: 120, period: 60 },
@@ -51,6 +54,9 @@ const trackedContract = {
       database_name: 'musasabi-local',
       database_id: '00000000-0000-0000-0000-000000000001',
     },
+  ],
+  r2_buckets: [
+    { ...lunchImagesContract, bucket_name: 'musasabi-lunch-images-local' },
   ],
   ratelimits: [{ ...limiterContract, namespace_id: '1001' }],
 };
@@ -86,6 +92,9 @@ export function makeConfig(target, descriptors, paths, tracked) {
         database_name: selected.database,
         migrations_dir: paths.migrations,
       },
+    ],
+    r2_buckets: [
+      { ...lunchImagesContract, bucket_name: selected.lunchImagesBucket },
     ],
     ratelimits: [{ ...limiterContract, namespace_id: selected.namespace }],
   };

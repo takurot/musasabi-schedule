@@ -25,4 +25,10 @@
       "migrations_dir": "migrations",
     },
   ],
+  "r2_buckets": [
+    {
+      "binding": "LUNCH_IMAGES",
+      "bucket_name": "musasabi-lunch-images-local",
+    },
+  ],
 }

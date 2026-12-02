@@ -9,6 +9,7 @@ import {
 } from '../../shared/event-input';
 import { auditedEvent, editRecurrence } from './recurrence-edit';
 import { operatorName } from '../security/answer-policy';
+import { initializeLunchSnapshots } from './event-lunch-menus';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, digest, sessionBindings } from '../security/session';
 
@@ -211,6 +212,9 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           `SELECT CASE WHEN changes()!=1 AND ${marker} THEN json('invalid') END`,
         )
         .bind(auditId),
+      ...(changes.lunchEnabled
+        ? [initializeLunchSnapshots(db, [auditId], now)]
+        : []),
       ...(targetChanged
         ? [
             db

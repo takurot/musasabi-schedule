@@ -5,6 +5,7 @@ import { Login } from './pages/Login';
 import { AdminSettings } from './pages/AdminSettings';
 import { AuditLogs } from './pages/AuditLogs';
 import { ManageEvent } from './pages/ManageEvent';
+import { ManageLunchMenus } from './pages/ManageLunchMenus';
 import { ManageMembers } from './pages/ManageMembers';
 import { Theme } from '@astryxdesign/core/theme';
 import { HStack } from '@astryxdesign/core/Layout';
@@ -117,6 +118,8 @@ export function App() {
             <ManageEvent id={path.endsWith('/new') ? undefined : edit?.[1]} />
           ) : path === '/admin/members' ? (
             <ManageMembers />
+          ) : path === '/admin/lunch-menus' ? (
+            <ManageLunchMenus />
           ) : path === '/admin/audit-logs' ? (
             <AuditLogs />
           ) : path === '/admin/settings' ? (

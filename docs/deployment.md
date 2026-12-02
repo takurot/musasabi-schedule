@@ -14,7 +14,7 @@ node scripts/verify-delivery.mjs staging
 node scripts/verify-delivery.mjs production
 ```
 
-[架空環境の例](../config/delivery.example.json) は合成値のみ。検証は [追跡Wrangler設定](../wrangler.jsonc) を固定版Wranglerで直接解釈し、DB・資材・レート枠のバインディング、Worker優先、移行ディレクトリ、互換日付、プレビューとルートの制約を照合します。契約と異なる設定や追加キーがあればdry-run前に停止します。追跡設定のアカウント値を架空設定に継承することはありません。Worker・D1・レート枠が環境別で、二つの組を厳密に検査して、選択の誤り・値の入れ替え・欠落・余分なキー・ローカル既定値の混入を拒否します。スクリプトの唯一の Wrangler 呼び出しは、検証用の一時HOME/作業ディレクトリ、資格情報を引き継がない環境、合成値、`--dry-run` に固定。利用者の資格情報や `.dev.vars` を与えず、URLやルート、リモートバインディングを生成しません。ログの `--dry-run: exiting now`、バインディング名、終了値を確認してください。この結果は設定・資材のローカル検査で、Cloudflare が設定を受け入れることや運用上の経路を証明しません。
+[架空環境の例](../config/delivery.example.json) は合成値のみ。検証は [追跡Wrangler設定](../wrangler.jsonc) を固定版Wranglerで直接解釈し、DB・資材・弁当画像用R2・レート枠のバインディング、Worker優先、移行ディレクトリ、互換日付、プレビューとルートの制約を照合します。契約と異なる設定や追加キーがあればdry-run前に停止します。追跡設定のアカウント値を架空設定に継承することはありません。Worker・D1・弁当画像用R2・レート枠が環境別で、二つの組を厳密に検査して、選択の誤り・値の入れ替え・欠落・余分なキー・ローカル既定値の混入を拒否します。スクリプトの唯一の Wrangler 呼び出しは、検証用の一時HOME/作業ディレクトリ、資格情報を引き継がない環境、合成値、`--dry-run` に固定。利用者の資格情報や `.dev.vars` を与えず、URLやルート、リモートバインディングを生成しません。ログの `--dry-run: exiting now`、バインディング名、終了値を確認してください。この結果は設定・資材のローカル検査で、Cloudflare が設定を受け入れることや運用上の経路を証明しません。
 
 [検証専用workflow](../.github/workflows/deploy.yml) は手動入力 `staging` / `production` を受け、架空設定でビルドとdry-runを行います。使用する権限は `contents: read` です。
 
@@ -24,21 +24,27 @@ node scripts/verify-delivery.mjs production
 
 [実配信用workflow](../.github/workflows/release.yml) は `main` から手動実行します。対象環境とレビュー済みの完全なコミットSHAを入力します。ビルドジョブはCloudflareの資格情報なしで固定lockfileからテスト・ビルドを行います。配信ジョブは同じ実行の成果物をIDで取得し、SHA-256とソースSHAを照合します。環境承認を待つ間に `main` が進んだ場合は停止します。
 
-事前に GitHub の `staging` と `production` Environment を作成し、下記の承認・ブランチ制限を設定します。それぞれに対象アカウント限定の `CLOUDFLARE_API_TOKEN` と、非公開の `MUSASABI_LIVE_TARGETS` を登録します。トークンには D1 の読取りと対象 Worker の配信・読戻しに必要な権限を付けます。
+事前に GitHub の `staging` と `production` Environment を作成し、下記の承認・ブランチ制限を設定します。それぞれに対象アカウント限定の `CLOUDFLARE_API_TOKEN` と、非公開の `MUSASABI_LIVE_TARGETS` を登録します。トークンには D1 の読取りと対象 Worker の配信・読戻しに必要な権限に加え、同じアカウントの `Workers R2 Storage Read` を付けます。画像の読み書きは Worker の `LUNCH_IMAGES` バインディングで行います。
 
 ビルド前に GitHub API で Environment の存在、必須レビュアーと自己承認禁止、`main` ブランチだけを指定したカスタムポリシーを確認します。配信前に同じ設定を再確認し、起動者と異なるレビュアーによる対象 Environment の承認が実行履歴に記録されてから Cloudflare の資格情報を使います。管理者バイパスの無効化は GitHub の設定画面で確認します。承認履歴は再実行単位では取得できないため、やり直す場合は新規の手動実行を起動します。
 
 本番 Worker と空の D1 は手動で作成済みです。通常 HTTPS URL の匿名アクセス拒否、CSP、Origin 検証と無効なログインの制限を確認しています。実チームのログイン登録、GitHub Environment 経由の配信、ステージングの実環境検証は未実施です。
 
-- `MUSASABI_LIVE_TARGETS` は `staging` と `production` をキーにしたJSONオブジェクトです。各項目に `accountId`、`worker`、`database`、`databaseId`、`namespace` を文字列で、`workersDev` を真偽値で指定します。
-- 両環境に別の Cloudflare アカウント、Worker、D1、レート制限の名前空間を割り当てます。このworkflowのステージングは `workersDev: false`、本番は `workersDev: true` です。本番は通常の `workers.dev` URL を公開し、版別URLは両環境とも無効です。
+- `MUSASABI_LIVE_TARGETS` は `staging` と `production` をキーにしたJSONオブジェクトです。各項目に `accountId`、`worker`、`database`、`databaseId`、`lunchImagesBucket`、`namespace` を文字列で、`workersDev` を真偽値で指定します。
+- 両環境に別の Cloudflare アカウント、Worker、D1、弁当画像用R2、レート制限の名前空間を割り当てます。このworkflowのステージングは `workersDev: false`、本番は `workersDev: true` です。本番は通常の `workers.dev` URL を公開し、版別URLは両環境とも無効です。
 - D1 の作成と移行は別の承認済み作業として行います。専用の非公開 Wrangler 設定で対象DBを照合し、復旧点を確認した後、`wrangler d1 migrations apply DB --remote --config <private-config>` を実行します。適用後はマイグレーション台帳と既存データを読み戻します。
 - 初期ログインは既存のチームIDを指定し、対象DBを照合できる専用のD1トークンを使います。コマンドは `node scripts/create-team-login.mjs --remote <absolute-target-json> <team-id> <admin|general> <login-name>` です。非公開JSONに `accountId`、`databaseId`、`databaseName` を指定します。パスワードは非エコーの標準入力、トークンは `CLOUDFLARE_API_TOKEN` で渡します。
-- 配信ジョブは選択したD1のID・名前と台帳を成果物と照合し、Workerを配信します。Cloudflare APIを読み戻して、指定バージョンへの100%配信、D1のバインディング、APIレート制限の名前空間・上限・期間、`workers.dev` と版別URLの有効状態を確認します。Cloudflare ダッシュボードの Worker の Domains & Routes でカスタムドメインと既存ルートが存在しないこと、Preview URLs が無効であることを独立承認の前に確認します。実HTTPの認証・権限・キャッシュ検証と公開判定は以下の手順で行います。
+- 配信ジョブは選択したD1のID・名前と台帳を成果物と照合し、Workerを配信します。Cloudflare APIを読み戻して、指定バージョンへの100%配信、D1と `LUNCH_IMAGES` のバインディング、APIレート制限の名前空間・上限・期間、`workers.dev` と版別URLの有効状態を確認します。Cloudflare ダッシュボードの Worker の Domains & Routes でカスタムドメインと既存ルートが存在しないこと、Preview URLs が無効であることを独立承認の前に確認します。実HTTPの認証・権限・キャッシュ検証と公開判定は以下の手順で行います。
 
 1. **変更許可と独立承認**: 承認対象に環境・作業範囲・作業者・対象の固定SHAと有効時間を記載。ステージングと本番の承認は別。ライブ配信は手動で起動する。事前作成したGitHub Environmentsの承認者、自己承認禁止、`main` のブランチ制限と管理者バイパス不可を確認する。ステージング／本番への書込み主体は別々かつ最小権限。リモート操作は対象の環境／DB単位で直列化し、進行中の変更を別要求で中断・重複させない。
 2. **正しい成果物**: `main` のレビュー済みコミットについて、固定SHAのActionと固定lockfileによるビルド・テスト・独立レビューの証跡を用意する。配信元のリポジトリ、workflow、実行ID、ソースSHAと単一成果物のダイジェストを独立照合する。
-3. **明示の環境マップ**: 非公開の承認台帳から、環境別にアカウント、Worker、専用ルートとD1（名前・ID・バインディング）、レート枠、期待するSecrets名と専用資格情報を取り、操作前に別の担当者がCloudflareの読戻しと照合します。値はGitやログに含めず、環境間・ローカル既定値へのフォールバックはしない。両環境のD1が同じ・名前だけが一致・Secret不明・確認不能なら停止。アプリの共有ログインのパスワード初期化はD1へ保存するが、開発seed、平文、Cookie、ハッシュ値を証跡へ載せない。テスト・preview・`workers.dev` や別ホストで保護を迂回できないことを確認する。
+3. **明示の環境マップ**: 非公開の承認台帳から、環境別にアカウント、Worker、専用ルートとD1（名前・ID・バインディング）、弁当画像用R2、レート枠、期待するSecrets名と専用資格情報を取り、操作前に別の担当者がCloudflareの読戻しと照合します。値はGitやログに含めず、環境間・ローカル既定値へのフォールバックはしない。両環境のD1が同じ・名前だけが一致・Secret不明・確認不能なら停止。アプリの共有ログインのパスワード初期化はD1へ保存するが、開発seed、平文、Cookie、ハッシュ値を証跡へ載せない。テスト・preview・`workers.dev` や別ホストで保護を迂回できないことを確認する。
+
+### 弁当画像用R2（#29）
+
+各環境の対象アカウントに弁当画像専用のデフォルト管轄R2バケットを事前作成し、`musasabi-` で始まる異なる名前を `lunchImagesBucket` に指定します。ローカル・ブラウザ試験・dry-runの合成名は、実配信のターゲットに指定できません。
+
+配信スクリプトは対象アカウント内でバケット名を読み戻し、配信の前後で `r2.dev` が無効、カスタムドメインが0件であることを確認します。バケット未作成、権限不足、公開設定の不一致、読戻し不能の場合は停止します。直接配信の際も同じ読戻しを行います。画像は同一オリジンの認証付きAPIで確認します。画像を差し替えても、過去の予定が参照する画像オブジェクトは保持します。 [公開設定](https://developers.cloudflare.com/r2/buckets/public-buckets/)
 
 ### 非破壊移行と回復
 

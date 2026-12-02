@@ -3,12 +3,14 @@
     "worker": "musasabi-offline-staging",
     "database": "musasabi-fixture-staging",
     "databaseId": "00000000-0000-4000-8000-000000000022",
+    "lunchImagesBucket": "musasabi-lunch-images-fixture-staging",
     "namespace": "22"
   },
   "production": {
     "worker": "musasabi-offline-production",
     "database": "musasabi-fixture-production",
     "databaseId": "00000000-0000-4000-8000-000000000023",
+    "lunchImagesBucket": "musasabi-lunch-images-fixture-production",
     "namespace": "23"
   }
 }

@@ -9,6 +9,7 @@ const targets = {
     worker: 'musasabi-test-stage',
     database: 'musasabi-db-stage',
     databaseId: '11111111-1111-4111-8111-111111111111',
+    lunchImagesBucket: 'musasabi-images-stage',
     namespace: '22',
     workersDev: false,
   },
@@ -17,6 +18,7 @@ const targets = {
     worker: 'musasabi-test-prod',
     database: 'musasabi-db-prod',
     databaseId: '22222222-2222-4222-8222-222222222222',
+    lunchImagesBucket: 'musasabi-images-prod',
     namespace: '23',
     workersDev: true,
   },
@@ -24,7 +26,7 @@ const targets = {
 const payload = '/tmp/musasabi-build-fixture';
 const migrations = ['0000_demo.sql', '0001_demo.sql'];
 
-test('only explicit isolated targets select a Worker, DB and rate limit namespace', async () => {
+test('only explicit isolated targets select a Worker, DB, R2 bucket and rate limit namespace', async () => {
   const { selectTarget } = await release();
   assert.deepEqual(
     selectTarget('staging', JSON.stringify(targets)),
@@ -48,6 +50,7 @@ test('only explicit isolated targets select a Worker, DB and rate limit namespac
     'worker',
     'database',
     'databaseId',
+    'lunchImagesBucket',
     'namespace',
   ]) {
     const invalid = structuredClone(targets);
@@ -63,6 +66,11 @@ test('only explicit isolated targets select a Worker, DB and rate limit namespac
     { namespace: 23 },
     { databaseId: '00000000-0000-0000-0000-000000000001' },
     { database: 'musasabi-local' },
+    { lunchImagesBucket: undefined },
+    { lunchImagesBucket: 'musasabi-lunch-images-local' },
+    { lunchImagesBucket: 'musasabi-lunch-images-e2e' },
+    { lunchImagesBucket: 'musasabi-lunch-images-fixture-staging' },
+    { lunchImagesBucket: 'musasabi-images/../other' },
   ]) {
     const invalid = {
       ...targets,
@@ -89,6 +97,9 @@ test('uses built Worker and assets and closes all version URLs', async () => {
     assert.equal(config.preview_urls, false);
     assert.deepEqual(config.routes, []);
     assert.equal(config.d1_databases[0].database_id, target.databaseId);
+    assert.deepEqual(config.r2_buckets, [
+      { binding: 'LUNCH_IMAGES', bucket_name: target.lunchImagesBucket },
+    ]);
     assert.equal(config.ratelimits[0].namespace_id, target.namespace);
   }
 });
@@ -152,11 +163,73 @@ test('refuses mismatched DB identity, failed ledger reads, missing or extra migr
   }
 });
 
-test('confirms active Worker version, URL exposure, D1 and API rate limit', async () => {
+test('verifies the account-scoped R2 bucket exists and has no public domains', async () => {
+  const { verifyLunchImagesBucket } = await release();
+  const target = targets.staging;
+  const path = `https://api.cloudflare.com/client/v4/accounts/${target.accountId}/r2/buckets/${target.lunchImagesBucket}`;
+  const bucket = { name: target.lunchImagesBucket, jurisdiction: 'default' };
+  const managed = { enabled: false };
+  const custom = { domains: [] };
+  const fixture =
+    (overrides, calls = []) =>
+    async (url, options) => {
+      calls.push(url);
+      assert.equal(options.method, 'GET');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.headers.Authorization, 'Bearer fixture-token');
+      const results = {
+        [path]: bucket,
+        [`${path}/domains/managed`]: managed,
+        [`${path}/domains/custom`]: custom,
+        ...overrides,
+      };
+      assert.ok(Object.hasOwn(results, url));
+      const result = results[url];
+      if (result instanceof Response) return result;
+      return Response.json({ success: true, result });
+    };
+
+  const calls = [];
+  await verifyLunchImagesBucket(target, 'fixture-token', fixture({}, calls));
+  assert.deepEqual(calls.sort(), [
+    path,
+    `${path}/domains/custom`,
+    `${path}/domains/managed`,
+  ]);
+  for (const override of [
+    { [path]: { ...bucket, name: targets.production.lunchImagesBucket } },
+    { [path]: { ...bucket, jurisdiction: 'eu' } },
+    { [path]: { ...bucket, jurisdiction: null } },
+    { [`${path}/domains/managed`]: { enabled: true } },
+    { [`${path}/domains/managed`]: {} },
+    { [`${path}/domains/custom`]: { domains: [{ enabled: true }] } },
+    { [`${path}/domains/custom`]: { domains: [{ enabled: false }] } },
+    { [`${path}/domains/custom`]: { domains: null } },
+    { [`${path}/domains/custom`]: new Response('', { status: 403 }) },
+    {
+      [`${path}/domains/custom`]: Response.json({
+        success: false,
+        result: custom,
+      }),
+    },
+  ]) {
+    await assert.rejects(
+      verifyLunchImagesBucket(target, 'fixture-token', fixture(override)),
+      /R2.*did not match/i,
+    );
+  }
+});
+
+test('confirms active Worker version, URL exposure, D1, R2 and API rate limit', async () => {
   const { verifyWorker } = await release();
   const target = targets.production;
   const version = '33333333-3333-4333-8333-333333333333';
   const database = { name: 'DB', type: 'd1', database_id: target.databaseId };
+  const bucket = {
+    name: 'LUNCH_IMAGES',
+    type: 'r2_bucket',
+    bucket_name: target.lunchImagesBucket,
+  };
   const limiter = {
     name: 'API_RATE_LIMITER',
     type: 'ratelimit',
@@ -168,7 +241,7 @@ test('confirms active Worker version, URL exposure, D1 and API rate limit', asyn
     deployments: {
       deployments: [{ versions: [{ version_id: version, percentage: 100 }] }],
     },
-    settings: { bindings: [database, limiter] },
+    settings: { bindings: [database, limiter, bucket] },
   };
   const fetchFixture = (overrides) => async (url) => {
     const endpoint = String(url).split('/').at(-1);
@@ -195,18 +268,24 @@ test('confirms active Worker version, URL exposure, D1 and API rate limit', asyn
         bindings: [
           { ...database, database_id: targets.staging.databaseId },
           limiter,
+          bucket,
         ],
       },
     },
-    { settings: { bindings: [database] } },
+    { settings: { bindings: [database, bucket] } },
     {
       settings: {
-        bindings: [database, { ...limiter, type: 'plain_text' }],
+        bindings: [database, { ...limiter, type: 'plain_text' }, bucket],
       },
     },
     {
       settings: {
-        bindings: [database, limiter, { ...limiter, type: 'plain_text' }],
+        bindings: [
+          database,
+          limiter,
+          { ...limiter, type: 'plain_text' },
+          bucket,
+        ],
       },
     },
     ...[
@@ -215,7 +294,20 @@ test('confirms active Worker version, URL exposure, D1 and API rate limit', asyn
       { simple: { ...limiter.simple, limit: 121 } },
       { simple: { ...limiter.simple, period: 10 } },
     ].map((wrongLimiter) => ({
-      settings: { bindings: [database, { ...limiter, ...wrongLimiter }] },
+      settings: {
+        bindings: [database, { ...limiter, ...wrongLimiter }, bucket],
+      },
+    })),
+    { settings: { bindings: [database, limiter] } },
+    ...[
+      [{ ...bucket, bucket_name: targets.staging.lunchImagesBucket }],
+      [{ ...bucket, type: 'plain_text' }],
+      [{ ...bucket, jurisdiction: 'eu' }],
+      [{ ...bucket, jurisdiction: null }],
+      [bucket, { name: 'ANOTHER_BUCKET', type: 'r2_bucket' }],
+      [bucket, { name: bucket.name, type: 'plain_text' }],
+    ].map((bindings) => ({
+      settings: { bindings: [database, limiter, ...bindings] },
     })),
   ]) {
     await assert.rejects(

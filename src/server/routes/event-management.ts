@@ -11,6 +11,7 @@ import {
   shiftDeadline,
 } from '../../shared/recurrence';
 import { operatorName } from '../security/answer-policy';
+import { snapshotMenuColumns, snapshotMenuValues } from './event-lunch-menus';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, digest, sessionBindings } from '../security/session';
 
@@ -159,8 +160,8 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
         .bind(team, targetType, filter, id, auditId),
       db
         .prepare(
-          `INSERT INTO event_lunch_menus(team_id,event_id,menu_number,name)
-      SELECT team_id,?,menu_number,name FROM lunch_menus m WHERE m.team_id=? AND ?=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
+          `INSERT INTO event_lunch_menus(team_id,event_id,${snapshotMenuColumns})
+      SELECT m.team_id,?,${snapshotMenuValues} FROM lunch_menus m WHERE m.team_id=? AND ?=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
         )
         .bind(id, team, Number(event.lunchEnabled), auditId),
       db
@@ -332,8 +333,8 @@ async function createSeries(
       .bind(teamId, targetType, filter, occurrences.length, auditId),
     db
       .prepare(
-        `INSERT INTO event_lunch_menus(team_id,event_id,menu_number,name)
-      SELECT m.team_id,json_extract(o.value,'$[0]'),m.menu_number,m.name
+        `INSERT INTO event_lunch_menus(team_id,event_id,${snapshotMenuColumns})
+      SELECT m.team_id,json_extract(o.value,'$[0]'),${snapshotMenuValues}
       FROM lunch_menus m CROSS JOIN json_each(?) o WHERE m.team_id=? AND ?=1 AND ${marker}`,
       )
       .bind(rows, teamId, enabledLunch, auditId),

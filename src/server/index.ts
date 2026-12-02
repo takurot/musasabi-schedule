@@ -27,6 +27,16 @@ import {
   eventEditData,
 } from './routes/event-management';
 import { editEvent } from './routes/event-edit';
+import {
+  readEventLunchMenus,
+  refreshEventLunchMenus,
+} from './routes/event-lunch-menus';
+import {
+  readLunchMenuImage,
+  readLunchMenus,
+  writeLunchMenu,
+  writeLunchMenuImage,
+} from './routes/lunch-menus';
 import { readEventDrivers, writeEventDriver } from './routes/event-drivers';
 import { bulkMembers } from './routes/member-bulk';
 import {
@@ -115,11 +125,27 @@ function createApp({
   events.post('/', createEvent(now));
   events.delete('/:id', deleteEvent(now));
   events.patch('/:id', editEvent(now));
+  events.get('/:id/lunch-menus', readEventLunchMenus(now));
+  events.post('/:id/lunch-menus/refresh', refreshEventLunchMenus(now));
+  events.get('/:id/lunch-menus/:number/image', readLunchMenuImage);
   events.get('/:id/drivers', readEventDrivers);
   events.post('/:id/drivers', writeEventDriver(now));
   events.patch('/:id/drivers/:driverId', writeEventDriver(now));
   app.get('/api/account/member-choices', protect, listChildChoices);
   app.get('/api/members', protect, listMembers);
+  app.get('/api/lunch-menus', protect, readLunchMenus);
+  app.patch('/api/lunch-menus/:number', protect, writeLunchMenu(now));
+  app.get('/api/lunch-menus/:number/image', protect, readLunchMenuImage);
+  app.put(
+    '/api/lunch-menus/:number/image',
+    protect,
+    writeLunchMenuImage(now, 'put'),
+  );
+  app.delete(
+    '/api/lunch-menus/:number/image',
+    protect,
+    writeLunchMenuImage(now, 'delete'),
+  );
   app.get('/api/admin/events/:id', protect, eventEditData);
   app.post('/api/members', protect, manageMembers(now, 'create'));
   app.post('/api/members/import', protect, manageMembers(now, 'import'));

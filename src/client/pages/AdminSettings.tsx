@@ -17,6 +17,7 @@ export function AdminSettings() {
       <LayoutContent>
         <VStack gap={4}>
           <Heading level={1}>管理設定</Heading>
+          <Button label="弁当メニュー管理" href="/admin/lunch-menus" />
           <TeamSettings />
           <Heading level={2}>共有パスワードの変更</Heading>
           <Text>
