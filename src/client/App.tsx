@@ -14,18 +14,34 @@ import { musasabiTheme } from './styles/musasabi.js';
 import { Dashboard } from './pages/Dashboard';
 import { Event } from './pages/Event';
 import { MonthlyReport } from './pages/MonthlyReport';
-import { readMode, rememberMode, Settings } from './pages/Settings';
+import { type Mode, readMode, rememberMode, Settings } from './pages/Settings';
+import { PwaUpdate } from './pwa/PwaUpdate';
 import { validScheduleDate } from '../shared/jst';
 
 export function App() {
   const [mode, setMode] = useState(readMode);
+  return (
+    <Theme theme={musasabiTheme} mode={mode}>
+      <PwaUpdate />
+      <AppContent mode={mode} setMode={setMode} />
+    </Theme>
+  );
+}
+
+function AppContent({
+  mode,
+  setMode,
+}: {
+  mode: Mode;
+  setMode: (mode: Mode) => void;
+}) {
   const { session, checking, unavailable, signedIn, signOut } = useSession();
   const verifying = (
     <output aria-live="polite">ログイン状態を確認しています…</output>
   );
   if (!session)
     return (
-      <Theme theme={musasabiTheme} mode={mode}>
+      <>
         {unavailable ? (
           <section role="alert">
             <Heading level={1}>ログイン状態を確認できません</Heading>
@@ -42,7 +58,7 @@ export function App() {
             }}
           />
         )}
-      </Theme>
+      </>
     );
   const path = location.pathname;
   const edit = /^\/admin\/events\/([A-Za-z0-9_-]+)$/.exec(path);
@@ -72,7 +88,7 @@ export function App() {
           ? '設定'
           : '予定';
   return (
-    <Theme theme={musasabiTheme} mode={mode}>
+    <>
       {checking && verifying}
       <section
         key={`${session.teamId}:${session.role}`}
@@ -195,6 +211,6 @@ export function App() {
           )}
         </section>
       </section>
-    </Theme>
+    </>
   );
 }

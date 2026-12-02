@@ -85,6 +85,8 @@ function createApp({
   });
   app.get('/api/health', (c) => success(c, { status: 'ok' }));
   app.post('/api/auth/login', loginHandler(now, ip));
+  app.all('/sw.js', (c) => pwaAsset(c, 'script'));
+  app.all('/manifest.webmanifest', (c) => pwaAsset(c, 'manifest'));
   app.notFound(async (c) => {
     if (
       c.req.path === '/api' ||
@@ -101,7 +103,7 @@ function createApp({
       response.headers.set('Referrer-Policy', 'no-referrer');
       response.headers.set(
         'Content-Security-Policy',
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
       );
     }
     return response;
@@ -280,6 +282,35 @@ function createApp({
   });
   app.route('/api/events', events);
   return app;
+}
+
+async function pwaAsset(c: Ctx, type: 'script' | 'manifest') {
+  const assets = c.env.ASSETS;
+  if (!assets || (c.req.method !== 'GET' && c.req.method !== 'HEAD'))
+    return failure(c, 'NOT_FOUND');
+
+  const request = new Request(c.req.raw);
+  request.headers.delete('If-None-Match');
+  request.headers.delete('If-Modified-Since');
+  const asset = await assets.fetch(request);
+  const mime = asset.headers
+    .get('Content-Type')
+    ?.split(';', 1)[0]
+    .trim()
+    .toLowerCase();
+  const allowed =
+    type === 'script'
+      ? mime === 'text/javascript' || mime === 'application/javascript'
+      : mime === 'application/manifest+json' || mime === 'application/json';
+  if (asset.status !== 200 || asset.redirected || !allowed)
+    return failure(c, 'NOT_FOUND');
+
+  const headers = new Headers(asset.headers);
+  headers.set('Cache-Control', 'no-cache');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  if (type === 'manifest')
+    headers.set('Content-Type', 'application/manifest+json');
+  return new Response(asset.body, { headers });
 }
 export { createApp };
 export default {

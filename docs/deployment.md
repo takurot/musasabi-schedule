@@ -60,6 +60,14 @@ Cron は UTC で、変更の伝播に最大15分かかります。APIへの登�
 
 復旧時は版と Cron 一覧をそれぞれ戻します。対象 Worker のスケジュール更新APIに配信前の Cron 一覧を `[{"cron":"…"}]` 形式で送ります。旧版に `scheduled` ハンドラーがない場合は、先に `[]` を設定し、削除の読み戻しと伝播を確認してから旧版に戻します。復旧後は指定した版への100%配信と Cron 一覧を照合します。 [スケジュール更新API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/update/)
 
+### PWA の配信確認（#31）
+
+HTTPS 上で `/manifest.webmanifest` とアイコンの応答、`/sw.js` の JavaScript MIME と `Cache-Control: no-cache`、HTML の CSP を確認します。Chromium で Service Worker の登録と認証付き操作を行い、Cache Storage に明示的に公開されたハッシュ付き静的資材だけが入ること、オフラインで回答できないこと、更新を選んだタブだけが再読み込みされることを確認します。端末のホーム画面への追加とスタンドアロン起動は対象端末で確認します。
+
+PWA 導入前の Worker に戻すと、端末の Service Worker 登録は有効な更新版が配信されるまで残ることがあります。登録済みの Service Worker は HTML・API・キャッシュ対象外の資材をネットワークに通します。復旧後に、登録済み端末でも認証と回答が機能することを確認します。
+
+別タブが古い画面を開いたままの場合、すでに配信が終わった旧版の静的資材を取得できないことがあります。入力と保存状況を確認し、そのタブの更新操作から画面を再読み込みします。
+
 ### ステージングの HTTPS 照合（#51）
 
 レビュー済み成果物に含まれる `dist/client` の絶対パスと、承認済みのステージング `workers.dev` オリジンを指定します。対象 Worker 全体を Cloudflare Access で保護し、プレビューが無効であることを事前に読み戻します。この試験専用の有効な Service Auth 資格情報を `CF_ACCESS_CLIENT_ID` と `CF_ACCESS_CLIENT_SECRET`、資格情報の送信先として承認した完全なオリジンを `CF_ACCESS_EXPECTED_ORIGIN` として、信頼できる設定からプロセスの環境に渡します。

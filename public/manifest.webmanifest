@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "musasabi 試合・練習予定",
+  "short_name": "musasabi",
+  "description": "チームの予定と出欠を確認する",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#071e29",
+  "background_color": "#071e29",
+  "icons": [
+    {
+      "src": "/icons/musasabi-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/musasabi-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
