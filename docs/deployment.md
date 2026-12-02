@@ -34,7 +34,7 @@ node scripts/verify-delivery.mjs production
 - 両環境に別の Cloudflare アカウント、Worker、D1、レート制限の名前空間を割り当てます。このworkflowのステージングは `workersDev: false`、本番は `workersDev: true` です。本番は通常の `workers.dev` URL を公開し、版別URLは両環境とも無効です。
 - D1 の作成と移行は別の承認済み作業として行います。専用の非公開 Wrangler 設定で対象DBを照合し、復旧点を確認した後、`wrangler d1 migrations apply DB --remote --config <private-config>` を実行します。適用後はマイグレーション台帳と既存データを読み戻します。
 - 初期ログインは既存のチームIDを指定し、対象DBを照合できる専用のD1トークンを使います。コマンドは `node scripts/create-team-login.mjs --remote <absolute-target-json> <team-id> <admin|general> <login-name>` です。非公開JSONに `accountId`、`databaseId`、`databaseName` を指定します。パスワードは非エコーの標準入力、トークンは `CLOUDFLARE_API_TOKEN` で渡します。
-- 配信ジョブは選択したD1のID・名前と台帳を成果物と照合し、Workerを配信します。Cloudflare APIを読み戻して、指定バージョンへの100%配信、D1のバインディング、`workers.dev` と版別URLの有効状態を確認します。Cloudflare ダッシュボードの Worker の Domains & Routes でカスタムドメインと既存ルートが存在しないこと、Preview URLs が無効であることを独立承認の前に確認します。実HTTPの認証・権限・キャッシュ検証と公開判定は以下の手順で行います。
+- 配信ジョブは選択したD1のID・名前と台帳を成果物と照合し、Workerを配信します。Cloudflare APIを読み戻して、指定バージョンへの100%配信、D1のバインディング、APIレート制限の名前空間・上限・期間、`workers.dev` と版別URLの有効状態を確認します。Cloudflare ダッシュボードの Worker の Domains & Routes でカスタムドメインと既存ルートが存在しないこと、Preview URLs が無効であることを独立承認の前に確認します。実HTTPの認証・権限・キャッシュ検証と公開判定は以下の手順で行います。
 
 1. **変更許可と独立承認**: 承認対象に環境・作業範囲・作業者・対象の固定SHAと有効時間を記載。ステージングと本番の承認は別。ライブ配信は手動で起動する。事前作成したGitHub Environmentsの承認者、自己承認禁止、`main` のブランチ制限と管理者バイパス不可を確認する。ステージング／本番への書込み主体は別々かつ最小権限。リモート操作は対象の環境／DB単位で直列化し、進行中の変更を別要求で中断・重複させない。
 2. **正しい成果物**: `main` のレビュー済みコミットについて、固定SHAのActionと固定lockfileによるビルド・テスト・独立レビューの証跡を用意する。配信元のリポジトリ、workflow、実行ID、ソースSHAと単一成果物のダイジェストを独立照合する。
@@ -45,6 +45,18 @@ node scripts/verify-delivery.mjs production
 1. 先に全経路を外部公開から遮断し、変更担当を固定する。対象WorkerとD1の設定・台帳・保有データ範囲を非公開で読戻す。対象コミットの非破壊SQLと snapshot/journal、適用順、適用予定の差分を独立確認する。ドロップ、再構築、既存行の再seedは停止条件。
 2. バックアップまたはD1 Time Travel復旧点を確保し、別の承認済み隔離先に復旧できることとRPO/RTOを先に実測する。ステージングの架空データで移行前後の件数、参照整合性、回答・除外・version・集計・履歴、台帳の再検査を行う。既存DBの結果が不明なら再送せず台帳とデータを読み直す。
 3. 独立承認後、対象環境の移行→安全な初期共有ログインの用意→固定成果物の新Worker→負例を含むsmokeを順に行う。移行・ビルド・配信・バインディングのどれかが不一致なら遮断を維持し、失敗状況を記録。匿名のv0.1.0を公開状態のまま戻さない。復旧は承認済みの復旧点と手順で別判断し、確認なしに再開しない。
+
+### ステージングの HTTPS 照合（#51）
+
+レビュー済み成果物に含まれる `dist/client` の絶対パスと、承認済みのステージング `workers.dev` オリジンを指定します。対象 Worker 全体を Cloudflare Access で保護し、プレビューが無効であることを事前に読み戻します。この試験専用の有効な Service Auth 資格情報を `CF_ACCESS_CLIENT_ID` と `CF_ACCESS_CLIENT_SECRET`、資格情報の送信先として承認した完全なオリジンを `CF_ACCESS_EXPECTED_ORIGIN` として、信頼できる設定からプロセスの環境に渡します。
+
+```sh
+node scripts/staging-https-check.mjs "$STAGING_ORIGIN" "$REVIEWED_CLIENT_DIR"
+```
+
+匿名の HTML・直接遷移・API・参照資材への応答が Cloudflare Access のログイン画面を指し、許可された HTML と JavaScript/CSS がレビュー済み成果物に対応することを確認します。静的資材の SHA-256、HTML の CSP とキャッシュ制御、アプリ未ログイン時の API の 401 を3回照合します。404 や HTML へのフォールバックが混じる場合は、その回を完了扱いにせず終了値を失敗にします。URL の開閉やデータ更新はこのコマンドの対象外です。結果には試験時刻、対象のレビュー済み SHA と接続元を記録し、アクセス用の資格情報は残さないでください。
+
+ステージングへの承認済み CLI 直接配信を初回チーム利用の配信証跡に使う場合は、#52 に従って SHA、成果物のハッシュ、対象と配信後の読戻しを独立確認します。GitHub Environment を経由する実配信の確認は #50 で継続します。
 
 ### 公開の受け入れ条件
 

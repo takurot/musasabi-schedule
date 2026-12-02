@@ -49,13 +49,16 @@ jobs:
       - run: npm run policy:check
       - run: npm run theme:check
       - run: npm run typecheck
-      - run: node --test tests/delivery.test.mjs tests/live-delivery.test.mjs tests/remote-bootstrap.test.mjs
+      - run: node --test tests/delivery.test.mjs tests/live-delivery.test.mjs tests/remote-bootstrap.test.mjs tests/staging-https-check.test.mjs
       - run: npm run test:coverage
       - run: npm run build
       - run: npx --no-install playwright install --with-deps chromium
       - run: npm run test:e2e
       - run: npx --no-install astryx doctor --built dist/client
-      - run: node scripts/verify-delivery.mjs staging
+      - name: Verify selected delivery configuration
+        env:
+          RELEASE_TARGET: ${{ inputs.target }}
+        run: node scripts/verify-delivery.mjs "$RELEASE_TARGET"
       - id: package
         run: |
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/release-sha"

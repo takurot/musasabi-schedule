@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { assertRenderedContrast } from './contrast';
+import { e2eNow } from './clock';
 import { devices, expect, test, type Page } from '@playwright/test';
 
 async function login(
@@ -67,7 +68,7 @@ for (const scheme of ['light', 'dark'] as const) {
     const day = new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'Asia/Tokyo',
       dateStyle: 'short',
-    }).format(new Date());
+    }).format(e2eNow);
     await page.getByRole('textbox', { name: '開始日（JST）' }).fill(day);
     await page.getByRole('textbox', { name: '終了日（JST）' }).fill(day);
     await search.press('Enter');
@@ -123,7 +124,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const player = `架空 ${firstName}`;
     const title = `架空の基本予定 ${suffix}`;
     const day = 24 * 60 * 60 * 1000;
-    const now = Date.now();
+    const now = e2eNow;
     await page.emulateMedia({ colorScheme });
     await login(page);
     await page.goto('/admin/members');
@@ -667,7 +668,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     if (info.project.name === 'mobile')
       await page.setViewportSize({ width: 320, height: 640 });
-    await page.clock.setFixedTime(new Date('2026-11-30T15:30:00Z'));
+    await page.clock.setFixedTime(new Date(e2eNow));
     await login(page);
     const number =
       info.project.name === 'mobile'
@@ -778,7 +779,7 @@ test('F34 registers, edits, and cancels a driver on a carpool event', async ({
 test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administrators', async ({
   page,
 }) => {
-  await page.clock.setFixedTime(new Date('2026-11-30T15:30:00Z'));
+  await page.clock.setFixedTime(new Date(e2eNow));
   await login(page);
   const eventUrl = '/events/demo-event-01?view=summary';
   for (const [url, label, filename, heading] of [
