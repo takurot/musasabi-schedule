@@ -132,4 +132,51 @@ it('adds CSP to HTML served from the assets binding', async () => {
   expect(response.headers.get('Content-Security-Policy')).toContain(
     "frame-ancestors 'none'",
   );
+  expect(response.headers.get('Content-Security-Policy')).toContain(
+    "worker-src 'self'; manifest-src 'self'",
+  );
+  expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+});
+
+it('serves only the actual PWA entry assets and always revalidates the worker', async () => {
+  let assetType = 'text/javascript; charset=utf-8';
+  const assets = async (input: RequestInfo | URL) => {
+    const request = new Request(input);
+    expect(request.headers.has('If-None-Match')).toBe(false);
+    return new Response(request.method === 'HEAD' ? null : 'asset', {
+      headers: {
+        'Content-Type': assetType,
+        'Cache-Control': 'public, max-age=31536000',
+      },
+    });
+  };
+  const read = (path: string, method = 'GET') =>
+    app.request(
+      `${origin}${path}`,
+      {
+        method,
+        headers: { 'If-None-Match': '"stale"' },
+      },
+      { ...env, ASSETS: { fetch: assets } },
+    );
+  for (const method of ['GET', 'HEAD']) {
+    const sw = await read('/sw.js', method);
+    expect(sw.status).toBe(200);
+    expect(sw.headers.get('Content-Type')).toMatch(/javascript/);
+    expect(sw.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(sw.headers.get('Cache-Control')).toBe('no-cache');
+  }
+  assetType = 'application/manifest+json';
+  expect((await read('/manifest.webmanifest')).status).toBe(200);
+  assetType = 'text/html';
+  for (const path of [
+    '/sw.js',
+    '/sw.js?cache=ignored',
+    '/manifest.webmanifest',
+  ]) {
+    const missing = await read(path);
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('Content-Type')).not.toContain('text/html');
+  }
+  expect((await read('/sw.js', 'POST')).status).toBe(404);
 });
