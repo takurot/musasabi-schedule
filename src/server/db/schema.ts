@@ -65,11 +65,30 @@ export const members = sqliteTable(
     ),
   ],
 );
+export const eventRecurrences = sqliteTable(
+  'event_recurrences',
+  {
+    id: text().primaryKey().notNull(),
+    teamId: teamId(),
+    frequency: text({ enum: ['weekly', 'biweekly', 'monthly'] }).notNull(),
+    weekdays: text({ mode: 'json' }).$type<number[]>().notNull(),
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date').notNull(),
+  },
+  (t) => [
+    check(
+      'event_recurrences_frequency',
+      sql`${t.frequency} IN ('weekly','biweekly','monthly')`,
+    ),
+    check('event_recurrences_dates', sql`${t.startDate} <= ${t.endDate}`),
+  ],
+);
 export const events = sqliteTable(
   'events',
   {
     id: text().primaryKey().notNull(),
     teamId: teamId(),
+    recurrenceId: text('recurrence_id').references(() => eventRecurrences.id),
     title: text().notNull(),
     eventType: text('event_type').notNull(),
     eventDate: text('event_date').notNull(),
@@ -102,6 +121,11 @@ export const events = sqliteTable(
   (t) => [
     unique('events_team_id').on(t.teamId, t.id),
     index('events_team_date').on(t.teamId, t.eventDate),
+    index('events_team_recurrence_date').on(
+      t.teamId,
+      t.recurrenceId,
+      t.eventDate,
+    ),
     index('events_team_deleted').on(t.teamId, t.deletedAt),
     check(
       'events_date',

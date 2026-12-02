@@ -409,6 +409,134 @@ it('shows an unavailable event and creates a draft with optional fields', async 
   expect(body()).toContain('保存結果を確認できません');
 });
 
+it('requires the recurring inputs and sends the selected interval and weekdays', async () => {
+  const calls = vi.fn();
+  mock((path, init) => {
+    calls(path, init);
+    return denied();
+  });
+  await render(<ManageEvent />);
+  await fill(0, '架空の定例練習');
+  await fill(1, '2026-12-20');
+  expect(body()).not.toContain('繰り返し終了日');
+  await act(async () => {
+    host
+      .querySelector<HTMLInputElement>('input[type=radio][value=monthly]')
+      ?.click();
+  });
+  expect(body()).toContain('第2月曜日');
+  await submit();
+  expect(calls).not.toHaveBeenCalled();
+  expect(body()).toContain('繰り返しの曜日と終了日を確認してください');
+  for (const weekday of ['月曜日', '日曜日']) {
+    await act(async () => {
+      const input = [
+        ...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]'),
+      ].find((checkbox) =>
+        [...(checkbox.labels ?? [])].some(
+          (label) => label.textContent === weekday,
+        ),
+      );
+      expect(input).toBeDefined();
+      input!.click();
+    });
+  }
+  const endDate = textFields().findIndex((input) =>
+    [...(input.labels ?? [])].some((label) =>
+      label.textContent?.includes('繰り返し終了日'),
+    ),
+  );
+  await fill(endDate, '2027-03-31');
+  await submit();
+  expect(calls).toHaveBeenCalledTimes(1);
+  const [[path, options]] = calls.mock.calls;
+  expect(path).toBe('/api/events');
+  expect(options.method).toBe('POST');
+  expect(JSON.parse(options.body)).toMatchObject({
+    eventDate: '2026-12-20',
+    recurrence: {
+      frequency: 'monthly',
+      weekdays: [0, 1],
+      endDate: '2027-03-31',
+    },
+  });
+});
+
+it('sends the loaded edit baseline only for bulk edits and preserves the original roster', async () => {
+  const writes = vi.fn();
+  const editBaseline = 'a'.repeat(64);
+  mock((path, init) => {
+    if (path === '/api/admin/events/e?includeRecurrence=1')
+      return ok({ ...event, recurrenceId: 'fixture-series', editBaseline });
+    if (path.includes('/account/member-choices'))
+      return ok({ members: [{ id: 'm1', name: '架空一' }] });
+    writes(path, init);
+    return denied(409, 'VERSION_CONFLICT');
+  });
+  await render(<ManageEvent id="e" />);
+  expect(
+    host.querySelector<HTMLInputElement>('input[type=radio][value=single]')
+      ?.checked,
+  ).toBe(true);
+  await pick(1, 'grades');
+  expect(body()).toContain('対象条件（カンマ区切り）');
+  await submit();
+  const single = JSON.parse(writes.mock.calls[0][1].body);
+  expect(single.targetType).toBe('grades');
+  expect(single).not.toHaveProperty('editBaseline');
+  expect(single).not.toHaveProperty('recurrenceScope');
+  expect(single).not.toHaveProperty('recurrenceId');
+  await act(async () => {
+    host
+      .querySelector<HTMLInputElement>('input[type=radio][value=following]')!
+      .click();
+  });
+  expect(body()).not.toContain('対象条件（カンマ区切り）');
+  expect(body()).toContain('対象選手は予定ごとに維持されます');
+  await fill(0, '変更後の定例練習');
+  await submit();
+  expect(writes).toHaveBeenCalledTimes(2);
+  const [path, options] = writes.mock.calls[1];
+  expect(path).toBe('/api/events/e');
+  expect(options.method).toBe('PATCH');
+  const payload = JSON.parse(options.body);
+  expect(payload).toMatchObject({
+    title: '変更後の定例練習',
+    targetType: 'members',
+    targetFilter: ['m1'],
+    recurrenceScope: 'following',
+    editBaseline,
+  });
+  expect(payload).not.toHaveProperty('recurrenceId');
+  expect(payload).not.toHaveProperty('recurrence');
+  expect(body()).toContain(
+    '予定を再読み込みしてから、変更をやり直してください',
+  );
+});
+
+it('requires reloading before bulk edits when the edit baseline is missing', async () => {
+  const writes = vi.fn();
+  mock((path, init) => {
+    if (path === '/api/admin/events/e?includeRecurrence=1')
+      return ok({
+        ...event,
+        targetType: 'all',
+        recurrenceId: 'fixture-series',
+      });
+    writes(path, init);
+    return denied();
+  });
+  await render(<ManageEvent id="e" />);
+  await act(async () => {
+    host
+      .querySelector<HTMLInputElement>('input[type=radio][value=all]')!
+      .click();
+  });
+  await submit();
+  expect(writes).not.toHaveBeenCalled();
+  expect(body()).toContain('予定を再読み込みしてからまとめて編集してください');
+});
+
 it('supports member creation, edit cancellation, and corrected CSV readback', async () => {
   let invalid = true;
   mock((path, init) => {

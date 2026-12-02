@@ -57,7 +57,7 @@ const audit = (id: string) =>
     .all()
     .then(({ results }) => results);
 const legacyRows = () =>
-  env.DB.batch(
+  env.DB.batch<Record<string, unknown>>(
     ['events', 'event_participants', 'audit_logs'].map((table) =>
       env.DB.prepare(`SELECT * FROM ${table} ORDER BY rowid`),
     ),
@@ -96,9 +96,12 @@ beforeAll(async () => {
       )
       .bind(await digest(tokens[role]), role, new Date(now).toISOString())
       .run();
-  const before = await legacyRows();
+  const [events, ...before] = await legacyRows();
   await migrate(db, 'after-audit-key');
-  expect(await legacyRows()).toEqual(before);
+  expect(await legacyRows()).toEqual([
+    events.map((row) => ({ ...row, recurrence_id: null })),
+    ...before,
+  ]);
 });
 
 it('upgrades existing D1 and records an idempotent, versioned registration lifecycle', async () => {
