@@ -284,13 +284,23 @@ export async function verifyWorker(target, token, version, fetcher = fetch) {
   const database = settings.bindings?.find(
     (binding) => binding.type === 'd1' && binding.name === 'DB',
   );
+  const limiterBindings = settings.bindings?.filter(
+    (binding) => binding.name === 'API_RATE_LIMITER',
+  );
+  const limiter = limiterBindings?.[0];
+  const { limit, period } = readTrackedConfig().ratelimits[0].simple;
   if (
     subdomain.enabled !== target.workersDev ||
     subdomain.previews_enabled !== false ||
     versions?.length !== 1 ||
     versions[0].version_id !== version ||
     versions[0].percentage !== 100 ||
-    (database?.database_id ?? database?.id) !== target.databaseId
+    (database?.database_id ?? database?.id) !== target.databaseId ||
+    limiterBindings?.length !== 1 ||
+    limiter?.type !== 'ratelimit' ||
+    limiter?.namespace_id !== target.namespace ||
+    limiter?.simple?.limit !== limit ||
+    limiter?.simple?.period !== period
   )
     throw new Error(
       'Deployment readback mismatch. Check the deployed Worker before retrying.',

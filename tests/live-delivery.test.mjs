@@ -152,18 +152,23 @@ test('refuses mismatched DB identity, failed ledger reads, missing or extra migr
   }
 });
 
-test('confirms active Worker version, URL exposure and D1 binding', async () => {
+test('confirms active Worker version, URL exposure, D1 and API rate limit', async () => {
   const { verifyWorker } = await release();
   const target = targets.production;
   const version = '33333333-3333-4333-8333-333333333333';
+  const database = { name: 'DB', type: 'd1', database_id: target.databaseId };
+  const limiter = {
+    name: 'API_RATE_LIMITER',
+    type: 'ratelimit',
+    namespace_id: target.namespace,
+    simple: { limit: 120, period: 60 },
+  };
   const state = {
     subdomain: { enabled: true, previews_enabled: false },
     deployments: {
       deployments: [{ versions: [{ version_id: version, percentage: 100 }] }],
     },
-    settings: {
-      bindings: [{ name: 'DB', type: 'd1', database_id: target.databaseId }],
-    },
+    settings: { bindings: [database, limiter] },
   };
   const fetchFixture = (overrides) => async (url) => {
     const endpoint = String(url).split('/').at(-1);
@@ -188,10 +193,30 @@ test('confirms active Worker version, URL exposure and D1 binding', async () => 
     {
       settings: {
         bindings: [
-          { name: 'DB', type: 'd1', database_id: targets.staging.databaseId },
+          { ...database, database_id: targets.staging.databaseId },
+          limiter,
         ],
       },
     },
+    { settings: { bindings: [database] } },
+    {
+      settings: {
+        bindings: [database, { ...limiter, type: 'plain_text' }],
+      },
+    },
+    {
+      settings: {
+        bindings: [database, limiter, { ...limiter, type: 'plain_text' }],
+      },
+    },
+    ...[
+      { namespace_id: targets.staging.namespace },
+      { simple: undefined },
+      { simple: { ...limiter.simple, limit: 121 } },
+      { simple: { ...limiter.simple, period: 10 } },
+    ].map((wrongLimiter) => ({
+      settings: { bindings: [database, { ...limiter, ...wrongLimiter }] },
+    })),
   ]) {
     await assert.rejects(
       verifyWorker(target, 'fixture-token', version, fetchFixture(override)),
@@ -214,6 +239,10 @@ test('manual release verifies artifact and SHA before environment secrets reach 
   assert.doesNotMatch(build, /secrets\./);
   assert.match(build, /actions: read/);
   assert.match(build, /scripts\/live-delivery\.mjs --verify-environment/);
+  assert.match(
+    build,
+    /RELEASE_TARGET: \$\{\{ inputs\.target \}\}\n\s+run: node scripts\/verify-delivery\.mjs "\$RELEASE_TARGET"/,
+  );
   assert.match(deploy, /artifact-ids:[^\n]*\n\s+merge-multiple: true/);
   assert.match(deploy, /scripts\/live-delivery\.mjs --verify-approval/);
   assert.ok(
