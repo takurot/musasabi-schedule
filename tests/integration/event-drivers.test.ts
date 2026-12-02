@@ -57,7 +57,7 @@ const audit = (id: string) =>
     .all()
     .then(({ results }) => results);
 const legacyRows = () =>
-  env.DB.batch(
+  env.DB.batch<Record<string, unknown>>(
     ['events', 'event_participants', 'audit_logs'].map((table) =>
       env.DB.prepare(`SELECT * FROM ${table} ORDER BY rowid`),
     ),
