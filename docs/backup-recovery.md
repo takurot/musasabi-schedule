@@ -27,7 +27,7 @@
    shasum -a 256 "$PRIVATE_DUMP"
    ```
 
-   ダウンロードしたファイルのバイト数と MD5 を、正常終了した Workflow の非公開実行結果に記録されたバイト数と MD5（16進32桁）と照合します。値が不足するか異なる場合は中断します。SHA-256 はダウンロードしたファイルの識別子として記録します。D1 互換のフル SQL ダンプを使い、R2 の単一 PUT は 5 GiB − 5 MiB、D1 のインポートはファイル 5 GiB、SQL 文 100,000 バイトの上限を確認します。 [R2 の制限](https://developers.cloudflare.com/r2/platform/limits/) · [D1 インポートの制限](https://developers.cloudflare.com/d1/best-practices/import-export-data/)
+   ダウンロードしたファイルのバイト数と MD5 を、正常終了した Workflow の非公開実行結果に記録されたバイト数と MD5（16進32桁）と照合します。Workflow の結果は Free で3日、Paid で既定7日のため、オブジェクトの保存期間中に参照できるよう、日次確認時にバイト数と MD5 を非公開の復旧台帳に保存します。値が不足するか異なる場合は中断します。SHA-256 はダウンロードしたファイルの識別子として記録します。D1 互換のフル SQL ダンプを使い、R2 の単一 PUT は 5 GiB − 5 MiB、D1 のインポートはファイル 5 GiB、SQL 文 100,000 バイトの上限を確認します。 [Workflow の保持期間](https://developers.cloudflare.com/workflows/reference/limits/) · [R2 の制限](https://developers.cloudflare.com/r2/platform/limits/) · [D1 インポートの制限](https://developers.cloudflare.com/d1/best-practices/import-export-data/)
 
 2. リモートへ投入する前に、Python 3.11 以降の標準ライブラリで検証済みの別ファイルを生成します。過去の隔離試験では、未整形のフルダンプが外部キーの依存順で失敗しました。
 
