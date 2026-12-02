@@ -251,6 +251,9 @@ it('ignores obsolete audit responses and retries a failed current search', async
   await fill(0, '有効な検索結果');
   await submit();
   expect(body()).toContain('変更履歴を取得できませんでした');
+  expect(host.querySelector('[role="alert"]')?.classList).toContain(
+    'text-schedule-danger',
+  );
   await act(async () => finishOld(result('古い検索結果')));
   expect(body()).not.toContain('古い検索結果');
   await click('再試行');
@@ -259,7 +262,48 @@ it('ignores obsolete audit responses and retries a failed current search', async
   await fill(2, '2026-02-30');
   await submit();
   expect(body()).toContain('日付の形式・順序を確認してください');
+  expect(host.querySelector('[role="alert"]')?.classList).toContain(
+    'text-schedule-danger',
+  );
   expect(reads).toBe(3);
+});
+
+it('shows and filters report and driver audit targets', async () => {
+  const common = {
+    operatorName: '架空担当',
+    loginId: null,
+    action: 'update',
+    createdAt: '2026-12-05T15:00:00.000Z',
+  };
+  const calls: URLSearchParams[] = [];
+  mock((path) => {
+    calls.push(new URL(path, 'https://schedule.test').searchParams);
+    return ok({
+      entries: [
+        { ...common, id: 'a', entityType: 'report', entityId: '2026-12' },
+        {
+          ...common,
+          id: 'b',
+          entityType: 'event_driver',
+          entityId: 'driver-1',
+        },
+      ],
+      nextCursor: null,
+    });
+  });
+  await render(<AuditLogs />);
+  expect(body()).toContain('帳票 · 2026-12');
+  expect(body()).toContain('配車担当 · driver-1');
+  for (const [kind, entityId] of [
+    ['report', '2026-12'],
+    ['event_driver', 'driver-1'],
+  ]) {
+    await pick(0, kind);
+    await fill(1, entityId);
+    await submit();
+    expect(calls.at(-1)?.get('entityType')).toBe(kind);
+    expect(calls.at(-1)?.get('entityId')).toBe(entityId);
+  }
 });
 
 it('shows failed team settings reads separately', async () => {
