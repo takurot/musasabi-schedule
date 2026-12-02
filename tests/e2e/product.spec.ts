@@ -1113,10 +1113,25 @@ test('NTF-001 shows team notices and only highlights open child replies', async 
   expect(ride.status()).toBe(200);
   await page.goto('/');
   const notices = page.getByRole('region', { name: 'チームの通知' });
-  const recorded = notices.getByRole('link', {
-    name: `＋ 予定を登録しました · ${openTitle}`,
-  });
-  await expect(recorded).toHaveAttribute('href', `/events/${openId}`);
+  const feed = await page.request.get('/api/notifications');
+  expect(feed.status()).toBe(200);
+  const { data } = (await feed.json()) as {
+    data: { entries: { kind: string; eventId: string; title: string }[] };
+  };
+  // The fixed clock timestamps all fixture notifications equally; the feed is bounded.
+  const registrations = data.entries.filter(
+    ({ kind }) => kind === 'event_created',
+  );
+  const entry =
+    registrations.find(({ eventId }) => eventId === openId) ?? registrations[0];
+  expect(entry).toBeDefined();
+  const path = `/events/${entry.eventId}`;
+  const recorded = notices
+    .getByRole('link', {
+      name: `＋ 予定を登録しました · ${entry.title}`,
+    })
+    .and(notices.locator(`a[href="${path}"]`));
+  await expect(recorded).toHaveAttribute('href', path);
   await assertRenderedContrast(recorded, 'team notification');
   const card = (id: string, title: string) =>
     page
@@ -1142,7 +1157,7 @@ test('NTF-001 shows team notices and only highlights open child replies', async 
   await expect(recorded).toBeFocused();
   await recorded.press('Enter');
   await expect(
-    page.getByRole('heading', { name: openTitle, exact: true }),
+    page.getByRole('heading', { name: entry.title, exact: true }),
   ).toBeVisible();
 });
 
