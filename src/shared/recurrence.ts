@@ -19,7 +19,10 @@ export function shiftDate(date: string, deltaDays: number) {
 export function shiftDeadline(deadline: string, deltaDays: number) {
   const shifted = new Date(Date.parse(deadline) + deltaDays * day);
   const year = shifted.getUTCFullYear();
-  return year > 0 && year <= 9999 ? shifted.toISOString() : null;
+  if (!(year > 0 && year <= 9999)) return null;
+
+  const extraPrecision = /\.\d{3}(\d+)Z$/.exec(deadline)?.[1] ?? '';
+  return `${shifted.toISOString().slice(0, -1)}${extraPrecision}Z`;
 }
 
 export function occurrenceDates(startDate: string, rule: Rule) {

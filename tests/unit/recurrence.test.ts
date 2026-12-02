@@ -125,6 +125,9 @@ describe('event recurrence calendar', () => {
     expect(shiftDeadline('2026-12-04T18:00:00Z', 2)).toBe(
       '2026-12-06T18:00:00.000Z',
     );
+    expect(shiftDeadline('2026-12-04T18:00:00.123456Z', 2)).toBe(
+      '2026-12-06T18:00:00.123456Z',
+    );
     expect(shiftDeadline('9999-12-31T00:00:00Z', 1)).toBeNull();
   });
 });
