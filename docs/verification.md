@@ -166,11 +166,13 @@ Redは整形の7件の期待差分と初回Chromiumでのコピー操作未実�
 
 [ローカルD1](../tests/integration/audit-list.test.ts) で既存 `{ entries }`、公開列、no-store、匿名401・一般403、検索と続きの認証チーム境界、回答の複合ID、JST日付境界、同時刻ログと途中追加、不正な条件とカーソル、監査ログが読み取りで変化しないことを確認する。[UI単体](../tests/unit/product-ui.test.tsx) は旧応答の破棄・取得失敗時の再試行、[Chromium](../tests/e2e/product.spec.ts) は実ローカル設定変更から履歴を作り、絞り込み・空結果・前後ページ・リセット・キーボードと明暗コントラスト・一般直URL拒否を確認する。`BASIC-CORE` のATT-008とLINE共有も維持する。リモートや実データでは実行しない。
 
+対象種別の絞り込みで、#46 の月間CSVレポートと #47 の運転手操作を対象IDと組み合わせて検索できることを確認する。TC-026 は架空の兄弟2名を設定し、30名の回答一覧で両名が先頭に出ること、再読込後も並び順を保持すること、絞り込みを有効にすると両名だけが表示されることを確認する。
+
 ```sh
 npm test -- --project d1 tests/integration/audit-list.test.ts tests/integration/answer-audit.test.ts tests/integration/member-management.test.ts
 npm test -- --project unit tests/unit/product-ui.test.tsx
 npm run test:coverage
 npm run build
-npm run test:e2e -- tests/e2e/product.spec.ts --grep 'SCR-011|BASIC-CORE' --workers=1
+npm run test:e2e -- tests/e2e/product.spec.ts --grep 'SCR-011|BASIC-CORE|TC-026' --workers=1
 npm run test:e2e -- --workers=1
 ```

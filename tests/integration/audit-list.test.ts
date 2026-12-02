@@ -192,3 +192,37 @@ it('rejects invalid query and a cursor from another condition or team', async ()
     expect((await list(query(values), 'admin')).status).toBe(400);
   }
 });
+
+it.each([
+  ['report', '2026-12', '2026-11'],
+  ['event_driver', 'driver-fixture', 'another-driver'],
+])(
+  'filters %s by the exact target and the authenticated team',
+  async (kind, id, otherId) => {
+    const before = await count();
+    await env.DB.batch(
+      [
+        [`${kind}-matched`, 'team-a', 'admin', id],
+        [`${kind}-other-id`, 'team-a', 'admin', otherId],
+        [`${kind}-other-team`, 'team-b', 'other', id],
+      ].map(([logId, team, login, entityId]) =>
+        env.DB.prepare(
+          `INSERT INTO audit_logs (id,team_id,login_id,action,entity_type,entity_id,created_at)
+         VALUES (?,?,?,'update',?,?,'2026-12-05T15:00:00.000Z')`,
+        ).bind(logId, team, login, kind, entityId),
+      ),
+    );
+    const filters = { entityType: kind, entityId: id, limit: '2' };
+    expect((await page(filters)).entries.map(({ id }) => id)).toEqual([
+      `${kind}-matched`,
+    ]);
+    expect((await page(filters, 'other')).entries.map(({ id }) => id)).toEqual([
+      `${kind}-other-team`,
+    ]);
+    expect(
+      (await list(query({ ...filters, entityId: 'invalid id' }), 'admin'))
+        .status,
+    ).toBe(400);
+    expect(await count()).toBe(Number(before) + 3);
+  },
+);
