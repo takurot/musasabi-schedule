@@ -120,7 +120,7 @@ it('verifies only the exact account-scoped D1 UUID and name with credentials', a
   await expect(verifyBackupSource(source, fetcher)).resolves.toBeUndefined();
   expect(fetcher).toHaveBeenCalledWith(
     endpoint,
-    expect.objectContaining({ redirect: 'error' }),
+    expect.objectContaining({ redirect: 'manual' }),
   );
   expect(
     new Headers(fetcher.mock.calls[0][1]?.headers).get('Authorization'),
@@ -129,6 +129,16 @@ it('verifies only the exact account-scoped D1 UUID and name with credentials', a
     data({ uuid: source.databaseId, name: 'wrong-database' }),
   );
   await expect(verifyBackupSource(source, wrong)).rejects.toThrow('identity');
+  const redirected = transport(
+    new Response(null, {
+      status: 302,
+      headers: { Location: 'https://must-not-fetch.invalid/' },
+    }),
+  );
+  await expect(verifyBackupSource(source, redirected)).rejects.toThrow(
+    'HTTP 302',
+  );
+  expect(redirected).toHaveBeenCalledOnce();
 });
 
 it('starts and polls the documented D1 contract with one unchanged bookmark', async () => {
@@ -150,7 +160,7 @@ it('starts and polls the documented D1 contract with one unchanged bookmark', as
   expect(fetcher.mock.calls).toHaveLength(3);
   for (const [url, init] of fetcher.mock.calls) {
     expect(url).toBe(endpoint + '/export');
-    expect(init).toMatchObject({ method: 'POST', redirect: 'error' });
+    expect(init).toMatchObject({ method: 'POST', redirect: 'manual' });
     expect(new Headers(init?.headers).get('Authorization')).toBe(
       'Bearer ' + source.token,
     );
@@ -176,7 +186,7 @@ it('streams a completed nested export to private conditional R2 and confirms exa
   expect(fetcher.mock.calls[1][0].toString()).toBe(signedUrl);
   expect(fetcher.mock.calls[1][1]).toMatchObject({
     method: 'GET',
-    redirect: 'error',
+    redirect: 'manual',
   });
   const headers = new Headers(fetcher.mock.calls[1][1]?.headers);
   expect(headers.get('Authorization')).toBeNull();

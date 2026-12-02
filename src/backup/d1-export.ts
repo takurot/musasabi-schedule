@@ -73,7 +73,8 @@ async function d1Result(
       method: body === undefined ? 'GET' : 'POST',
       headers,
       body,
-      redirect: 'error',
+      // The fixed Workerd compatibility date supports manual redirect handling.
+      redirect: 'manual',
       signal: AbortSignal.timeout(apiTimeoutMs),
     });
   } catch {
@@ -184,7 +185,7 @@ async function downloadArchive(url: string, fetcher: typeof fetch) {
     response = await fetcher(url, {
       method: 'GET',
       headers: { 'Accept-Encoding': 'identity' },
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(downloadTimeoutMs),
     });
   } catch {
