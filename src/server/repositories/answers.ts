@@ -11,10 +11,12 @@ const columns = (prefix = '') =>
   `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${prefix}attendance,${prefix}carpool,${prefix}lunch_type AS lunchType,${prefix}version,${prefix}updated_at AS updatedAt`;
 const source = `FROM event_participants p JOIN events e ON e.team_id=p.team_id AND e.id=p.event_id
   WHERE p.team_id=? AND p.event_id=? AND p.member_id=? AND p.excluded_at IS NULL AND e.deleted_at IS NULL`;
+const lunchOffered = `(?=0 OR ?=p.lunch_type OR coalesce((SELECT m.enabled FROM event_lunch_menus m
+  WHERE m.team_id=e.team_id AND m.event_id=e.id AND m.menu_number=?),1)=1)`;
 
 type Denial = 'DEADLINE_EXCEEDED' | 'EVENT_CLOSED';
 type Pending = ConfirmedAnswer & { carpoolEnabled: 0 | 1; lunchEnabled: 0 | 1 };
-type Decision = Pending & { denial: Denial | null };
+type Decision = Pending & { denial: Denial | null; lunchOffered: 0 | 1 };
 
 async function currentAnswer(
   db: D1Database,
@@ -62,9 +64,9 @@ export async function saveAnswer(
     db
       .prepare(
         `SELECT ${columns('p.')},e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
-      ${answerDenial('?', '?')} AS denial ${source}`,
+      ${answerDenial('?', '?')} AS denial, ${lunchOffered} AS lunchOffered ${source}`,
       )
-      .bind(principal.role, now, ...target),
+      .bind(principal.role, now, lunchType, lunchType, lunchType, ...target),
     db
       .prepare(
         `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
@@ -73,7 +75,7 @@ export async function saveAnswer(
        json_object('attendance',?,'carpool',?,'lunchType',?,'version',p.version+1),?
       ${source} AND ${currentSession} AND (${answerDenial('?', '?')}) IS NULL
       AND p.version=? AND p.version<? AND p.version=? AND ? IS NOT NULL
-      AND (e.carpool_enabled=1 OR ?='unanswered') AND (e.lunch_enabled=1 OR ?=0)`,
+      AND (e.carpool_enabled=1 OR ?='unanswered') AND (e.lunch_enabled=1 OR ?=0) AND ${lunchOffered}`,
       )
       .bind(
         id,
@@ -92,6 +94,9 @@ export async function saveAnswer(
         before?.version ?? null,
         attendance,
         carpool,
+        lunchType,
+        lunchType,
+        lunchType,
         lunchType,
       ),
     db
@@ -136,7 +141,8 @@ export async function saveAnswer(
     !values ||
     latest.version === Number.MAX_SAFE_INTEGER ||
     (!latest.carpoolEnabled && carpool !== 'unanswered') ||
-    (!latest.lunchEnabled && lunchType !== 0)
+    (!latest.lunchEnabled && lunchType !== 0) ||
+    !latest.lunchOffered
   )
     return { code: 'VALIDATION_ERROR' } as const;
   throw new Error('Guarded answer write did not commit');

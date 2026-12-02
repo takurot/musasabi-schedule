@@ -50,6 +50,13 @@
       "when": 1796189767382,
       "tag": "0006_event_recurrences",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796191298054,
+      "tag": "0007_lunch_menu_snapshots",
+      "breakpoints": true
     }
   ]
 }

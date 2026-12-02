@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Card } from '@astryxdesign/core/Card';
 import { Layout, LayoutContent, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -19,6 +20,7 @@ import { useResource } from '../hooks/useResource';
 import { preferredRows, readDevice } from '../hooks/device-settings';
 import { formatLineShare } from '../lib/line-share';
 import { eventKindLabels } from './Dashboard';
+import type { LunchMenu } from '../../shared/lunch-menu';
 
 const notFound = (error: unknown) =>
   error instanceof Rejected && error.code === 'NOT_FOUND';
@@ -30,6 +32,37 @@ const load = async (id: string) => {
   ]);
   return { event, rows: answers.participants, summary };
 };
+const loadMenus = (id: string) =>
+  id ? api.eventLunchMenus(id) : Promise.resolve(null);
+
+function MenuDetails({ menus }: { menus: LunchMenu[] }) {
+  return (
+    <ul className="grid gap-2">
+      {menus.map((menu) => (
+        <li key={menu.menuNumber}>
+          <VStack gap={1}>
+            <Text>{menu.name ?? `種類 ${menu.menuNumber}`}</Text>
+            {menu.priceYen !== null && (
+              <Text>{menu.priceYen.toLocaleString('ja-JP')} 円</Text>
+            )}
+            {!menu.enabled && (
+              <Text className="text-schedule-warning">⦸ 注文停止</Text>
+            )}
+            {menu.description && <Text>{menu.description}</Text>}
+            {menu.imageUrl && (
+              <img
+                src={menu.imageUrl}
+                alt={`${menu.name ?? `種類 ${menu.menuNumber}`}の弁当`}
+                loading="lazy"
+                className="w-full max-w-sm rounded-lg"
+              />
+            )}
+          </VStack>
+        </li>
+      ))}
+    </ul>
+  );
+}
 function useOnline() {
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
@@ -69,6 +102,26 @@ function Editor({
   const generation = useRef(0);
   const [filters, setFilters] = useState(initialFilters);
   const online = useOnline();
+  const menuResource = useResource(
+    event.lunchEnabled && !summaryOnly ? event.id : '',
+    loadMenus,
+  );
+  const [refreshedMenus, setRefreshedMenus] =
+    useState<Awaited<ReturnType<typeof api.eventLunchMenus>>>();
+  const [menuConfirmation, setMenuConfirmation] = useState(false);
+  const [menuRefresh, setMenuRefresh] = useState<
+    'saving' | 'failed' | 'saved'
+  >();
+  const eventMenus = refreshedMenus ?? menuResource.data;
+  const menuDetails =
+    eventMenus?.menus.filter(
+      (menu) =>
+        menu.name ||
+        menu.priceYen !== null ||
+        menu.description ||
+        menu.imageUrl ||
+        !menu.enabled,
+    ) ?? [];
   async function refreshSummary() {
     const request = ++generation.current;
     setFreshness('loading');
@@ -207,6 +260,73 @@ function Editor({
       {manageDrivers && event.carpoolEnabled && (
         <EventDrivers eventId={event.id} online={online} />
       )}
+      {event.lunchEnabled &&
+        !summaryOnly &&
+        (menuDetails.length > 0 ||
+          eventMenus?.refreshAllowed ||
+          menuResource.failed) && (
+          <Card>
+            <VStack gap={2}>
+              <Heading level={2}>弁当メニュー</Heading>
+              {menuDetails.length > 0 && <MenuDetails menus={menuDetails} />}
+              {menuResource.failed && (
+                <>
+                  <p role="alert" className="text-schedule-danger">
+                    ⚠ 弁当メニューを取得できませんでした
+                  </p>
+                  <Button
+                    label="弁当メニューを再読み込み"
+                    onClick={menuResource.retry}
+                    isDisabled={!online}
+                  />
+                </>
+              )}
+              {!!eventMenus?.refreshAllowed && (
+                <Button
+                  label="弁当メニューを再取得"
+                  onClick={() => setMenuConfirmation(true)}
+                  isDisabled={
+                    !online || menuRefresh === 'saving' || hasUnconfirmedChange
+                  }
+                />
+              )}
+              {menuRefresh === 'saved' && (
+                <p role="status" className="text-schedule-success">
+                  ✓ 弁当メニューを更新しました
+                </p>
+              )}
+              {menuRefresh === 'failed' && (
+                <p role="alert" className="text-schedule-danger">
+                  ⚠ 弁当メニューを更新できませんでした
+                </p>
+              )}
+              {menuConfirmation && (
+                <AlertDialog
+                  isOpen
+                  onOpenChange={setMenuConfirmation}
+                  title="最新の弁当メニューを反映しますか？"
+                  description="回答と注文数は保持します。名称や価格は最新の設定に更新され、集計金額が変わることがあります。"
+                  actionLabel="反映する"
+                  cancelLabel="取り消す"
+                  onAction={async () => {
+                    setMenuConfirmation(false);
+                    if (!online) return;
+                    setMenuRefresh('saving');
+                    try {
+                      setRefreshedMenus(
+                        await api.refreshEventLunchMenus(event.id),
+                      );
+                      setMenuRefresh('saved');
+                      void refreshSummary();
+                    } catch {
+                      setMenuRefresh('failed');
+                    }
+                  }}
+                />
+              )}
+            </VStack>
+          </Card>
+        )}
       <Summary
         data={summary}
         rows={confirmed}
@@ -270,6 +390,7 @@ function Editor({
                     key={memberId}
                     queue={queue}
                     event={event}
+                    menus={eventMenus?.menus}
                     online={online}
                     reload={() => recover(memberId, queue)}
                   />

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { lunchMenuNumber } from './lunch-menu';
 
 export const attendance = z.enum(['unanswered', 'present', 'absent']);
 export const carpool = z.enum(['unanswered', 'required', 'not_required']);
@@ -110,7 +111,25 @@ export const summary = z.object({
     .object({ required: z.int(), notRequired: z.int(), unanswered: z.int() })
     .nullable(),
   lunch: z
-    .object({ total: z.int(), byType: z.array(z.int()).length(5) })
+    .object({
+      total: z.int(),
+      byType: z.array(z.int()).length(5),
+      pricing: z
+        .object({
+          menus: z
+            .array(
+              z.object({
+                menuNumber: lunchMenuNumber,
+                name: z.string().nullable(),
+                priceYen: z.int().nonnegative().nullable(),
+                subtotalYen: z.int().nonnegative().nullable(),
+              }),
+            )
+            .length(5),
+          totalYen: z.int().nonnegative().nullable(),
+        })
+        .optional(),
+    })
     .nullable(),
 });
 export type Summary = z.infer<typeof summary>;

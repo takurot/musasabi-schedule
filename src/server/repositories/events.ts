@@ -5,6 +5,7 @@ import type {
   Summary,
 } from '../../shared/schemas';
 import { eventStatus } from '../../shared/jst';
+import { lunchMenuNumbers } from '../../shared/lunch-menu';
 import { answerDenial, eventEnd } from '../security/answer-policy';
 import type { Role } from '../security/session';
 
@@ -124,7 +125,9 @@ export async function getSummary(
 ): Promise<Summary | null> {
   const row = await db
     .prepare(
-      `SELECT e.id AS eventId,e.event_date AS eventDate,e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,${summaryFields}
+      `SELECT e.id AS eventId,e.event_date AS eventDate,e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,${summaryFields},
+        (SELECT json_group_array(json_object('menuNumber',m.menu_number,'name',m.name,'priceYen',m.price_yen))
+         FROM event_lunch_menus m WHERE m.team_id=e.team_id AND m.event_id=e.id) AS menuPrices
     FROM events e LEFT JOIN event_participants p ON ${visibleParticipants} WHERE ${visible} AND e.id=? GROUP BY e.id`,
     )
     .bind(team, id)
@@ -145,10 +148,28 @@ export async function getSummary(
       lunch3: number;
       lunch4: number;
       lunch5: number;
+      menuPrices: string;
     }>();
   if (!row) return null;
   const { eventId, eventDate, total, present, absent, unanswered } = row;
   const byType = [row.lunch1, row.lunch2, row.lunch3, row.lunch4, row.lunch5];
+  const prices = JSON.parse(row.menuPrices) as {
+    menuNumber: number;
+    name: string | null;
+    priceYen: number | null;
+  }[];
+  const menus = lunchMenuNumbers.map((menuNumber, index) => {
+    const menu = prices.find((item) => item.menuNumber === menuNumber);
+    const priceYen = menu?.priceYen ?? null;
+    const count = byType[index];
+    return {
+      menuNumber,
+      name: menu?.name ?? null,
+      priceYen,
+      subtotalYen:
+        count === 0 ? 0 : priceYen === null ? null : count * priceYen,
+    };
+  });
   return {
     eventId,
     eventDate,
@@ -166,7 +187,19 @@ export async function getSummary(
         }
       : null,
     lunch: row.lunchEnabled
-      ? { byType, total: byType.reduce((sum, n) => sum + n, 0) }
+      ? {
+          byType,
+          total: byType.reduce((sum, n) => sum + n, 0),
+          pricing: {
+            menus,
+            totalYen: menus.some(({ subtotalYen }) => subtotalYen === null)
+              ? null
+              : menus.reduce(
+                  (sum, { subtotalYen }) => sum + (subtotalYen ?? 0),
+                  0,
+                ),
+          },
+        }
       : null,
   };
 }

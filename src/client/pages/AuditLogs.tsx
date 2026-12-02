@@ -25,6 +25,7 @@ const labels = {
   member: '選手',
   team_settings: 'チーム設定',
   team_login: '共有ログイン',
+  lunch_menu: '弁当メニュー',
 };
 const jst = new Intl.DateTimeFormat('ja-JP', {
   timeZone: 'Asia/Tokyo',

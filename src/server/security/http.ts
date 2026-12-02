@@ -7,6 +7,7 @@ export type AppEnv = {
     DB: D1Database;
     API_RATE_LIMITER?: RateLimit;
     ASSETS?: Pick<Fetcher, 'fetch'>;
+    LUNCH_IMAGES?: R2Bucket;
   };
   Variables: { principal: Principal };
 };

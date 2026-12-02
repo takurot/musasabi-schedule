@@ -240,6 +240,10 @@ export const lunchMenus = sqliteTable(
     teamId: teamId(),
     menuNumber: integer('menu_number').notNull(),
     name: text(),
+    priceYen: integer('price_yen'),
+    description: text(),
+    imageKey: text('image_key'),
+    enabled: integer({ mode: 'boolean' }).notNull().default(true),
   },
   (t) => [
     primaryKey({ columns: [t.teamId, t.menuNumber] }),
@@ -256,6 +260,10 @@ export const eventLunchMenus = sqliteTable(
     eventId: text('event_id').notNull(),
     menuNumber: integer('menu_number').notNull(),
     name: text(),
+    priceYen: integer('price_yen'),
+    description: text(),
+    imageKey: text('image_key'),
+    enabled: integer({ mode: 'boolean' }).notNull().default(true),
   },
   (t) => [
     primaryKey({ columns: [t.eventId, t.menuNumber] }),

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
 import { readMode, rememberMode } from '../../src/client/pages/Settings';
 import type { EventDetail, Participant } from '../../src/shared/schemas';
+import { lunchMenuNumbers } from '../../src/shared/lunch-menu';
 
 const row: Participant = {
   memberId: 'm',
@@ -57,10 +58,26 @@ const settle = async () => {
 const mount = async (path: string) => {
   history.replaceState(null, '', path);
   const fetcher = globalThis.fetch;
-  vi.stubGlobal('fetch', (input: RequestInfo | URL, options?: RequestInit) =>
-    input === '/api/me'
-      ? Promise.resolve(ok({ teamId: 'fixture-team', role: 'admin' }))
-      : fetcher(input, options),
+  vi.stubGlobal(
+    'fetch',
+    async (input: RequestInfo | URL, options?: RequestInit) => {
+      if (input === '/api/me')
+        return ok({ teamId: 'fixture-team', role: 'admin' });
+      if (input === '/api/events/e/lunch-menus') {
+        return ok({
+          menus: lunchMenuNumbers.map((menuNumber) => ({
+            menuNumber,
+            name: null,
+            priceYen: null,
+            description: null,
+            enabled: true,
+            imageUrl: null,
+          })),
+          refreshAllowed: false,
+        });
+      }
+      return fetcher(input, options);
+    },
   );
   await act(async () => {
     root.render(<App />);

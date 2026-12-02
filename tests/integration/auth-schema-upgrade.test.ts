@@ -98,17 +98,30 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
       display_order: null,
     })),
   );
-  const [events, ...restAfterEvents] = rest;
-  const [beforeEvents, ...beforeRestAfterEvents] = beforeRest;
+  const [events, participantRows, menus, eventMenus, schema] = rest;
+  const [
+    beforeEvents,
+    beforeParticipants,
+    beforeMenus,
+    beforeEventMenus,
+    beforeSchema,
+  ] = beforeRest;
   expect(events).toEqual(
     beforeEvents.map((row) => ({ ...row, recurrence_id: null })),
   );
-  expect(restAfterEvents.slice(0, -1)).toEqual(
-    beforeRestAfterEvents.slice(0, -1),
-  );
+  expect(participantRows).toEqual(beforeParticipants);
+  const withMenuDefaults = (row: Record<string, unknown>) => ({
+    ...row,
+    price_yen: null,
+    description: null,
+    image_key: null,
+    enabled: 1,
+  });
+  expect(menus).toEqual(beforeMenus.map(withMenuDefaults));
+  expect(eventMenus).toEqual(beforeEventMenus.map(withMenuDefaults));
   const unchangedSchema = (rows: Record<string, unknown>[]) =>
     rows.filter((row) => row.name !== 'members');
-  const afterSchema = unchangedSchema(rest.at(-1)!);
+  const afterSchema = unchangedSchema(schema);
   expect(afterSchema).toContainEqual(
     expect.objectContaining({
       type: 'index',
@@ -118,15 +131,20 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
   const eventSchema = afterSchema.find((row) => row.name === 'events');
   const addedColumn = ', `recurrence_id` text REFERENCES event_recurrences(id)';
   expect(eventSchema?.sql).toContain(addedColumn);
-  expect(
-    afterSchema
-      .filter((row) => row.name !== 'events_team_recurrence_date')
-      .map((row) =>
-        row.name === 'events'
-          ? { ...row, sql: String(row.sql).replace(addedColumn, '') }
-          : row,
-      ),
-  ).toEqual(unchangedSchema(beforeRest.at(-1)!));
+  const menuColumns =
+    ', `price_yen` integer, `description` text, `image_key` text, `enabled` integer DEFAULT true NOT NULL';
+  const normalizedSchema = afterSchema
+    .filter((row) => row.name !== 'events_team_recurrence_date')
+    .map((row) => {
+      if (row.name === 'events')
+        return { ...row, sql: String(row.sql).replace(addedColumn, '') };
+      if (row.name === 'lunch_menus' || row.name === 'event_lunch_menus') {
+        expect(row.sql).toContain(menuColumns);
+        return { ...row, sql: String(row.sql).replace(menuColumns, '') };
+      }
+      return row;
+    });
+  expect(normalizedSchema).toEqual(unchangedSchema(beforeSchema));
   expect(await db.prepare('PRAGMA foreign_key_check').all()).toMatchObject({
     results: [],
   });

@@ -18,12 +18,14 @@ const fields = [
   'accountId',
   'database',
   'databaseId',
+  'lunchImagesBucket',
   'namespace',
   'worker',
   'workersDev',
 ];
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const resourceName = /^musasabi-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const fixtureBucket = /^musasabi-lunch-images-(?:local|e2e|fixture-.+)$/;
 const exactKeys = (value, keys) =>
   value !== null &&
   typeof value === 'object' &&
@@ -165,13 +167,14 @@ export function selectTarget(environment, json) {
       !uuid.test(target.databaseId) ||
       target.databaseId.startsWith('00000000-') ||
       !/^[1-9]\d*$/.test(target.namespace) ||
-      ![target.worker, target.database].every(
+      ![target.worker, target.database, target.lunchImagesBucket].every(
         (name) =>
           typeof name === 'string' &&
           name.length <= 63 &&
           resourceName.test(name),
       ) ||
       target.database === 'musasabi-local' ||
+      fixtureBucket.test(target.lunchImagesBucket) ||
       target.workersDev !== (key === 'production')
     )
       throw new DeliveryError('Invalid release target fields.');
@@ -209,6 +212,9 @@ export function makeLiveConfig(target, artifact) {
         database_id: target.databaseId,
         migrations_dir: join(artifact, 'migrations'),
       },
+    ],
+    r2_buckets: [
+      { binding: 'LUNCH_IMAGES', bucket_name: target.lunchImagesBucket },
     ],
     ratelimits: [
       {
@@ -273,6 +279,31 @@ export async function verifyDatabase(
   }
 }
 
+export async function verifyLunchImagesBucket(target, token, fetcher = fetch) {
+  const path = `r2/buckets/${target.lunchImagesBucket}`;
+  try {
+    const [bucket, managed, custom] = await Promise.all(
+      ['', '/domains/managed', '/domains/custom'].map((suffix) =>
+        api(target, token, `${path}${suffix}`, fetcher),
+      ),
+    );
+    if (
+      bucket?.name === target.lunchImagesBucket &&
+      (bucket.jurisdiction === undefined ||
+        bucket.jurisdiction === 'default') &&
+      managed?.enabled === false &&
+      Array.isArray(custom?.domains) &&
+      custom.domains.length === 0
+    )
+      return;
+  } catch {
+    // Report a safe, resource-specific error without Cloudflare response data.
+  }
+  throw new DeliveryError(
+    'R2 identity or private domains did not match the release.',
+  );
+}
+
 export async function verifyWorker(target, token, version, fetcher = fetch) {
   const path = `workers/scripts/${target.worker}`;
   const [subdomain, deployed, settings] = await Promise.all(
@@ -288,6 +319,11 @@ export async function verifyWorker(target, token, version, fetcher = fetch) {
     (binding) => binding.name === 'API_RATE_LIMITER',
   );
   const limiter = limiterBindings?.[0];
+  const r2Bindings = settings.bindings?.filter(
+    (binding) =>
+      binding.name === 'LUNCH_IMAGES' || binding.type === 'r2_bucket',
+  );
+  const bucket = r2Bindings?.[0];
   const { limit, period } = readTrackedConfig().ratelimits[0].simple;
   if (
     subdomain.enabled !== target.workersDev ||
@@ -300,7 +336,12 @@ export async function verifyWorker(target, token, version, fetcher = fetch) {
     limiter?.type !== 'ratelimit' ||
     limiter?.namespace_id !== target.namespace ||
     limiter?.simple?.limit !== limit ||
-    limiter?.simple?.period !== period
+    limiter?.simple?.period !== period ||
+    r2Bindings?.length !== 1 ||
+    bucket?.name !== 'LUNCH_IMAGES' ||
+    bucket?.type !== 'r2_bucket' ||
+    bucket?.bucket_name !== target.lunchImagesBucket ||
+    (bucket.jurisdiction !== undefined && bucket.jurisdiction !== 'default')
   )
     throw new Error(
       'Deployment readback mismatch. Check the deployed Worker before retrying.',
@@ -336,6 +377,7 @@ async function deploy([environment, artifact, ...extra]) {
     .filter((name) => name.endsWith('.sql'))
     .sort();
   await verifyDatabase(target, token, migrations);
+  await verifyLunchImagesBucket(target, token);
 
   const workspace = mkdtempSync(join(tmpdir(), 'musasabi-live-'));
   let version;
@@ -385,6 +427,7 @@ async function deploy([environment, artifact, ...extra]) {
   }
   try {
     await verifyWorker(target, token, version);
+    await verifyLunchImagesBucket(target, token);
   } catch {
     throw new DeliveryError(
       'Deployment readback did not pass. Check the Worker status before retrying.',

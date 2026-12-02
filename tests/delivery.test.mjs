@@ -92,6 +92,20 @@ test('validates distinct synthetic environments and produces no public route', a
     assert.ok(!('vars' in config));
   }
   assert.notEqual(stage.name, prod.name);
+  assert.deepEqual(tracked.r2_buckets, [
+    { binding: 'LUNCH_IMAGES', bucket_name: 'musasabi-lunch-images-local' },
+  ]);
+  for (const [environment, config] of Object.entries({
+    staging: stage,
+    production: prod,
+  })) {
+    assert.deepEqual(config.r2_buckets, [
+      {
+        binding: 'LUNCH_IMAGES',
+        bucket_name: `musasabi-lunch-images-fixture-${environment}`,
+      },
+    ]);
+  }
   assert.notEqual(
     stage.d1_databases[0].database_id,
     prod.d1_databases[0].database_id,
@@ -127,6 +141,12 @@ test('fails closed on wrong target, swapped records, next-best fallback or extra
     },
     (input) => {
       input.production.namespace = input.staging.namespace;
+    },
+    (input) => {
+      input.production.lunchImagesBucket = input.staging.lunchImagesBucket;
+    },
+    (input) => {
+      input.production.lunchImagesBucket = 'musasabi-lunch-images-local';
     },
     (input) => {
       input.production.routes = ['*.example.invalid'];
@@ -167,6 +187,12 @@ test('rejects drift in the tracked runtime config rather than validating the fix
     },
     (x) => {
       x.d1_databases[0].remote = true;
+    },
+    (x) => {
+      x.r2_buckets[0].remote = true;
+    },
+    (x) => {
+      x.r2_buckets[0].binding = 'WRONG_BUCKET';
     },
     (x) => {
       x.ratelimits[0].name = 'WRONG_LIMITER';

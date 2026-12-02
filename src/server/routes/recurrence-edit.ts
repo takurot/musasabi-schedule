@@ -8,6 +8,7 @@ import {
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
 import { rowJSON } from './event-management';
+import { initializeLunchSnapshots } from './event-lunch-menus';
 
 const targetIds = `(SELECT json_group_array(member_id) FROM (SELECT member_id FROM event_participants p
   WHERE p.team_id=e.team_id AND p.event_id=e.id AND p.excluded_at IS NULL ORDER BY member_id))`;
@@ -214,6 +215,15 @@ export async function editRecurrence(
         `SELECT CASE WHEN changes()!=? AND ${marker} THEN json('invalid') END`,
       )
       .bind(rows.length, audit.auditId),
+    ...(fields.includes('lunchEnabled') && changes.lunchEnabled
+      ? [
+          initializeLunchSnapshots(
+            db,
+            patches.map(({ auditId }) => auditId),
+            now,
+          ),
+        ]
+      : []),
     db
       .prepare(
         `UPDATE audit_logs SET after_json=(SELECT CASE WHEN audit_logs.id=? AND ? IS NOT NULL

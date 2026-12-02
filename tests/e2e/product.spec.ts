@@ -913,3 +913,105 @@ test('TC-035 creates a weekly series and edits following events without losing a
     ]),
   );
 });
+
+test('TC-030 keeps the event lunch price and image until an explicit refresh', async ({
+  page,
+}, info) => {
+  const menuName = `架空の弁当 ${info.project.name}`;
+  await page.emulateMedia({
+    colorScheme: info.project.name === 'mobile' ? 'dark' : 'light',
+  });
+  await login(page);
+  const editMenu = async () => {
+    await page.goto('/admin/settings');
+    await page.getByRole('link', { name: '弁当メニュー管理' }).click();
+    await page.getByRole('button', { name: 'メニュー5を編集' }).click();
+    const editor = page.getByRole('dialog');
+    await expect(editor).toBeVisible();
+    return editor;
+  };
+  let editor = await editMenu();
+  await editor.getByLabel('メニュー名').fill(menuName);
+  await editor.getByLabel('価格（円）').fill('650');
+  await editor.getByLabel('説明').fill('検証用メニュー');
+  await editor
+    .getByRole('checkbox', { name: '注文を受け付ける' })
+    .setChecked(true);
+  await editor.getByRole('button', { name: '設定を保存', exact: true }).click();
+  await expect(editor.getByText('メニュー設定を保存しました。')).toBeVisible();
+  await editor.locator('input[type="file"]').setInputFiles({
+    name: 'synthetic-lunch.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+      'base64',
+    ),
+  });
+  await editor.getByRole('button', { name: '画像を保存' }).click();
+  await expect(editor.getByText('画像を保存しました。')).toBeVisible();
+  const preview = editor.getByRole('img', {
+    name: 'メニュー5の画像プレビュー',
+  });
+  await expect(preview).toBeVisible();
+  await expect
+    .poll(() =>
+      preview.evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBe(1);
+
+  const created = await page.request.post('/api/events', {
+    headers: { Origin: new URL(page.url()).origin },
+    data: {
+      title: `TC-030 ${info.project.name}`,
+      eventType: 'practice',
+      eventDate: '2026-12-11',
+      responseDeadline: '2026-12-08T12:00:00.000Z',
+      targetType: 'members',
+      targetFilter: ['demo-member-01'],
+    },
+  });
+  expect(created.status()).toBe(200);
+  const {
+    data: { id },
+  } = (await created.json()) as { data: { id: string } };
+  const path = `/events/${id}`;
+  await page.goto(path);
+  const choices = page.getByRole('combobox', { name: '弁当', exact: true });
+  const row = choices.locator('xpath=ancestor::li[1]');
+  await row
+    .getByRole('combobox', { name: '出欠', exact: true })
+    .selectOption('present');
+  await expect(choices).toBeEnabled();
+  await choices.selectOption({ label: menuName });
+  await expect(row.getByRole('status')).toHaveText('保存済み');
+  const summary = page.locator('#summary');
+  await expect(summary.getByText('総額 650 円', { exact: true })).toBeVisible();
+
+  editor = await editMenu();
+  await editor.getByLabel('価格（円）').fill('725');
+  await editor
+    .getByRole('checkbox', { name: '注文を受け付ける' })
+    .setChecked(false);
+  await editor.getByRole('button', { name: '設定を保存', exact: true }).click();
+  await expect(editor.getByText('メニュー設定を保存しました。')).toBeVisible();
+  await editor.getByRole('button', { name: '画像を削除' }).click();
+  await expect(editor.getByText('画像を削除しました。')).toBeVisible();
+  await page.goto(path);
+  await expect(summary.getByText('総額 650 円', { exact: true })).toBeVisible();
+  const oldImage = page.getByRole('img', { name: `${menuName}の弁当` });
+  await expect(oldImage).toBeVisible();
+  await expect
+    .poll(() =>
+      oldImage.evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBe(1);
+  await page.getByRole('button', { name: '弁当メニューを再取得' }).click();
+  await page.getByRole('button', { name: '反映する', exact: true }).click();
+  await expect(page.getByText('弁当メニューを更新しました')).toBeVisible();
+  await expect(summary.getByText('総額 725 円', { exact: true })).toBeVisible();
+  await expect(choices).toHaveValue('5');
+  await expect(
+    choices.getByRole('option', { name: `${menuName}（注文停止）` }),
+  ).toBeDisabled();
+  await expect(oldImage).toHaveCount(0);
+});
