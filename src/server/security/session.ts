@@ -8,6 +8,7 @@ export type Principal = {
   teamId: string;
   role: Role;
   idHash: string;
+  accountId?: string | null;
 };
 
 export async function digest(value: string) {
@@ -37,6 +38,13 @@ export const sessionCutoff = (now: number) =>
   new Date(now - sessionLifetime).toISOString();
 
 // Use the direct D1 binding (primary), never a read-replica session.
+const activeMembership = `(
+  s.account_id IS NULL OR EXISTS (
+    SELECT 1 FROM account_team_memberships m
+    WHERE m.account_id=s.account_id AND m.login_id=s.login_id
+  )
+)`;
+
 export async function authenticate(
   db: D1Database,
   token: string,
@@ -47,16 +55,16 @@ export async function authenticate(
   if (!touch)
     return db
       .prepare(
-        `SELECT s.id_hash AS idHash,l.id AS loginId,l.team_id AS teamId,l.role
-    FROM sessions s JOIN team_logins l ON l.id=s.login_id WHERE s.id_hash=? AND s.last_used_at>?`,
+        `SELECT s.id_hash AS idHash,l.id AS loginId,l.team_id AS teamId,l.role,s.account_id AS accountId
+    FROM sessions s JOIN team_logins l ON l.id=s.login_id WHERE s.id_hash=? AND s.last_used_at>? AND ${activeMembership}`,
       )
       .bind(idHash, sessionCutoff(now))
       .first<Principal>();
   return db
     .prepare(
-      `UPDATE sessions SET last_used_at=max(last_used_at,?)
-    WHERE id_hash=? AND last_used_at>?
-    RETURNING id_hash AS idHash, login_id AS loginId,
+      `UPDATE sessions AS s SET last_used_at=max(last_used_at,?)
+    WHERE id_hash=? AND last_used_at>? AND ${activeMembership}
+    RETURNING id_hash AS idHash, login_id AS loginId, account_id AS accountId,
       (SELECT team_id FROM team_logins WHERE id=login_id) AS teamId,
       (SELECT role FROM team_logins WHERE id=login_id) AS role`,
     )
@@ -67,7 +75,7 @@ export async function authenticate(
 // Bound as digest, login ID, team ID, role and session cutoff (in that order).
 export const currentSession = `EXISTS (
   SELECT 1 FROM sessions s JOIN team_logins l ON l.id=s.login_id
-  WHERE s.id_hash=? AND l.id=? AND l.team_id=? AND l.role=? AND s.last_used_at>?
+  WHERE s.id_hash=? AND l.id=? AND l.team_id=? AND l.role=? AND s.last_used_at>? AND ${activeMembership}
 )`;
 export const sessionBindings = (principal: Principal, now: number) =>
   [

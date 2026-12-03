@@ -3,6 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { useSession } from './hooks/use-session';
 import { Login } from './pages/Login';
 import { AdminSettings } from './pages/AdminSettings';
+import { MyTeams } from './pages/Teams';
 import { AuditLogs } from './pages/AuditLogs';
 import { ManageEvent } from './pages/ManageEvent';
 import { ManageLunchMenus } from './pages/ManageLunchMenus';
@@ -140,7 +141,7 @@ function AppContent({
             <AuditLogs />
           ) : path === '/admin/settings' ? (
             session.role === 'admin' ? (
-              <AdminSettings />
+              <AdminSettings personal={session.personal} />
             ) : (
               <Heading level={1}>管理権限が必要です</Heading>
             )
@@ -169,6 +170,17 @@ function AppContent({
             <Settings
               mode={mode}
               teamId={session.teamId}
+              teams={
+                session.personal && (
+                  <MyTeams
+                    session={session}
+                    onSwitch={(value) => {
+                      history.replaceState(null, '', '/');
+                      signedIn(value);
+                    }}
+                  />
+                )
+              }
               onChange={(next) => {
                 setMode(next);
                 rememberMode(next);

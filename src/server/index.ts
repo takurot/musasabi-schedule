@@ -23,6 +23,17 @@ import { saveAnswer } from './repositories/answers';
 import { operatorName } from './security/answer-policy';
 
 import { loginHandler, rateLimited, trustedClientIP } from './routes/login';
+import {
+  createAccountTeam,
+  createTeamInvite,
+  joinAccountTeam,
+  loginPersonal,
+  readAccountTeams,
+  readTeamMemberships,
+  removeTeamMembership,
+  signupPersonal,
+  switchAccountTeam,
+} from './routes/personal-teams';
 import { passwordChange } from './routes/password-change';
 import {
   createEvent,
@@ -85,6 +96,8 @@ function createApp({
   });
   app.get('/api/health', (c) => success(c, { status: 'ok' }));
   app.post('/api/auth/login', loginHandler(now, ip));
+  app.post('/api/auth/personal/signup', signupPersonal(now, ip));
+  app.post('/api/auth/personal/login', loginPersonal(now, ip));
   app.all('/sw.js', (c) => pwaAsset(c, 'script'));
   app.all('/manifest.webmanifest', (c) => pwaAsset(c, 'manifest'));
   app.notFound(async (c) => {
@@ -122,8 +135,17 @@ function createApp({
     const read = c.req.method === 'GET' || c.req.method === 'HEAD';
     const principal = await authenticate(c.env.DB, token, now(), read);
     if (!principal) return failure(c, 'UNAUTHORIZED');
+    const context = c.req.header('X-Team-Context');
+    if (
+      c.req.path !== '/api/me' &&
+      c.req.path !== '/api/auth/logout' &&
+      context !== principal.teamId &&
+      (context !== undefined || (principal.accountId && !read))
+    )
+      return failure(c, 'VERSION_CONFLICT');
     c.set('principal', principal);
-    if (read) c.header('Set-Cookie', cookieValue(token));
+    if (read && !principal.accountId)
+      c.header('Set-Cookie', cookieValue(token));
     await next();
   };
   events.use('*', protect);
@@ -137,6 +159,17 @@ function createApp({
   events.post('/:id/drivers', writeEventDriver(now));
   events.patch('/:id/drivers/:driverId', writeEventDriver(now));
   app.get('/api/account/member-choices', protect, listChildChoices);
+  app.get('/api/account/teams', protect, readAccountTeams);
+  app.post('/api/account/teams', protect, createAccountTeam(now));
+  app.post('/api/account/teams/join', protect, joinAccountTeam(now));
+  app.post('/api/account/teams/switch', protect, switchAccountTeam(now));
+  app.post('/api/admin/team-invites', protect, createTeamInvite(now));
+  app.get('/api/admin/team-memberships', protect, readTeamMemberships);
+  app.delete(
+    '/api/admin/team-memberships/:accountId',
+    protect,
+    removeTeamMembership(now),
+  );
   app.get('/api/members', protect, listMembers);
   app.get('/api/notifications', protect, readNotifications(now));
   app.get('/api/lunch-menus', protect, readLunchMenus);
@@ -179,8 +212,11 @@ function createApp({
     );
   });
   app.get('/api/me', protect, (c) => {
-    const { teamId, role } = c.get('principal');
-    return success(c, { teamId, role });
+    const { teamId, role, accountId } = c.get('principal');
+    return success(
+      c,
+      accountId ? { teamId, role, personal: true } : { teamId, role },
+    );
   });
   app.post('/api/auth/logout', protect, async (c) => {
     await c.env.DB.prepare('DELETE FROM sessions WHERE id_hash=?')
@@ -271,7 +307,8 @@ function createApp({
     );
     if (outcome.saved) {
       const token = tokenFrom(c.req.raw);
-      if (token) c.header('Set-Cookie', cookieValue(token));
+      if (token && !c.get('principal').accountId)
+        c.header('Set-Cookie', cookieValue(token));
       return success(c, confirmedAnswer.parse(outcome.saved));
     }
     return failure(

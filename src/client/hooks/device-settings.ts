@@ -49,6 +49,7 @@ export function writeDevice(team: string, settings: DeviceSettings) {
   }
   return true;
 }
+export const activeTeamId = () => activeTeam;
 export const activeOperator = () => readDevice(activeTeam).operator.trim();
 export function preferredRows<T extends { memberId: string }>(
   rows: T[],

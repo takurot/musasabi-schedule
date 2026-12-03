@@ -71,6 +71,7 @@ it('keeps pre-upgrade audit data and operation result readable without assigning
   const business = await businessSnapshot();
   await migrate(env.DB, 'audit-key');
   expect(await businessSnapshot()).toEqual(business);
+  await migrate(env.DB, 'after-audit-key');
   expect(await read(`/api/admin/operations/${key}`)).toMatchObject({
     data: { id: 'demo-event-01' },
   });

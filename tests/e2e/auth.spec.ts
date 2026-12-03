@@ -161,3 +161,60 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await checkRestore('under second team');
   });
 }
+
+test('personal onboarding and team switching preserve membership roles', async ({
+  page,
+  browser,
+}, info) => {
+  const name = 'e2e-owner-' + info.project.name;
+  await page.goto('/login');
+  await page.getByLabel('ログイン方法').selectOption('signup');
+  await page.getByLabel('ログイン名').fill(name);
+  await page.getByLabel(/^パスワード/).fill('synthetic personal password');
+  await page.getByLabel(/^チーム名/).fill('架空チーム青');
+  await page.getByRole('button', { name: '作成して開始' }).click();
+  await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
+  await page.goto('/account');
+  await expect(page.getByText('架空チーム青（管理）')).toBeVisible();
+  await page.getByLabel('新しいチーム名').fill('架空チーム緑');
+  await page.getByRole('button', { name: 'チームを作成', exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto('/account');
+  await expect(page.getByText('架空チーム緑（管理）')).toBeVisible();
+  await page.getByRole('button', { name: '架空チーム青 に切り替え' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto('/admin/settings');
+  await page
+    .getByRole('button', { name: '一般メンバーの招待コードを発行' })
+    .click();
+  const invitation = page.getByLabel('発行した招待コード');
+  await expect(invitation).toHaveText(/\S{32,}/);
+  const code = await invitation.innerText();
+  const guest = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+  });
+  try {
+    const joined = await guest.newPage();
+    await joined.goto('/login');
+    await joined.getByLabel('ログイン方法').selectOption('signup');
+    await joined
+      .getByLabel('ログイン名')
+      .fill('e2e-guest-' + info.project.name);
+    await joined.getByLabel(/^パスワード/).fill('synthetic personal password');
+    await joined.getByLabel('チームへの参加方法').selectOption('join');
+    await joined.getByRole('textbox', { name: /^招待コード/ }).fill(code);
+    await joined.getByRole('button', { name: '作成して開始' }).click();
+    await expect(
+      joined.getByRole('button', { name: 'ログアウト' }),
+    ).toBeVisible();
+    await joined.goto('/account');
+    await expect(joined.getByText('架空チーム青（一般）')).toBeVisible();
+    await expect(joined.getByText('架空チーム緑（管理）')).toHaveCount(0);
+    await joined.goto('/admin/settings');
+    await expect(
+      joined.getByRole('heading', { name: '管理権限が必要です' }),
+    ).toBeVisible();
+  } finally {
+    await guest.close();
+  }
+});
