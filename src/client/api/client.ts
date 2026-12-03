@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { activeOperator } from '../hooks/device-settings';
+import { activeOperator, activeTeamId } from '../hooks/device-settings';
 import {
   type createEventInput,
   managedEventInput,
@@ -58,6 +58,8 @@ async function request<T extends z.ZodType>(
 ): Promise<z.infer<T>> {
   const generation = sessionGeneration;
   const headers: Record<string, string> = {};
+  const team = activeTeamId();
+  if (team) headers['X-Team-Context'] = team;
   const requestBody =
     options?.file ??
     (options?.body === undefined ? undefined : JSON.stringify(options.body));
@@ -69,18 +71,25 @@ async function request<T extends z.ZodType>(
   const response = await fetch(`/api${path}`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(requestTimeoutMs),
+    headers,
     ...(options
       ? {
           method: options.method,
-          headers,
           ...(requestBody === undefined ? {} : { body: requestBody }),
           ...(options.file ? { mode: 'same-origin', redirect: 'error' } : {}),
         }
       : {}),
   });
   const body: unknown = await response.json();
-  if (response.ok)
+  if (response.ok) {
+    if (
+      generation !== sessionGeneration &&
+      path !== '/me' &&
+      !path.startsWith('/auth/')
+    )
+      throw new Error('ログイン状態が変わりました');
     return (successEnvelope(schema).parse(body) as { data: z.infer<T> }).data;
+  }
   const failure = failedEnvelope.safeParse(body);
   if (response.status >= 400 && response.status < 500 && failure.success) {
     const { code, details, message } = failure.data.error;
@@ -98,6 +107,8 @@ async function request<T extends z.ZodType>(
 export async function downloadCsv(path: string) {
   const generation = sessionGeneration;
   const headers = new Headers({ [csvIntentHeader]: '1' });
+  const team = activeTeamId();
+  if (team) headers.set('X-Team-Context', team);
   const operator = activeOperator();
   if (operator) headers.set('X-Operator-Name', encodeURIComponent(operator));
   const response = await fetch(`/api${path}`, {
@@ -156,10 +167,66 @@ const eventPath = (id: string) => `/events/${encodeURIComponent(id)}`;
 const session = z.object({
   teamId: z.string(),
   role: z.enum(['admin', 'general']),
+  personal: z.literal(true).optional(),
+});
+const accountTeam = z.object({
+  teamId: z.string(),
+  teamName: z.string(),
+  role: z.enum(['admin', 'general']),
+});
+const teamMembership = z.object({
+  accountId: z.string(),
+  loginName: z.string(),
+  role: z.enum(['admin', 'general']),
 });
 export type Session = z.infer<typeof session>;
 export const api = {
   me: () => request('/me', session),
+  personalLogin: (loginName: string, password: string) =>
+    request('/auth/personal/login', session, {
+      method: 'POST',
+      body: { loginName, password },
+    }),
+  personalSignup: (
+    loginName: string,
+    password: string,
+    onboarding: { teamName: string } | { inviteCode: string },
+  ) =>
+    request('/auth/personal/signup', session, {
+      method: 'POST',
+      body: { loginName, password, ...onboarding },
+    }),
+  accountTeams: () =>
+    request('/account/teams', z.object({ teams: z.array(accountTeam) })),
+  createTeam: (teamName: string) =>
+    request('/account/teams', session, { method: 'POST', body: { teamName } }),
+  joinTeam: (inviteCode: string) =>
+    request('/account/teams/join', session, {
+      method: 'POST',
+      body: { inviteCode },
+    }),
+  switchTeam: (teamId: string) =>
+    request('/account/teams/switch', session, {
+      method: 'POST',
+      body: { teamId },
+    }),
+  inviteToTeam: () =>
+    request(
+      '/admin/team-invites',
+      z.object({ code: z.string(), expiresAt: z.string() }),
+      { method: 'POST', body: {} },
+    ),
+  teamMemberships: () =>
+    request(
+      '/admin/team-memberships',
+      z.object({ members: z.array(teamMembership) }),
+    ),
+  removeMembership: (accountId: string) =>
+    request(
+      `/admin/team-memberships/${encodeURIComponent(accountId)}`,
+      z.object({ removed: z.literal(true) }),
+      { method: 'DELETE' },
+    ),
   notifications: () => request('/notifications', notificationFeed),
   lunchMenus: () => request('/lunch-menus', lunchMenuList),
   writeLunchMenu: (number: number, body: z.input<typeof lunchMenuUpdate>) =>

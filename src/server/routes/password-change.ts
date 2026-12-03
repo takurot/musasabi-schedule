@@ -29,7 +29,7 @@ type Identity = Credential & { id: string; role: 'admin' | 'general' };
 
 export const passwordChange = (clock: () => number) => async (c: Ctx) => {
   const actor = c.get('principal');
-  if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
+  if (actor.role !== 'admin' || actor.accountId) return failure(c, 'FORBIDDEN');
   const role = c.req.param('role');
   if (role !== 'admin' && role !== 'general') return failure(c, 'NOT_FOUND');
   const body = input.safeParse(await c.req.json().catch(() => null));
@@ -106,11 +106,13 @@ export const passwordChange = (clock: () => number) => async (c: Ctx) => {
         at,
       ),
     db
-      .prepare(`DELETE FROM sessions WHERE login_id=? AND ${guarded}`)
+      .prepare(
+        `DELETE FROM sessions WHERE login_id=? AND account_id IS NULL AND ${guarded}`,
+      )
       .bind(target.id, receipt),
     db
       .prepare(
-        `SELECT CASE WHEN ${guarded} AND EXISTS (SELECT 1 FROM sessions WHERE login_id=?) THEN json('invalid') END`,
+        `SELECT CASE WHEN ${guarded} AND EXISTS (SELECT 1 FROM sessions WHERE login_id=? AND account_id IS NULL) THEN json('invalid') END`,
       )
       .bind(receipt, target.id),
     ...(replacement

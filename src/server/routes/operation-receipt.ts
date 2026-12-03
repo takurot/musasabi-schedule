@@ -6,7 +6,11 @@ const validate = z.uuid();
 const keyFor = (c: Ctx, key: string) => {
   const actor = c.get('principal');
   return digest(
-    JSON.stringify(['management', actor.teamId, actor.loginId, key]),
+    JSON.stringify(
+      actor.accountId
+        ? ['personal-management', actor.teamId, actor.accountId, key]
+        : ['management', actor.teamId, actor.loginId, key],
+    ),
   );
 };
 const resultSchema = z.object({

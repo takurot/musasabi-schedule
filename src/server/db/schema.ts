@@ -326,6 +326,43 @@ export const teamLogins = sqliteTable(
   ],
 );
 
+export const personalAccounts = sqliteTable('personal_accounts', {
+  id: text().primaryKey().notNull(),
+  loginName: text('login_name').notNull().unique(),
+  passwordHash: text('password_hash').notNull(),
+  salt: text().notNull(),
+  iterations: integer().notNull(),
+});
+
+export const accountTeamMemberships = sqliteTable(
+  'account_team_memberships',
+  {
+    accountId: text('account_id')
+      .notNull()
+      .references(() => personalAccounts.id),
+    teamId: teamId(),
+    loginId: text('login_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.teamId] }),
+    foreignKey({
+      columns: [t.teamId, t.loginId],
+      foreignColumns: [teamLogins.teamId, teamLogins.id],
+    }),
+    index('account_team_memberships_team').on(t.teamId, t.accountId),
+  ],
+);
+
+export const teamInvites = sqliteTable(
+  'team_invites',
+  {
+    tokenHash: text('token_hash').primaryKey().notNull(),
+    teamId: teamId(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (t) => [index('team_invites_expiry').on(t.expiresAt)],
+);
+
 export const sessions = sqliteTable(
   'sessions',
   {
@@ -334,10 +371,12 @@ export const sessions = sqliteTable(
       .notNull()
       .references(() => teamLogins.id),
     lastUsedAt: timestamp('last_used_at'),
+    accountId: text('account_id').references(() => personalAccounts.id),
   },
   (t) => [
     index('sessions_login').on(t.loginId),
     index('sessions_last_used_at').on(t.lastUsedAt),
+    index('sessions_account_login').on(t.accountId, t.loginId),
   ],
 );
 

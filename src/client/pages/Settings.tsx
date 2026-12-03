@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Button } from '@astryxdesign/core/Button';
@@ -31,9 +31,11 @@ export function Settings({
   mode,
   onChange,
   teamId,
+  teams,
 }: {
   mode: Mode;
   teamId: string;
+  teams?: ReactNode;
   onChange: (mode: Mode) => void;
 }) {
   return (
@@ -41,6 +43,7 @@ export function Settings({
       <LayoutContent>
         <VStack gap={4}>
           <Heading level={1}>設定</Heading>
+          {teams}
           <DevicePreferences key={teamId} teamId={teamId} />
           <Text>表示テーマ</Text>
           <fieldset className="grid gap-2">
