@@ -681,7 +681,21 @@ it('validates driver registration and reads the saved row before presenting it',
   const saved = { id: 'driver', ...draft, version: 1 };
   let drivers: (typeof saved)[] = [];
   let submitted = 0;
+  let allocated = false;
+  const passenger = { id: 'member', name: '架空 乗合希望' };
   mock((path, init) => {
+    if (path === '/api/events/e/carpool-plan') {
+      if (init?.method === 'POST') allocated = true;
+      return ok({
+        editable: true,
+        status: allocated ? 'current' : 'empty',
+        drivers: drivers.map((driver) => ({
+          ...driver,
+          passengers: allocated ? [passenger] : [],
+        })),
+        unassigned: allocated ? [] : [passenger],
+      });
+    }
     expect(path).toBe('/api/events/e/drivers');
     if (init?.method === 'POST') {
       submitted += 1;
@@ -691,7 +705,7 @@ it('validates driver registration and reads the saved row before presenting it',
     }
     return ok({ editable: true, drivers });
   });
-  await render(<EventDrivers eventId="e" online />);
+  await render(<EventDrivers eventId="e" online planVersion={0} />);
   expect(body()).toContain('登録済みの運転手はいません。');
   await click('運転手を登録');
   await fill(0, '架空 運転手');
@@ -704,6 +718,10 @@ it('validates driver registration and reads the saved row before presenting it',
   expect(submitted).toBe(1);
   expect(body()).toContain('空席 4席');
   expect(textFields()).toHaveLength(0);
+  expect(body()).toContain('未割り当て 1人');
+  await click('自動で割り当て');
+  expect(body()).toContain('架空 運転手（1/4席）');
+  expect(body()).toContain('未割り当て 0人');
 });
 
 it('refreshes a conflicted driver edit and shows read-only entries after cancellation of the event', async () => {
@@ -716,6 +734,13 @@ it('refreshes a conflicted driver edit and shows read-only entries after cancell
   let enabled = true;
   let unavailable = true;
   mock((path, init) => {
+    if (path === '/api/events/e/carpool-plan')
+      return ok({
+        editable: enabled,
+        status: 'empty',
+        drivers: [],
+        unassigned: [],
+      });
     if (init?.method === 'PATCH') {
       expect(path).toBe('/api/events/e/drivers/driver');
       expect(JSON.parse(String(init.body))).toEqual({
@@ -733,7 +758,7 @@ it('refreshes a conflicted driver edit and shows read-only entries after cancell
       ? failure()
       : ok({ editable: enabled, drivers: [driver] });
   });
-  await render(<EventDrivers eventId="e" online />);
+  await render(<EventDrivers eventId="e" online planVersion={0} />);
   expect(body()).toContain('運転手一覧を取得できませんでした');
   unavailable = false;
   await click('一覧を再取得');

@@ -23,6 +23,7 @@ const labels = {
   answer: '回答',
   event: '予定',
   event_driver: '配車担当',
+  event_carpool_plan: '配車割り当て',
   member: '選手',
   report: '帳票',
   team_settings: 'チーム設定',

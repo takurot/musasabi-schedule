@@ -100,7 +100,8 @@ beforeAll(async () => {
   await migrate(db, 'after-audit-key');
   expect(await legacyRows()).toEqual([
     events.map((row) => ({ ...row, recurrence_id: null })),
-    ...before,
+    before[0].map((row) => ({ ...row, lunch_quantity: null })),
+    before[1],
   ]);
 });
 

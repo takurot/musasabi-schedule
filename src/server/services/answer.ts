@@ -9,6 +9,9 @@ export function mergeAnswer(
   const leaving = previous.attendance === 'present' && attendance !== 'present';
   const carpool = patch.carpool ?? (leaving ? 'unanswered' : previous.carpool);
   const lunchType = patch.lunchType ?? (leaving ? 0 : previous.lunchType);
+  const lunchQuantity =
+    patch.lunchQuantity ?? (lunchType === 0 ? 0 : previous.lunchQuantity || 1);
+  if ((lunchType === 0) !== (lunchQuantity === 0)) return null;
   if (
     (!enabled.carpoolEnabled || attendance !== 'present') &&
     carpool !== 'unanswered'
@@ -16,5 +19,5 @@ export function mergeAnswer(
     return null;
   if ((!enabled.lunchEnabled || attendance !== 'present') && lunchType !== 0)
     return null;
-  return { attendance, carpool, lunchType };
+  return { attendance, carpool, lunchType, lunchQuantity };
 }

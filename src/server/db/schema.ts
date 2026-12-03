@@ -205,6 +205,22 @@ export const eventDrivers = sqliteTable(
     ),
   ],
 );
+export const eventCarpoolPlans = sqliteTable(
+  'event_carpool_plans',
+  {
+    teamId: teamId(),
+    eventId: text('event_id').notNull(),
+    input: text(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.teamId, t.eventId] }),
+    foreignKey({
+      columns: [t.teamId, t.eventId],
+      foreignColumns: [events.teamId, events.id],
+    }),
+  ],
+);
+
 export const eventParticipants = sqliteTable(
   'event_participants',
   {
@@ -216,6 +232,7 @@ export const eventParticipants = sqliteTable(
       .default('unanswered'),
     carpool: text({ enum: carpoolValues }).notNull().default('unanswered'),
     lunchType: integer('lunch_type').notNull().default(0),
+    lunchQuantity: integer('lunch_quantity'),
     version: integer().notNull().default(1),
     excludedAt: text('excluded_at'),
     updatedByName: text('updated_by_name'),
@@ -247,6 +264,10 @@ export const eventParticipants = sqliteTable(
     check(
       'participants_lunch_check',
       sql`typeof(${t.lunchType}) = 'integer' AND ${t.lunchType} BETWEEN 0 AND 5`,
+    ),
+    check(
+      'participants_lunch_quantity',
+      sql`${t.lunchQuantity} IS NULL OR (typeof(${t.lunchQuantity}) = 'integer' AND ${t.lunchQuantity} BETWEEN 1 AND 10)`,
     ),
     check(
       'participants_version',

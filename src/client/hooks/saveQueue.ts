@@ -41,7 +41,7 @@ export class SaveQueue {
       (row, patch) => ({
         ...row,
         ...(patch.attendance && patch.attendance !== 'present'
-          ? { carpool: 'unanswered' as const, lunchType: 0 }
+          ? { carpool: 'unanswered' as const, lunchType: 0, lunchQuantity: 0 }
           : {}),
         ...patch,
       }),

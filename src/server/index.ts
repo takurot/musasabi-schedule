@@ -52,6 +52,7 @@ import {
   writeLunchMenuImage,
 } from './routes/lunch-menus';
 import { readEventDrivers, writeEventDriver } from './routes/event-drivers';
+import { readCarpoolPlan, writeCarpoolPlan } from './routes/event-carpool-plan';
 import { bulkMembers } from './routes/member-bulk';
 import {
   auditList,
@@ -155,6 +156,8 @@ function createApp({
   events.get('/:id/lunch-menus', readEventLunchMenus(now));
   events.post('/:id/lunch-menus/refresh', refreshEventLunchMenus(now));
   events.get('/:id/lunch-menus/:number/image', readLunchMenuImage);
+  events.get('/:id/carpool-plan', readCarpoolPlan);
+  events.post('/:id/carpool-plan', writeCarpoolPlan(now));
   events.get('/:id/drivers', readEventDrivers);
   events.post('/:id/drivers', writeEventDriver(now));
   events.patch('/:id/drivers/:driverId', writeEventDriver(now));

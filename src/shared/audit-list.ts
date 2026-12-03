@@ -5,6 +5,7 @@ export const auditTargetTypes = [
   'answer',
   'event',
   'event_driver',
+  'event_carpool_plan',
   'member',
   'report',
   'team_settings',

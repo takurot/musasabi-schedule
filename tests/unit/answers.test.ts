@@ -15,6 +15,7 @@ const initial: Participant = {
   attendance: 'present',
   carpool: 'unanswered',
   lunchType: 0,
+  lunchQuantity: 0,
   version: 1,
   updatedAt: null,
   editable: true,
