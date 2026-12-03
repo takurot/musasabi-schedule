@@ -6,12 +6,13 @@ import {
   type Principal,
 } from '../security/session';
 import { mergeAnswer } from '../services/answer';
+import { lunchCount } from './lunch-count';
 
 const columns = (prefix = '') =>
-  `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${prefix}attendance,${prefix}carpool,${prefix}lunch_type AS lunchType,${prefix}version,${prefix}updated_at AS updatedAt`;
+  `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${prefix}attendance,${prefix}carpool,${prefix}lunch_type AS lunchType,${lunchCount(prefix)} AS lunchQuantity,${prefix}version,${prefix}updated_at AS updatedAt`;
 const source = `FROM event_participants p JOIN events e ON e.team_id=p.team_id AND e.id=p.event_id
   WHERE p.team_id=? AND p.event_id=? AND p.member_id=? AND p.excluded_at IS NULL AND e.deleted_at IS NULL`;
-const lunchOffered = `(?=0 OR ?=p.lunch_type OR coalesce((SELECT m.enabled FROM event_lunch_menus m
+const lunchOffered = `(?=0 OR (?=p.lunch_type AND ?<=${lunchCount()}) OR coalesce((SELECT m.enabled FROM event_lunch_menus m
   WHERE m.team_id=e.team_id AND m.event_id=e.id AND m.menu_number=?),1)=1)`;
 
 type Denial = 'DEADLINE_EXCEEDED' | 'EVENT_CLOSED';
@@ -54,11 +55,15 @@ export async function saveAnswer(
   const at = new Date(now).toISOString();
   const id = crypto.randomUUID();
   const identity = sessionBindings(principal, now);
-  const { attendance, carpool, lunchType } = values ?? {
+  const { attendance, carpool, lunchType, lunchQuantity } = values ?? {
     attendance: null,
     carpool: null,
     lunchType: null,
+    lunchQuantity: null,
   };
+  const keepLunch =
+    patch.lunchType === undefined && patch.lunchQuantity === undefined;
+  const keepCarpool = patch.carpool === undefined;
   const [active, decision, staged, updated] = await db.batch([
     db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
     db
@@ -66,16 +71,24 @@ export async function saveAnswer(
         `SELECT ${columns('p.')},e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
       ${answerDenial('?', '?')} AS denial, ${lunchOffered} AS lunchOffered ${source}`,
       )
-      .bind(principal.role, now, lunchType, lunchType, lunchType, ...target),
+      .bind(
+        principal.role,
+        now,
+        lunchType,
+        lunchType,
+        lunchQuantity,
+        lunchType,
+        ...target,
+      ),
     db
       .prepare(
         `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
       SELECT ?,p.team_id,?,?,'update','answer',json_array(p.event_id,p.member_id),
-       json_object('attendance',p.attendance,'carpool',p.carpool,'lunchType',p.lunch_type,'version',p.version),
-       json_object('attendance',?,'carpool',?,'lunchType',?,'version',p.version+1),?
+       json_object('attendance',p.attendance,'carpool',p.carpool,'lunchType',p.lunch_type,'lunchQuantity',${lunchCount()},'version',p.version),
+       json_object('attendance',?,'carpool',?,'lunchType',?,'lunchQuantity',?,'version',p.version+1),?
       ${source} AND ${currentSession} AND (${answerDenial('?', '?')}) IS NULL
       AND p.version=? AND p.version<? AND p.version=? AND ? IS NOT NULL
-      AND (e.carpool_enabled=1 OR ?='unanswered') AND (e.lunch_enabled=1 OR ?=0) AND ${lunchOffered}`,
+      AND (e.carpool_enabled=1 OR ?='unanswered' OR ?=1) AND (e.lunch_enabled=1 OR ?=0 OR ?=1) AND ${lunchOffered}`,
       )
       .bind(
         id,
@@ -84,6 +97,7 @@ export async function saveAnswer(
         attendance,
         carpool,
         lunchType,
+        lunchQuantity,
         at,
         ...target,
         ...identity,
@@ -94,14 +108,17 @@ export async function saveAnswer(
         before?.version ?? null,
         attendance,
         carpool,
+        Number(keepCarpool),
+        lunchType,
+        Number(keepLunch),
         lunchType,
         lunchType,
-        lunchType,
+        lunchQuantity,
         lunchType,
       ),
     db
       .prepare(
-        `UPDATE event_participants SET attendance=?,carpool=?,lunch_type=?,version=version+1,updated_at=?,updated_by_role=?,updated_by_name=?
+        `UPDATE event_participants SET attendance=?,carpool=?,lunch_type=?,lunch_quantity=NULLIF(?,0),version=version+1,updated_at=?,updated_by_role=?,updated_by_name=?
       WHERE team_id=? AND event_id=? AND member_id=? AND changes()=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)
       RETURNING ${columns()}`,
       )
@@ -109,6 +126,7 @@ export async function saveAnswer(
         attendance,
         carpool,
         lunchType,
+        lunchQuantity,
         at,
         principal.role,
         operator,
@@ -121,6 +139,19 @@ export async function saveAnswer(
         "SELECT CASE WHEN changes()=0 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?) THEN json('invalid') END",
       )
       .bind(id),
+    ...(before &&
+    values &&
+    (before.attendance === 'present' && before.carpool === 'required') !==
+      (values.attendance === 'present' && values.carpool === 'required')
+      ? [
+          db
+            .prepare(
+              `UPDATE event_carpool_plans SET input=NULL WHERE team_id=? AND event_id=?
+              AND EXISTS (SELECT 1 FROM audit_logs WHERE id=?)`,
+            )
+            .bind(principal.teamId, eventId, id),
+        ]
+      : []),
     db
       .prepare(
         `UPDATE sessions SET last_used_at=max(last_used_at,?) WHERE id_hash=? AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
@@ -140,8 +171,8 @@ export async function saveAnswer(
   if (
     !values ||
     latest.version === Number.MAX_SAFE_INTEGER ||
-    (!latest.carpoolEnabled && carpool !== 'unanswered') ||
-    (!latest.lunchEnabled && lunchType !== 0) ||
+    (!latest.carpoolEnabled && carpool !== 'unanswered' && !keepCarpool) ||
+    (!latest.lunchEnabled && lunchType !== 0 && !keepLunch) ||
     !latest.lunchOffered
   )
     return { code: 'VALIDATION_ERROR' } as const;

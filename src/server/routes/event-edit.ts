@@ -84,6 +84,8 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
   return withOperation(c, operationKey, fingerprint, async () => {
     const previousEvent = JSON.parse(previous) as {
       targetType: string;
+      carpoolEnabled: number;
+      status: string;
       targetFilter: (string | number)[] | null;
       eventDate: string;
       meetingTime: string | null;
@@ -95,6 +97,14 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
     const targetChanged =
       previousEvent.targetType !== targetType ||
       sorted(previousEvent.targetFilter) !== sorted(targetFilter);
+    const carpoolChanged =
+      targetChanged ||
+      previousEvent.carpoolEnabled !== Number(changes.carpoolEnabled) ||
+      previousEvent.status !== changes.status ||
+      previousEvent.eventDate !== changes.eventDate ||
+      previousEvent.meetingTime !== (changes.meetingTime ?? null) ||
+      previousEvent.startTime !== (changes.startTime ?? null) ||
+      previousEvent.endTime !== (changes.endTime ?? null);
     if (bulk) {
       if (!editBaseline) return failure(c, 'VALIDATION_ERROR');
       if (editBaseline !== (await recurrenceEditBaseline(previous, updatedAt)))
@@ -213,6 +223,15 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           `SELECT CASE WHEN changes()!=1 AND ${marker} THEN json('invalid') END`,
         )
         .bind(auditId),
+      ...(carpoolChanged
+        ? [
+            db
+              .prepare(
+                `UPDATE event_carpool_plans SET input=NULL WHERE team_id=? AND event_id=? AND ${marker}`,
+              )
+              .bind(team, id, auditId),
+          ]
+        : []),
       ...(changes.lunchEnabled
         ? [initializeLunchSnapshots(db, [auditId], now)]
         : []),

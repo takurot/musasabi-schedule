@@ -798,27 +798,60 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
-test('F34 registers, edits, and cancels a driver on a carpool event', async ({
+test('F34 registers drivers, allocates a passenger, and invalidates a changed plan', async ({
   page,
 }, info) => {
+  await page.clock.setFixedTime(new Date(e2eNow));
   await login(page);
-  const eventPath = '/events/demo-event-01';
-  await page.goto(eventPath);
+  const created = await page.request.post('/api/events', {
+    headers: { Origin: new URL(page.url()).origin },
+    data: {
+      title: `架空 配車 ${info.project.name}`,
+      eventType: 'practice',
+      eventDate: '2026-12-07',
+      targetType: 'members',
+      targetFilter: ['demo-member-01'],
+    },
+  });
+  expect(created.status()).toBe(200);
+  const {
+    data: { id },
+  } = (await created.json()) as { data: { id: string } };
+  await page.goto(`/events/${id}`);
+  await page
+    .getByRole('combobox', { name: '出欠', exact: true })
+    .selectOption('present');
+  await page
+    .getByRole('combobox', { name: '乗合', exact: true })
+    .selectOption('required');
+  await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
   const drivers = page.getByRole('region', { name: '運転手と空席数' });
   const name = `架空 運転手 ${info.project.name}`;
   await drivers.getByRole('button', { name: '運転手を登録' }).click();
   await drivers.getByRole('textbox', { name: '運転手の表示名' }).fill(name);
   await drivers.getByRole('textbox', { name: '空席数' }).fill('4');
   await drivers.getByRole('button', { name: '保存' }).click();
-  const row = drivers.getByRole('listitem').filter({ hasText: name });
+  const row = drivers
+    .getByRole('listitem')
+    .filter({ hasText: name })
+    .filter({
+      has: page.getByRole('button', { name: '変更', exact: true }),
+    });
   await expect(row.getByText('空席 4席')).toBeVisible();
+  await drivers.getByRole('button', { name: '自動で割り当て' }).click();
+  const allocation = drivers.getByRole('list', { name: '車両ごとの割り当て' });
+  await expect(allocation.getByText('架空 選手01')).toBeVisible();
+  await expect(drivers.getByText('未割り当て 0人')).toBeVisible();
 
   await page.reload();
   await expect(row.getByText('空席 4席')).toBeVisible();
+  await expect(allocation.getByText('架空 選手01')).toBeVisible();
   await row.getByRole('button', { name: '変更' }).click();
   await drivers.getByRole('textbox', { name: '空席数' }).fill('3');
   await drivers.getByRole('button', { name: '保存' }).click();
   await expect(row.getByText('空席 3席')).toBeVisible();
+  await expect(allocation).toHaveCount(0);
+  await expect(drivers.getByText('未割り当て 1人')).toBeVisible();
 
   await row.getByRole('button', { name: '登録を取り消す' }).click();
   await expect(row).toHaveCount(0);
@@ -1037,8 +1070,16 @@ test('TC-030 keeps the event lunch price and image until an explicit refresh', a
   await expect(choices).toBeEnabled();
   await choices.selectOption({ label: menuName });
   await expect(row.getByRole('status')).toHaveText('保存済み');
+  const quantity = row.getByRole('combobox', {
+    name: '弁当の個数',
+    exact: true,
+  });
+  await quantity.selectOption('3');
+  await expect(row.getByRole('status')).toHaveText('保存済み');
   const summary = page.locator('#summary');
-  await expect(summary.getByText('総額 650 円', { exact: true })).toBeVisible();
+  await expect(
+    summary.getByText('総額 1,950 円', { exact: true }),
+  ).toBeVisible();
 
   editor = await editMenu();
   await editor.getByLabel('価格（円）').fill('725');
@@ -1050,7 +1091,9 @@ test('TC-030 keeps the event lunch price and image until an explicit refresh', a
   await editor.getByRole('button', { name: '画像を削除' }).click();
   await expect(editor.getByText('画像を削除しました。')).toBeVisible();
   await page.goto(path);
-  await expect(summary.getByText('総額 650 円', { exact: true })).toBeVisible();
+  await expect(
+    summary.getByText('総額 1,950 円', { exact: true }),
+  ).toBeVisible();
   const oldImage = page.getByRole('img', { name: `${menuName}の弁当` });
   await expect(oldImage).toBeVisible();
   await expect
@@ -1061,8 +1104,12 @@ test('TC-030 keeps the event lunch price and image until an explicit refresh', a
   await page.getByRole('button', { name: '弁当メニューを再取得' }).click();
   await page.getByRole('button', { name: '反映する', exact: true }).click();
   await expect(page.getByText('弁当メニューを更新しました')).toBeVisible();
-  await expect(summary.getByText('総額 725 円', { exact: true })).toBeVisible();
+  await expect(
+    summary.getByText('総額 2,175 円', { exact: true }),
+  ).toBeVisible();
   await expect(choices).toHaveValue('5');
+  await expect(quantity).toHaveValue('3');
+  await expect(quantity.locator('option')).toHaveCount(3);
   await expect(
     choices.getByRole('option', { name: `${menuName}（注文停止）` }),
   ).toBeDisabled();

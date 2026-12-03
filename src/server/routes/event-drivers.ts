@@ -152,6 +152,11 @@ export const writeEventDriver = (clock: () => number) => async (c: Ctx) => {
           `SELECT CASE WHEN changes()!=1 AND ${written} THEN json('invalid') END`,
         )
         .bind(auditId),
+      db
+        .prepare(
+          `UPDATE event_carpool_plans SET input=NULL WHERE team_id=? AND event_id=? AND ${written}`,
+        )
+        .bind(team, eventId, auditId),
     ]);
     if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
     const state = prior.results[0];

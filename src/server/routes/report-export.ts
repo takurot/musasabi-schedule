@@ -68,14 +68,14 @@ async function eventRows(
         rows.push([row.name, row.grade]);
     }
   } else {
-    rows.push(['選手名', '学年', '弁当']);
+    rows.push(['選手名', '学年', '弁当', '個数']);
     for (const row of report.participants) {
       if (
         report.lunchEnabled &&
         row.attendance === 'present' &&
         row.lunchType > 0
       )
-        rows.push([row.name, row.grade, row.lunchType]);
+        rows.push([row.name, row.grade, row.lunchType, row.lunchQuantity]);
     }
   }
   return { date: report.date, rows };

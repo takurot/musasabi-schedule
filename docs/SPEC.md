@@ -318,7 +318,7 @@ v0.4.0 までのチーム共有ログインは引き続き利用できる。v0.5
 
 MVPでは乗合希望の有無を管理する。
 
-v0.5.0では、乗合を有効にした予定で管理用ログインが運転手の表示名と空席数を登録・変更・取消できる。空席数は運転手を除いた提供可能な席数とし、1以上の整数とする。終了後も管理用ログインで訂正できる。中止または乗合無効の間は既存の登録を保持し、変更を拒否する。一般用ログインには運転手一覧を提供しない。
+v0.5.0では、乗合を有効にした予定で管理用ログインが運転手の表示名と空席数を登録・変更・取消できる。空席数は運転手を除いた提供可能な席数とし、1以上の整数とする。終了後も管理用ログインで訂正できる。中止または乗合無効の間は既存の登録を保持し、変更を拒否する。管理者は登録済み車両の空席内で、対象に含まれる出席・乗合必要の選手を自動で割り当てられる。割り当ては車両と選手のID順で決まり、空席に収まらない選手を未割り当てとして表示する。対象・乗合希望・空席などの条件が変わった場合は再割り当てを求める。一般用ログインには運転手一覧も配車表も提供しない。
 
 ### **6.4 弁当注文入力**
 
@@ -335,10 +335,9 @@ v0.5.0では、乗合を有効にした予定で管理用ログインが運転�
 
 初期値は `0`（不要）とする。
 
-- 選手1名につき弁当1個を注文可能とする。内部値は「弁当の種類番号（1〜5）」であり、個数ではない。
-- 弁当の種類ごとの注文数を自動集計する。
+- 選手の回答ごとにメニュー1種類（1〜5）と、本人・保護者・兄弟分を含む個数（1〜10個）を指定する。不要はメニュー番号と個数がともに0。
+- 弁当の種類ごとの個数を集計し、予定別に保存した単価に掛けて金額を計算する。既存の注文は1個として扱う。注文停止済みのメニューは既存注文の減数・取消のみ可能とする。
 - 弁当注文が無効な予定では、弁当プルダウンを非表示にし、値は `0` のまま固定する。
-- 保護者分や複数個注文については将来拡張とする。
 
 ### **6.5 入力項目間の依存関係**
 
@@ -641,6 +640,7 @@ CREATE TABLE event_participants (
         CHECK (carpool IN ('unanswered', 'required', 'not_required')),
     lunch_type INTEGER NOT NULL DEFAULT 0
         CHECK (lunch_type BETWEEN 0 AND 5),
+    lunch_quantity INTEGER, -- NULL: 既存メニューの注文は1個、不要は0個
     version INTEGER NOT NULL DEFAULT 1,
     excluded_at TEXT,
     updated_by_name TEXT,
@@ -669,7 +669,7 @@ CREATE INDEX idx_participants_member ON event_participants(member_id);
 
 ```sql
 UPDATE event_participants
-SET attendance = ?, carpool = ?, lunch_type = ?,
+SET attendance = ?, carpool = ?, lunch_type = ?, lunch_quantity = ?,
     version = version + 1, updated_by_name = ?, updated_by_role = ?, updated_at = ?
 WHERE event_id = ? AND member_id = ? AND version = ?;
 ```
@@ -719,6 +719,8 @@ WHERE event_id = ? AND member_id = ? AND version = ?;
 | GET | `/api/events/:id/drivers` | 運転手一覧（管理用） |
 | POST | `/api/events/:id/drivers` | 運転手登録（`displayName`・`seats`、管理用） |
 | PATCH | `/api/events/:id/drivers/:driverId` | 運転手変更（`version`・`displayName`・`seats`）または取消（`version`・`cancelled: true`、管理用） |
+| GET | `/api/events/:id/carpool-plan` | 配車計画と未割り当て選手の取得（管理用） |
+| POST | `/api/events/:id/carpool-plan` | 現在の条件で配車を自動割り当て（管理用） |
 | GET | `/api/events/:id/summary` | 集計取得 |
 | GET | `/api/events/:id/export?type=attendance` | 予定CSV（`attendance` / `carpool` / `lunch-orders` / `lunch-summary`） |
 | GET | `/api/members` | メンバー一覧 |
@@ -1126,7 +1128,7 @@ v0.1.0は認証を持たないため、ローカル環境またはアクセス�
 | 保護者の閲覧範囲 | チーム全員の回答 |
 | 欠席時の乗合 | 未回答にリセット |
 | 欠席時の弁当 | 不要にリセット |
-| 弁当注文上限 | 選手1名につき1個 |
+| 弁当注文上限 | 選手1名の回答につき、同じメニューを10個まで |
 | 月間予定の表示 | 一覧・カレンダー切替 |
 | 複数予定への対応 | イベントID単位で管理 |
 | データベース | Cloudflare D1 |

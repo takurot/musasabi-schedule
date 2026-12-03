@@ -3,7 +3,13 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading } from '@astryxdesign/core/Text';
-import { attendance, carpool, lunchType } from '../../shared/schemas';
+import {
+  attendance,
+  carpool,
+  lunchQuantity,
+  lunchType,
+  maxLunchQuantity,
+} from '../../shared/schemas';
 import { type LunchMenu } from '../../shared/lunch-menu';
 import type { AnswerValues, EventDetail } from '../../shared/schemas';
 import type { SaveQueue } from '../hooks/saveQueue';
@@ -45,6 +51,7 @@ export function AnswerRow({
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const disabled = !online || queue.blocked || !row.editable;
+  const menu = menus?.find(({ menuNumber }) => menuNumber === row.lunchType);
   function respond(value: AnswerValues['attendance']) {
     if (
       value !== 'present' &&
@@ -117,11 +124,13 @@ export function AnswerRow({
                   className={selectClass}
                   disabled={disabled || row.attendance !== 'present' || !menus}
                   value={row.lunchType}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const type = lunchType.parse(Number(e.target.value));
                     queue.enqueue({
-                      lunchType: lunchType.parse(Number(e.target.value)),
-                    })
-                  }
+                      lunchType: type,
+                      lunchQuantity: type === 0 ? 0 : row.lunchQuantity || 1,
+                    });
+                  }}
                 >
                   <option value="0">不要</option>
                   {menus?.map(({ menuNumber, name, enabled }) => (
@@ -137,6 +146,37 @@ export function AnswerRow({
                   {!menus && row.lunchType > 0 && (
                     <option value={row.lunchType}>種類 {row.lunchType}</option>
                   )}
+                </select>
+              </label>
+            )}
+            {event.lunchEnabled && row.lunchType > 0 && (
+              <label className="grid gap-1">
+                弁当の個数
+                <select
+                  className={selectClass}
+                  disabled={disabled || row.attendance !== 'present' || !menus}
+                  value={row.lunchQuantity}
+                  onChange={(e) =>
+                    queue.enqueue({
+                      lunchQuantity: lunchQuantity.parse(
+                        Number(e.target.value),
+                      ),
+                    })
+                  }
+                >
+                  {Array.from(
+                    {
+                      length:
+                        menu?.enabled === false
+                          ? row.lunchQuantity
+                          : maxLunchQuantity,
+                    },
+                    (_, i) => i + 1,
+                  ).map((quantity) => (
+                    <option key={quantity} value={quantity}>
+                      {quantity}個
+                    </option>
+                  ))}
                 </select>
               </label>
             )}

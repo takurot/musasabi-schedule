@@ -8,6 +8,7 @@ import { eventStatus } from '../../shared/jst';
 import { lunchMenuNumbers } from '../../shared/lunch-menu';
 import { answerDenial, eventEnd } from '../security/answer-policy';
 import type { Role } from '../security/session';
+import { lunchCount } from './lunch-count';
 
 const projection = `e.id,e.title,e.event_type AS eventType,e.event_date AS eventDate,
   e.meeting_time AS meetingTime,e.start_time AS startTime,e.end_time AS endTime,e.location,e.map_url AS mapUrl,e.opponent,e.description,
@@ -29,8 +30,9 @@ const summaryFields = [
   ...['required', 'not_required', 'unanswered'].map((a, i) =>
     count(`p.attendance='present' AND p.carpool='${a}'`, `carpool${i}`),
   ),
-  ...[1, 2, 3, 4, 5].map((i) =>
-    count(`p.attendance='present' AND p.lunch_type=${i}`, `lunch${i}`),
+  ...[1, 2, 3, 4, 5].map(
+    (i) =>
+      `SUM(CASE WHEN p.attendance='present' AND p.lunch_type=${i} THEN ${lunchCount()} ELSE 0 END) AS lunch${i}`,
   ),
 ].join(',');
 
@@ -114,7 +116,7 @@ export async function getParticipants(
     .prepare(
       `SELECT p.member_id AS memberId, ${memberName} AS name,
      CASE WHEN s.member_name_display='last_name' AND ?='general' THEN NULL ELSE m.furigana END AS furigana,m.grade,
-    p.attendance,p.carpool,p.lunch_type AS lunchType,p.version,p.updated_at AS updatedAt, (${answerDenial('?', '?')}) IS NULL AS canEdit
+    p.attendance,p.carpool,p.lunch_type AS lunchType,${lunchCount()} AS lunchQuantity,p.version,p.updated_at AS updatedAt, (${answerDenial('?', '?')}) IS NULL AS canEdit
     FROM events e JOIN event_participants p ON ${visibleParticipants}
     JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
      LEFT JOIN team_settings s ON s.team_id=m.team_id
@@ -226,7 +228,7 @@ export async function getEventAttendanceExport(
   const { results } = await db
     .prepare(
       `SELECT e.event_date AS date,e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
-        m.last_name || ' ' || m.first_name AS name,m.grade,p.attendance,p.carpool,p.lunch_type AS lunchType
+        m.last_name || ' ' || m.first_name AS name,m.grade,p.attendance,p.carpool,p.lunch_type AS lunchType,${lunchCount()} AS lunchQuantity
       FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
       LEFT JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
       WHERE ${visible} AND e.id=? ORDER BY p.member_id`,
@@ -236,7 +238,12 @@ export async function getEventAttendanceExport(
       { date: string; carpoolEnabled: 0 | 1; lunchEnabled: 0 | 1 } & (
         | Pick<
             Participant,
-            'name' | 'grade' | 'attendance' | 'carpool' | 'lunchType'
+            | 'name'
+            | 'grade'
+            | 'attendance'
+            | 'carpool'
+            | 'lunchType'
+            | 'lunchQuantity'
           >
         | { name: null }
       )

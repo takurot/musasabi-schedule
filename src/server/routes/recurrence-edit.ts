@@ -128,6 +128,13 @@ export async function editRecurrence(
       date,
       deadline: shifted,
       action: rescheduled ? 'reschedule' : 'update',
+      carpoolChanged:
+        rescheduled ||
+        (['carpoolEnabled', 'status'] as const).some(
+          (field) =>
+            fields.includes(field) &&
+            nextValue(changes, field) !== event[field],
+        ),
     });
   }
 
@@ -216,6 +223,12 @@ export async function editRecurrence(
         `SELECT CASE WHEN changes()!=? AND ${marker} THEN json('invalid') END`,
       )
       .bind(rows.length, audit.auditId),
+    db
+      .prepare(
+        `UPDATE event_carpool_plans SET input=NULL WHERE team_id=? AND ${marker}
+        AND event_id IN (SELECT value->>'$.id' FROM json_each(?) WHERE value->>'$.carpoolChanged'=1)`,
+      )
+      .bind(team, audit.auditId, payload),
     ...(fields.includes('lunchEnabled') && changes.lunchEnabled
       ? [
           initializeLunchSnapshots(

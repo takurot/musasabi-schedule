@@ -1,3 +1,4 @@
+import { carpoolPlan } from '../../shared/carpool-plan';
 import { z } from 'zod';
 import { activeOperator, activeTeamId } from '../hooks/device-settings';
 import {
@@ -374,6 +375,10 @@ export const api = {
       `/reports/monthly?month=${encodeURIComponent(month)}`,
       monthlyReport,
     ),
+  carpoolPlan: (id: string) =>
+    request(`${eventPath(id)}/carpool-plan`, carpoolPlan),
+  allocateCarpool: (id: string) =>
+    request(`${eventPath(id)}/carpool-plan`, carpoolPlan, { method: 'POST' }),
   eventDrivers: (id: string) => request(`${eventPath(id)}/drivers`, driverList),
   writeEventDriver: (
     id: string,

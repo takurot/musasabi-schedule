@@ -129,7 +129,7 @@ it('TC-022 downloads all six CSVs and records only the target and selection in t
   ]);
   expect(
     await csv(daily('lunch-orders'), 'event-2026-12-09-lunch-orders.csv'),
-  ).toEqual(['選手名,学年,弁当', '架空 選手一,3,2']);
+  ).toEqual(['選手名,学年,弁当,個数', '架空 選手一,3,2,1']);
   expect(
     await csv(daily('lunch-summary'), 'event-2026-12-09-lunch-summary.csv'),
   ).toEqual(['弁当,注文数', '1,0', '2,1', '3,0', '4,0', '5,0']);
@@ -197,7 +197,7 @@ it('exports defaults for disabled options while retaining stored answers and can
       daily('lunch-orders', 'disabled'),
       'event-2026-11-29-lunch-orders.csv',
     ),
-  ).toEqual(['選手名,学年,弁当']);
+  ).toEqual(['選手名,学年,弁当,個数']);
   expect(
     await csv(
       daily('lunch-summary', 'disabled'),

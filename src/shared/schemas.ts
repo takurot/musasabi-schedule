@@ -4,6 +4,8 @@ import { lunchMenuNumber } from './lunch-menu';
 export const attendance = z.enum(['unanswered', 'present', 'absent']);
 export const carpool = z.enum(['unanswered', 'required', 'not_required']);
 export const lunchType = z.int().min(0).max(5);
+export const maxLunchQuantity = 10;
+export const lunchQuantity = z.int().min(0).max(maxLunchQuantity);
 export const version = z.int().positive();
 export const errorCode = z.enum([
   'INVALID_REQUEST',
@@ -19,7 +21,7 @@ export const errorCode = z.enum([
   'INTERNAL_ERROR',
 ]);
 export type ErrorCode = z.infer<typeof errorCode>;
-const fields = { attendance, carpool, lunchType };
+const fields = { attendance, carpool, lunchType, lunchQuantity };
 export const answerValues = z.object(fields);
 export type AnswerValues = z.infer<typeof answerValues>;
 export const answerPatch = answerValues.partial().extend({ version });
@@ -29,6 +31,7 @@ export const patchStructure = z
     attendance: z.unknown().optional(),
     carpool: z.unknown().optional(),
     lunchType: z.unknown().optional(),
+    lunchQuantity: z.unknown().optional(),
     version: z.unknown(),
   })
   .refine(

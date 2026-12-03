@@ -95,6 +95,7 @@ function Editor({
 }) {
   const [, render] = useState(0);
   const [summary, setSummary] = useState(initial);
+  const [planVersion, setPlanVersion] = useState(0);
   const [freshness, setFreshness] = useState<'latest' | 'loading' | 'failed'>(
     'latest',
   );
@@ -151,7 +152,10 @@ function Editor({
               return saved;
             },
             () => render((r) => r + 1),
-            () => void refreshSummary(),
+            () => {
+              if (manageDrivers) setPlanVersion((revision) => revision + 1);
+              void refreshSummary();
+            },
           ),
         ]),
       ),
@@ -258,7 +262,11 @@ function Editor({
         </p>
       )}
       {manageDrivers && event.carpoolEnabled && (
-        <EventDrivers eventId={event.id} online={online} />
+        <EventDrivers
+          eventId={event.id}
+          online={online}
+          planVersion={planVersion}
+        />
       )}
       {event.lunchEnabled &&
         !summaryOnly &&

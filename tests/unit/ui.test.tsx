@@ -15,6 +15,7 @@ const row: Participant = {
   attendance: 'present',
   carpool: 'required',
   lunchType: 1,
+  lunchQuantity: 1,
   version: 1,
   updatedAt: null,
   editable: true,

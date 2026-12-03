@@ -17,11 +17,14 @@ type DriverForm = { driver?: DriverRecord; displayName: string; seats: string };
 export function EventDrivers({
   eventId,
   online,
+  planVersion,
 }: {
   eventId: string;
   online: boolean;
+  planVersion: number;
 }) {
   const { data, failed, retry } = useResource(eventId, api.eventDrivers);
+  const [driverRevision, setDriverRevision] = useState(0);
   const [form, setForm] = useState<DriverForm>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -52,6 +55,7 @@ export function EventDrivers({
     } finally {
       setForm(undefined);
       retry();
+      setDriverRevision((revision) => revision + 1);
       setSaving(false);
     }
   }
@@ -166,7 +170,96 @@ export function EventDrivers({
             )}
           </>
         )}
+        <CarpoolAllocation
+          key={`${eventId}:${planVersion}:${driverRevision}`}
+          eventId={eventId}
+          online={online}
+        />
       </VStack>
     </section>
+  );
+}
+
+function CarpoolAllocation({
+  eventId,
+  online,
+}: {
+  eventId: string;
+  online: boolean;
+}) {
+  const { data, failed, retry } = useResource(eventId, api.carpoolPlan);
+  const [allocating, setAllocating] = useState(false);
+  const [error, setError] = useState('');
+
+  async function allocate() {
+    setAllocating(true);
+    setError('');
+    try {
+      await api.allocateCarpool(eventId);
+    } catch (cause) {
+      setError(
+        cause instanceof Rejected
+          ? cause.message
+          : '配車結果を確認できませんでした。',
+      );
+    } finally {
+      setAllocating(false);
+      retry();
+    }
+  }
+
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>配車割り当て</Heading>
+      {error && <p role="alert">{error}</p>}
+      {failed ? (
+        <HStack gap={2} wrap="wrap">
+          <Text>配車を取得できませんでした。</Text>
+          <Button label="配車を再取得" onClick={retry} isDisabled={!online} />
+        </HStack>
+      ) : !data ? (
+        <p role="status">配車を取得中…</p>
+      ) : (
+        <>
+          {data.status === 'stale' && (
+            <Text>乗合の条件が変更されました。配車をやり直してください。</Text>
+          )}
+          {data.editable && (
+            <Button
+              label="自動で割り当て"
+              onClick={() => void allocate()}
+              isDisabled={!online || allocating || data.drivers.length === 0}
+            />
+          )}
+          {data.status === 'current' && (
+            <ul className="grid gap-2" aria-label="車両ごとの割り当て">
+              {data.drivers.map((driver) => (
+                <li key={driver.id}>
+                  <Text>
+                    {driver.displayName}（{driver.passengers.length}/
+                    {driver.seats}席）
+                  </Text>
+                  {driver.passengers.length > 0 && (
+                    <ul className="list-disc pl-6">
+                      {driver.passengers.map((passenger) => (
+                        <li key={passenger.id}>{passenger.name}</li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <Text>未割り当て {data.unassigned.length}人</Text>
+          {data.unassigned.length > 0 && (
+            <ul className="list-disc pl-6">
+              {data.unassigned.map((passenger) => (
+                <li key={passenger.id}>{passenger.name}</li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </VStack>
   );
 }
