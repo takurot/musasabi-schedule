@@ -109,7 +109,9 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
   expect(events).toEqual(
     beforeEvents.map((row) => ({ ...row, recurrence_id: null })),
   );
-  expect(participantRows).toEqual(beforeParticipants);
+  expect(participantRows).toEqual(
+    beforeParticipants.map((row) => ({ ...row, lunch_quantity: null })),
+  );
   const withMenuDefaults = (row: Record<string, unknown>) => ({
     ...row,
     price_yen: null,
@@ -138,6 +140,14 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
     .map((row) => {
       if (row.name === 'events')
         return { ...row, sql: String(row.sql).replace(addedColumn, '') };
+      if (row.name === 'event_participants') {
+        const quantityColumn = `, \`lunch_quantity\` INTEGER
+  CONSTRAINT participants_lunch_quantity CHECK (
+    lunch_quantity IS NULL OR (typeof(lunch_quantity) = 'integer' AND lunch_quantity BETWEEN 1 AND 10)
+  )`;
+        expect(row.sql).toContain(quantityColumn);
+        return { ...row, sql: String(row.sql).replace(quantityColumn, '') };
+      }
       if (row.name === 'lunch_menus' || row.name === 'event_lunch_menus') {
         expect(row.sql).toContain(menuColumns);
         return { ...row, sql: String(row.sql).replace(menuColumns, '') };
@@ -172,6 +182,7 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
           memberId: 'demo-member-01',
           version: 2,
           attendance: 'present',
+          lunchQuantity: 1,
         }),
       ]),
     },
