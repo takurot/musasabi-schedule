@@ -5,7 +5,10 @@ import type {
   Summary,
 } from '../../shared/schemas';
 import { eventStatus } from '../../shared/jst';
-import { lunchMenuNumbers } from '../../shared/lunch-menu';
+import {
+  defaultLunchMenuNumbers,
+  lunchMenuNumbers,
+} from '../../shared/lunch-menu';
 import { answerDenial, eventEnd } from '../security/answer-policy';
 import type { Role } from '../security/session';
 import { lunchCount } from './lunch-count';
@@ -30,7 +33,7 @@ const summaryFields = [
   ...['required', 'not_required', 'unanswered'].map((a, i) =>
     count(`p.attendance='present' AND p.carpool='${a}'`, `carpool${i}`),
   ),
-  ...[1, 2, 3, 4, 5].map(
+  ...lunchMenuNumbers.map(
     (i) =>
       `SUM(CASE WHEN p.attendance='present' AND p.lunch_type=${i} THEN ${lunchCount()} ELSE 0 END) AS lunch${i}`,
   ),
@@ -58,28 +61,21 @@ export async function getMonth(
   team: string,
   month: string,
   now: number,
-  children: string[] = [],
 ) {
-  const selectedChild = 'p.member_id IN (SELECT id FROM children)';
   const { results } = await db
     .prepare(
-      `WITH children(id) AS (SELECT value FROM json_each(?))
-       SELECT ${projection},${countAttendance},
-         ${count(`p.attendance='unanswered' AND ${selectedChild}`, 'myUnanswered')},
-         ${count(`e.carpool_enabled=1 AND p.attendance='present' AND p.carpool='unanswered' AND ${selectedChild}`, 'myCarpoolUnanswered')},
+      `SELECT ${projection},${countAttendance},
          (${answerDenial("'general'", '?')}) IS NULL AS responseOpen
        FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
        WHERE ${visible} AND e.event_date >= ? AND e.event_date <= ?
        GROUP BY e.id ORDER BY e.event_date,e.start_time,e.id`,
     )
-    .bind(JSON.stringify(children), now, team, `${month}-01`, `${month}-31`)
+    .bind(now, team, `${month}-01`, `${month}-31`)
     .all<
       EventRow & {
         present: number;
         absent: number;
         unanswered: number;
-        myUnanswered: number;
-        myCarpoolUnanswered: number;
         responseOpen: 0 | 1;
       }
     >();
@@ -147,34 +143,38 @@ export async function getSummary(
     FROM events e LEFT JOIN event_participants p ON ${visibleParticipants} WHERE ${visible} AND e.id=? GROUP BY e.id`,
     )
     .bind(team, id)
-    .first<{
-      eventId: string;
-      eventDate: string;
-      carpoolEnabled: number;
-      lunchEnabled: number;
-      total: number;
-      present: number;
-      absent: number;
-      unanswered: number;
-      carpool0: number;
-      carpool1: number;
-      carpool2: number;
-      lunch1: number;
-      lunch2: number;
-      lunch3: number;
-      lunch4: number;
-      lunch5: number;
-      menuPrices: string;
-    }>();
+    .first<
+      {
+        eventId: string;
+        eventDate: string;
+        carpoolEnabled: number;
+        lunchEnabled: number;
+        total: number;
+        present: number;
+        absent: number;
+        unanswered: number;
+        carpool0: number;
+        carpool1: number;
+        carpool2: number;
+        menuPrices: string;
+      } & Record<`lunch${(typeof lunchMenuNumbers)[number]}`, number>
+    >();
   if (!row) return null;
   const { eventId, eventDate, total, present, absent, unanswered } = row;
-  const byType = [row.lunch1, row.lunch2, row.lunch3, row.lunch4, row.lunch5];
   const prices = JSON.parse(row.menuPrices) as {
     menuNumber: number;
     name: string | null;
     priceYen: number | null;
   }[];
-  const menus = lunchMenuNumbers.map((menuNumber, index) => {
+  const lastMenu = Math.max(
+    defaultLunchMenuNumbers.length,
+    ...prices.map(({ menuNumber }) => menuNumber),
+    ...lunchMenuNumbers.filter((number) => row[`lunch${number}`] > 0),
+  );
+  const byType = lunchMenuNumbers
+    .slice(0, lastMenu)
+    .map((number) => row[`lunch${number}`]);
+  const menus = lunchMenuNumbers.slice(0, lastMenu).map((menuNumber, index) => {
     const menu = prices.find((item) => item.menuNumber === menuNumber);
     const priceYen = menu?.priceYen ?? null;
     const count = byType[index];

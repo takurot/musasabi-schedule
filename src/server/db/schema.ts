@@ -103,6 +103,9 @@ export const events = sqliteTable(
     responseDeadline: text('response_deadline'),
     carpoolEnabled: flag('carpool_enabled'),
     lunchEnabled: flag('lunch_enabled'),
+    lunchMenuCustom: integer('lunch_menu_custom', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     targetType: text('target_type', {
       enum: ['all', 'grades', 'groups', 'members'],
     })
@@ -263,7 +266,7 @@ export const eventParticipants = sqliteTable(
     ),
     check(
       'participants_lunch_check',
-      sql`typeof(${t.lunchType}) = 'integer' AND ${t.lunchType} BETWEEN 0 AND 5`,
+      sql`typeof(${t.lunchType}) = 'integer' AND ${t.lunchType} BETWEEN 0 AND 7`,
     ),
     check(
       'participants_lunch_quantity',
@@ -317,10 +320,10 @@ export const eventLunchMenus = sqliteTable(
       columns: [t.teamId, t.eventId],
       foreignColumns: [events.teamId, events.id],
     }),
-    foreignKey({
-      columns: [t.teamId, t.menuNumber],
-      foreignColumns: [lunchMenus.teamId, lunchMenus.menuNumber],
-    }),
+    check(
+      'event_lunch_menus_number',
+      sql`typeof(${t.menuNumber}) = 'integer' AND ${t.menuNumber} BETWEEN 1 AND 7`,
+    ),
   ],
 );
 

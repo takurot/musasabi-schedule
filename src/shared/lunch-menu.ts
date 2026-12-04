@@ -1,7 +1,9 @@
 import { z } from 'zod';
 
-export const lunchMenuNumber = z.int().min(1).max(5);
-export const lunchMenuNumbers = [1, 2, 3, 4, 5] as const;
+export const defaultLunchMenuNumbers = [1, 2, 3, 4, 5] as const;
+export const lunchMenuNumbers = [...defaultLunchMenuNumbers, 6, 7] as const;
+export const maxLunchMenuNumber = lunchMenuNumbers.length;
+export const lunchMenuNumber = z.int().min(1).max(maxLunchMenuNumber);
 export const lunchMenuImageLimit = 1024 * 1024;
 const price = z.int().nonnegative().max(999_999_999).nullable();
 
@@ -14,7 +16,7 @@ export const lunchMenu = z.object({
   imageUrl: z
     .string()
     .regex(
-      /^\/api\/(?:events\/[^/?#]+\/)?lunch-menus\/[1-5]\/image\?v=[a-f0-9]{64}$/,
+      /^\/api\/(?:events\/[^/?#]+\/lunch-menus\/[1-7]|lunch-menus\/[1-5])\/image\?v=[a-f0-9]{64}$/,
     )
     .nullable(),
 });
@@ -26,7 +28,30 @@ export const lunchMenuUpdate = z.strictObject({
   description: z.string().trim().min(1).max(500).nullable(),
   enabled: z.boolean(),
 });
-export const lunchMenuList = z.object({ menus: z.array(lunchMenu).length(5) });
-export const eventLunchMenuList = lunchMenuList.extend({
+export const lunchMenuList = z.object({
+  menus: z
+    .array(
+      lunchMenu.extend({
+        menuNumber: z.int().min(1).max(defaultLunchMenuNumbers.length),
+      }),
+    )
+    .length(defaultLunchMenuNumbers.length),
+});
+
+export const eventLunchMenuDrafts = z
+  .array(lunchMenuUpdate.extend({ menuNumber: lunchMenuNumber }))
+  .min(defaultLunchMenuNumbers.length)
+  .max(maxLunchMenuNumber)
+  .refine((menus) =>
+    menus.every((menu, index) => menu.menuNumber === index + 1),
+  );
+export type EventLunchMenuDraft = z.infer<typeof eventLunchMenuDrafts>[number];
+
+export const eventLunchMenuList = z.object({
   refreshAllowed: z.boolean(),
+  editAllowed: z.boolean(),
+  menus: z
+    .array(lunchMenu.extend({ orderedQuantity: z.int().nonnegative() }))
+    .min(defaultLunchMenuNumbers.length)
+    .max(maxLunchMenuNumber),
 });

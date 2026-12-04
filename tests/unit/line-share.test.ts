@@ -5,6 +5,8 @@ const event = {
   eventDate: '2026-12-06',
   title: '練習試合',
   meetingTime: '08:00',
+  endTime: '11:00',
+  status: 'scheduled' as const,
   location: 'チームグラウンド',
   responseDeadline: '2026-12-04T12:00:00.000Z',
   carpoolEnabled: true,
@@ -73,6 +75,58 @@ describe('REP-006 LINE daily summary', () => {
     const data = { ...totals, lunch: { byType: [0, 2, 0, 0, 1], total: 12 } };
     const text = formatLineShare(event, data);
     expect(text).toContain('2番：2個\n5番：1個\n合計：12個');
+  });
+
+  it('offers only enabled numbered choices and states pending prices separately', () => {
+    const text = formatLineShare(
+      event,
+      { ...totals, lunch: { total: 2, byType: [0, 0, 0, 0, 0, 0, 2] } },
+      {
+        now: Date.parse('2026-12-04T11:59:59Z'),
+        menus: [
+          { menuNumber: 1, enabled: true, name: null, priceYen: null },
+          { menuNumber: 6, enabled: false, name: null, priceYen: null },
+          { menuNumber: 7, enabled: true, name: 'から揚げ', priceYen: 600 },
+        ],
+      },
+    );
+    expect(text).toContain('7番：2個');
+    expect(text).toContain('1番、7番（から揚げ）から選んで回答してください。');
+    expect(text).toContain('価格未定：1番');
+    expect(text).not.toContain('6番');
+  });
+
+  it.each([
+    ['期限と同時', {}, '2026-12-04T12:00:00Z'],
+    [
+      '予定の終了時刻と同時',
+      { responseDeadline: null },
+      '2026-12-06T02:00:00Z',
+    ],
+    ['中止', { status: 'cancelled' as const }, '2026-12-03T00:00:00Z'],
+    ['終了', { status: 'finished' as const }, '2026-12-03T00:00:00Z'],
+    ['弁当なし', { lunchEnabled: false }, '2026-12-03T00:00:00Z'],
+  ] as const)('%sでは注文を促さない', (_, overrides, now) => {
+    const text = formatLineShare({ ...event, ...overrides }, totals, {
+      now: Date.parse(now),
+      menus: [{ menuNumber: 1, enabled: true, name: null, priceYen: null }],
+    });
+    expect(text).not.toContain('選んで回答してください');
+  });
+
+  it('states an ordered menu price is pending after the deadline without offering more orders', () => {
+    const closed = formatLineShare(event, totals, {
+      now: Date.parse('2026-12-04T12:00:01Z'),
+      menus: [
+        { menuNumber: 1, enabled: false, name: null, priceYen: null },
+        { menuNumber: 2, enabled: true, name: 'から揚げ', priceYen: 650 },
+        { menuNumber: 3, enabled: true, name: null, priceYen: null },
+      ],
+    });
+    expect(closed).toContain('1番：8個');
+    expect(closed).toContain('価格未定：1番');
+    expect(closed).not.toContain('3番');
+    expect(closed).not.toContain('選んで回答してください');
   });
 
   it('handles the JST date rollover and omits unset metadata or unavailable sections', () => {

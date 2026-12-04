@@ -1,3 +1,4 @@
+import { defaultLunchMenuNumbers } from '../../shared/lunch-menu';
 import type { AnswerPatch, ConfirmedAnswer } from '../../shared/schemas';
 import { answerDenial } from '../security/answer-policy';
 import {
@@ -13,7 +14,7 @@ const columns = (prefix = '') =>
 const source = `FROM event_participants p JOIN events e ON e.team_id=p.team_id AND e.id=p.event_id
   WHERE p.team_id=? AND p.event_id=? AND p.member_id=? AND p.excluded_at IS NULL AND e.deleted_at IS NULL`;
 const lunchOffered = `(?=0 OR (?=p.lunch_type AND ?<=${lunchCount()}) OR coalesce((SELECT m.enabled FROM event_lunch_menus m
-  WHERE m.team_id=e.team_id AND m.event_id=e.id AND m.menu_number=?),1)=1)`;
+  WHERE m.team_id=e.team_id AND m.event_id=e.id AND m.menu_number=?), ?<=${defaultLunchMenuNumbers.length})=1)`;
 
 type Denial = 'DEADLINE_EXCEEDED' | 'EVENT_CLOSED';
 type Pending = ConfirmedAnswer & { carpoolEnabled: 0 | 1; lunchEnabled: 0 | 1 };
@@ -78,6 +79,7 @@ export async function saveAnswer(
         lunchType,
         lunchQuantity,
         lunchType,
+        lunchType,
         ...target,
       ),
     db
@@ -115,6 +117,7 @@ export async function saveAnswer(
         lunchType,
         lunchQuantity,
         lunchType,
+        lunchType,
       ),
     db
       .prepare(
@@ -139,19 +142,6 @@ export async function saveAnswer(
         "SELECT CASE WHEN changes()=0 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?) THEN json('invalid') END",
       )
       .bind(id),
-    ...(before &&
-    values &&
-    (before.attendance === 'present' && before.carpool === 'required') !==
-      (values.attendance === 'present' && values.carpool === 'required')
-      ? [
-          db
-            .prepare(
-              `UPDATE event_carpool_plans SET input=NULL WHERE team_id=? AND event_id=?
-              AND EXISTS (SELECT 1 FROM audit_logs WHERE id=?)`,
-            )
-            .bind(principal.teamId, eventId, id),
-        ]
-      : []),
     db
       .prepare(
         `UPDATE sessions SET last_used_at=max(last_used_at,?) WHERE id_hash=? AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,

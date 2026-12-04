@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Card } from '@astryxdesign/core/Card';
-import { Layout, LayoutContent, VStack } from '@astryxdesign/core/Layout';
+import {
+  HStack,
+  Layout,
+  LayoutContent,
+  VStack,
+} from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
+import { validScheduleDate } from '../../shared/jst';
+import type { LunchMenu } from '../../shared/lunch-menu';
 import type {
   EventDetail,
   Participant,
@@ -12,15 +17,13 @@ import type {
 import { api, Rejected } from '../api/client';
 import { AnswerFilters } from '../components/AnswerFilters';
 import { AnswerRow } from '../components/AnswerRow';
+import { OperatorSettings } from '../components/OperatorSettings';
 import { Summary } from '../components/Summary';
-import { EventDrivers } from '../components/EventDrivers';
 import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
-import { preferredRows, readDevice } from '../hooks/device-settings';
-import { formatLineShare } from '../lib/line-share';
+import { eventResponseState, formatLineShare } from '../lib/line-share';
 import { eventKindLabels } from './Dashboard';
-import type { LunchMenu } from '../../shared/lunch-menu';
 
 const notFound = (error: unknown) =>
   error instanceof Rejected && error.code === 'NOT_FOUND';
@@ -34,20 +37,32 @@ const load = async (id: string) => {
 };
 const loadMenus = (id: string) =>
   id ? api.eventLunchMenus(id) : Promise.resolve(null);
+const responseLabels = {
+  open: '受付中',
+  deadline: '受付終了',
+  finished: '終了',
+  cancelled: '中止',
+};
 
 function MenuDetails({ menus }: { menus: LunchMenu[] }) {
   return (
-    <ul className="grid gap-2">
+    <ul className="divide-y divide-border">
       {menus.map((menu) => (
-        <li key={menu.menuNumber}>
+        <li key={menu.menuNumber} className="py-2">
           <VStack gap={1}>
-            <Text>{menu.name ?? `種類 ${menu.menuNumber}`}</Text>
-            {menu.priceYen !== null && (
-              <Text>{menu.priceYen.toLocaleString('ja-JP')} 円</Text>
-            )}
-            {!menu.enabled && (
-              <Text className="text-schedule-warning">⦸ 注文停止</Text>
-            )}
+            <HStack gap={2} wrap="wrap">
+              <Text>
+                {menu.menuNumber}番{menu.name ? `　${menu.name}` : ''}
+              </Text>
+              <Text>
+                {menu.priceYen === null
+                  ? '価格未定'
+                  : `${menu.priceYen.toLocaleString('ja-JP')} 円`}
+              </Text>
+              {!menu.enabled && (
+                <Text className="text-schedule-warning">注文停止</Text>
+              )}
+            </HStack>
             {menu.description && <Text>{menu.description}</Text>}
             {menu.imageUrl && (
               <img
@@ -63,6 +78,7 @@ function MenuDetails({ menus }: { menus: LunchMenu[] }) {
     </ul>
   );
 }
+
 function useOnline() {
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
@@ -76,53 +92,70 @@ function useOnline() {
   }, []);
   return online;
 }
+
 function Editor({
   event,
   rows,
   summary: initial,
-  summaryOnly,
   teamId,
-  manageDrivers,
   canExport,
 }: {
   event: EventDetail;
   rows: Participant[];
   summary: SummaryData;
-  summaryOnly: boolean;
   teamId?: string;
-  manageDrivers?: boolean;
   canExport?: boolean;
 }) {
   const [, render] = useState(0);
   const [summary, setSummary] = useState(initial);
-  const [planVersion, setPlanVersion] = useState(0);
   const [freshness, setFreshness] = useState<'latest' | 'loading' | 'failed'>(
     'latest',
   );
   const [missing, setMissing] = useState<string[]>([]);
+  const [editing, setEditing] = useState<string>();
+  const answersHeading = useRef<HTMLHeadingElement>(null);
   const generation = useRef(0);
   const [filters, setFilters] = useState(initialFilters);
   const online = useOnline();
   const menuResource = useResource(
-    event.lunchEnabled && !summaryOnly ? event.id : '',
+    event.lunchEnabled ? event.id : '',
     loadMenus,
   );
-  const [refreshedMenus, setRefreshedMenus] =
-    useState<Awaited<ReturnType<typeof api.eventLunchMenus>>>();
-  const [menuConfirmation, setMenuConfirmation] = useState(false);
-  const [menuRefresh, setMenuRefresh] = useState<
-    'saving' | 'failed' | 'saved'
-  >();
-  const eventMenus = refreshedMenus ?? menuResource.data;
-  const menuDetails =
-    eventMenus?.menus.filter(
-      (menu) =>
-        menu.name ||
-        menu.priceYen !== null ||
-        menu.description ||
-        menu.imageUrl ||
-        !menu.enabled,
-    ) ?? [];
+  const eventMenus = menuResource.data?.menus;
+  const params = new URLSearchParams(window.location.search);
+  const day = params.get('day');
+  const kind = params.get('kind');
+  const dayContext = !!day && validScheduleDate(day);
+  const returnHref = dayContext
+    ? `/schedule/${day}${kind ? `?type=${encodeURIComponent(kind)}` : ''}`
+    : '/';
+  const returnText = dayContext
+    ? `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日の予定に戻る`
+    : '月間予定に戻る';
+  const editPath = `/admin/events/${encodeURIComponent(event.id)}${dayContext ? `?${new URLSearchParams({ day, ...(kind ? { kind } : {}) })}` : ''}`;
+  const response = eventResponseState(event, Date.now());
+
+  useEffect(() => {
+    const jump = () => {
+      const query = new URLSearchParams(window.location.search);
+      if (
+        window.location.hash !== '#summary' &&
+        query.get('view') !== 'summary'
+      )
+        return;
+      const summary = document.getElementById('summary');
+      summary?.scrollIntoView?.();
+      summary?.focus({ preventScroll: true });
+    };
+    jump();
+    window.addEventListener('hashchange', jump);
+    window.addEventListener('popstate', jump);
+    return () => {
+      window.removeEventListener('hashchange', jump);
+      window.removeEventListener('popstate', jump);
+    };
+  }, []);
+
   async function refreshSummary() {
     const request = ++generation.current;
     setFreshness('loading');
@@ -138,6 +171,7 @@ function Editor({
       return false;
     }
   }
+
   const [queues] = useState(
     () =>
       new Map(
@@ -152,10 +186,7 @@ function Editor({
               return saved;
             },
             () => render((r) => r + 1),
-            () => {
-              if (manageDrivers) setPlanVersion((revision) => revision + 1);
-              void refreshSummary();
-            },
+            () => void refreshSummary(),
           ),
         ]),
       ),
@@ -168,6 +199,8 @@ function Editor({
       setMissing((prev) =>
         prev.includes(memberId) ? prev : [...prev, memberId],
       );
+      setEditing((current) => (current === memberId ? undefined : current));
+      focusAnswers();
     }
     try {
       const answers = await api.participants(event.id);
@@ -187,6 +220,37 @@ function Editor({
       void refreshSummary();
     }
   }
+
+  function matchingRows(
+    source: Participant[],
+    pinned: (memberId: string) => boolean,
+  ) {
+    return visibleRows(
+      source,
+      filters,
+      event.carpoolEnabled,
+      event.lunchEnabled,
+      pinned,
+    );
+  }
+
+  function focusAnswers() {
+    answersHeading.current?.focus();
+  }
+
+  function restoreAnswerFocus(
+    queue: SaveQueue,
+    button: HTMLButtonElement | null,
+    editorStaysOpen: boolean,
+  ) {
+    if (
+      button &&
+      (editorStaysOpen || matchingRows([queue.draft], () => false).length)
+    )
+      button.focus();
+    else focusAnswers();
+  }
+
   const awaitingReadback = [...queues.values()].some(
     (queue) =>
       queue.state === 'uncertain' && !missing.includes(queue.row.memberId),
@@ -199,60 +263,72 @@ function Editor({
     freshness === 'latest' &&
     !awaitingReadback &&
     !hasUnconfirmedChange
-      ? formatLineShare(event, summary)
+      ? () =>
+          formatLineShare(event, summary, {
+            menus: eventMenus ?? [],
+            now: Date.now(),
+          })
       : undefined;
-  const visible = preferredRows(
-    visibleRows(
-      confirmed,
-      filters,
-      event.carpoolEnabled,
-      event.lunchEnabled,
-      (id) => queues.get(id)?.pinned ?? false,
-    ),
-    readDevice(teamId),
+  const visible = matchingRows(
+    confirmed,
+    (id) => id === editing || (queues.get(id)?.pinned ?? false),
   );
+
   return (
     <VStack gap={4}>
       <a
         className="flex min-h-tap items-center text-accent focus-visible:outline-2 focus-visible:outline-accent"
-        href="/"
+        href={returnHref}
       >
-        月間予定に戻る
+        {returnText}
       </a>
-      <Card>
-        <VStack gap={2}>
-          <Heading level={1}>{event.title}</Heading>
-          <Text>
-            {event.eventDate} {event.location}
-          </Text>
-          <Text>
-            種別：{eventKindLabels[event.eventType] ?? event.eventType}
-          </Text>
-          <Text>集合：{event.meetingTime ?? '未設定'}</Text>
-          <Text>開始：{event.startTime ?? '未設定'}</Text>
-          <Text>終了：{event.endTime ?? '未設定'}</Text>
-          {event.status === 'cancelled' && (
-            <p className="bg-schedule-danger-surface p-2 text-schedule-danger">
-              ⦸ 中止
-            </p>
-          )}
-          {event.status === 'finished' && <Text>✓ 終了</Text>}
-          {event.responseDeadline && (
+      <header>
+        <VStack gap={1}>
+          <HStack gap={2} wrap="wrap" justify="between">
+            <Heading level={1} className="min-w-0 wrap-anywhere">
+              {event.title}
+            </Heading>
+            {canExport && (
+              <Button label="予定を編集" href={editPath} variant="ghost" />
+            )}
+          </HStack>
+          <HStack gap={2} wrap="wrap">
+            <Text>{event.eventDate}</Text>
+            <Text>集合：{event.meetingTime ?? '未設定'}</Text>
+            <Text>開始：{event.startTime ?? '未設定'}</Text>
+            <Text>終了：{event.endTime ?? '未設定'}</Text>
+          </HStack>
+          <HStack gap={2} wrap="wrap">
             <Text>
-              回答期限:{' '}
-              {new Intl.DateTimeFormat('ja-JP', {
-                timeZone: 'Asia/Tokyo',
-                dateStyle: 'short',
-                timeStyle: 'short',
-              }).format(new Date(event.responseDeadline))}{' '}
-              JST
+              種別：{eventKindLabels[event.eventType] ?? event.eventType}
             </Text>
+            {event.location && (
+              <Text className="min-w-0 wrap-anywhere">{event.location}</Text>
+            )}
+          </HStack>
+          <HStack gap={2} wrap="wrap">
+            <Text
+              className={`whitespace-nowrap font-semibold ${response === 'open' ? 'text-schedule-success' : 'text-schedule-danger'}`}
+            >
+              {responseLabels[response]}
+            </Text>
+            {event.responseDeadline && (
+              <Text>
+                回答期限:{' '}
+                {new Intl.DateTimeFormat('ja-JP', {
+                  timeZone: 'Asia/Tokyo',
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                }).format(new Date(event.responseDeadline))}{' '}
+                JST
+              </Text>
+            )}
+          </HStack>
+          {response !== 'open' && (
+            <Text type="supporting">管理者は回答を訂正できます。</Text>
           )}
-          <Text>
-            中止・終了・期限超過の場合、管理ログインだけが回答を訂正できます。
-          </Text>
         </VStack>
-      </Card>
+      </header>
       {!online && (
         <p
           role="status"
@@ -261,86 +337,118 @@ function Editor({
           ⦸ オフラインです。変更できません。
         </p>
       )}
-      {manageDrivers && event.carpoolEnabled && (
-        <EventDrivers
-          eventId={event.id}
-          online={online}
-          planVersion={planVersion}
-        />
-      )}
-      {event.lunchEnabled &&
-        !summaryOnly &&
-        (menuDetails.length > 0 ||
-          eventMenus?.refreshAllowed ||
-          menuResource.failed) && (
-          <Card>
-            <VStack gap={2}>
-              <Heading level={2}>弁当メニュー</Heading>
-              {menuDetails.length > 0 && <MenuDetails menus={menuDetails} />}
-              {menuResource.failed && (
-                <>
-                  <p role="alert" className="text-schedule-danger">
-                    ⚠ 弁当メニューを取得できませんでした
-                  </p>
-                  <Button
-                    label="弁当メニューを再読み込み"
-                    onClick={menuResource.retry}
-                    isDisabled={!online}
-                  />
-                </>
-              )}
-              {!!eventMenus?.refreshAllowed && (
-                <Button
-                  label="弁当メニューを再取得"
-                  onClick={() => setMenuConfirmation(true)}
-                  isDisabled={
-                    !online || menuRefresh === 'saving' || hasUnconfirmedChange
-                  }
-                />
-              )}
-              {menuRefresh === 'saved' && (
-                <p role="status" className="text-schedule-success">
-                  ✓ 弁当メニューを更新しました
-                </p>
-              )}
-              {menuRefresh === 'failed' && (
-                <p role="alert" className="text-schedule-danger">
-                  ⚠ 弁当メニューを更新できませんでした
-                </p>
-              )}
-              {menuConfirmation && (
-                <AlertDialog
-                  isOpen
-                  onOpenChange={setMenuConfirmation}
-                  title="最新の弁当メニューを反映しますか？"
-                  description="回答と注文数は保持します。名称や価格は最新の設定に更新され、集計金額が変わることがあります。"
-                  actionLabel="反映する"
-                  cancelLabel="取り消す"
-                  onAction={async () => {
-                    setMenuConfirmation(false);
-                    if (!online) return;
-                    setMenuRefresh('saving');
-                    try {
-                      setRefreshedMenus(
-                        await api.refreshEventLunchMenus(event.id),
-                      );
-                      setMenuRefresh('saved');
-                      void refreshSummary();
-                    } catch {
-                      setMenuRefresh('failed');
-                    }
+      <section aria-labelledby="answers-title">
+        <VStack gap={2}>
+          <HStack gap={2} wrap="wrap">
+            <Heading
+              ref={answersHeading}
+              level={2}
+              id="answers-title"
+              tabIndex={-1}
+            >
+              回答一覧
+            </Heading>
+            <Text type="supporting">
+              {visible.length} / {confirmed.length}人
+            </Text>
+          </HStack>
+          <AnswerFilters
+            value={filters}
+            carpool={event.carpoolEnabled}
+            lunch={event.lunchEnabled}
+            menus={eventMenus}
+            onChange={setFilters}
+          />
+          {teamId && <OperatorSettings key={teamId} teamId={teamId} />}
+          {visible.length === 0 && (
+            <Text>
+              {confirmed.length
+                ? '絞り込み結果はありません'
+                : '対象者はいません'}
+            </Text>
+          )}
+          {missing.map((id) => (
+            <section
+              role="alert"
+              key={id}
+              className="bg-schedule-danger-surface p-2 text-schedule-danger"
+            >
+              <p>回答対象が見つかりません：{queues.get(id)?.row.name}</p>
+              <Button
+                label="対象外の回答を閉じる"
+                onClick={() => {
+                  queues.delete(id);
+                  setMissing((rows) =>
+                    rows.filter((memberId) => memberId !== id),
+                  );
+                  focusAnswers();
+                }}
+              />
+            </section>
+          ))}
+          <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
+            {visible.map(({ memberId }) => {
+              const queue = queues.get(memberId)!;
+              return (
+                <AnswerRow
+                  key={memberId}
+                  queue={queue}
+                  event={event}
+                  menus={eventMenus}
+                  online={online}
+                  editing={editing === memberId}
+                  onEdit={() => setEditing(memberId)}
+                  onDone={(button) => {
+                    setEditing(undefined);
+                    restoreAnswerFocus(queue, button, false);
                   }}
+                  onDismiss={(button) =>
+                    restoreAnswerFocus(queue, button, editing === memberId)
+                  }
+                  reload={() => recover(memberId, queue)}
+                />
+              );
+            })}
+          </ul>
+        </VStack>
+      </section>
+      {event.lunchEnabled && (
+        <section aria-labelledby="lunch-title">
+          <VStack gap={2}>
+            <HStack gap={2} wrap="wrap" justify="between">
+              <Heading level={2} id="lunch-title">
+                弁当の選択肢
+              </Heading>
+              {canExport && (
+                <Button
+                  label="弁当を編集"
+                  href={`${editPath}#lunch`}
+                  variant="ghost"
                 />
               )}
-            </VStack>
-          </Card>
-        )}
+            </HStack>
+            {eventMenus && <MenuDetails menus={eventMenus} />}
+            {menuResource.failed && (
+              <>
+                <p role="alert" className="text-schedule-danger">
+                  ⚠ 弁当メニューを取得できませんでした
+                </p>
+                <Button
+                  label="弁当メニューを再読み込み"
+                  onClick={menuResource.retry}
+                  isDisabled={!online}
+                />
+              </>
+            )}
+          </VStack>
+        </section>
+      )}
       <Summary
         data={summary}
         rows={confirmed}
         stale={freshness === 'failed'}
         shareText={shareText}
-        canExport={canExport}
+        canExport={canExport && online}
       />
       {freshness === 'loading' && <p role="status">集計を更新中…</p>}
       {freshness === 'latest' && (
@@ -355,73 +463,16 @@ function Editor({
           onClick={() => void refreshSummary()}
         />
       )}
-      {!summaryOnly && (
-        <section>
-          <VStack gap={3}>
-            <Heading level={2}>回答一覧</Heading>
-            <AnswerFilters
-              value={filters}
-              carpool={event.carpoolEnabled}
-              lunch={event.lunchEnabled}
-              onChange={setFilters}
-            />
-            {visible.length === 0 && (
-              <Text>
-                {confirmed.length
-                  ? '絞り込み結果はありません'
-                  : '対象者はいません'}
-              </Text>
-            )}
-            {missing.map((id) => (
-              <section
-                role="alert"
-                key={id}
-                className="bg-schedule-danger-surface p-2 text-schedule-danger"
-              >
-                <p>回答対象が見つかりません：{queues.get(id)?.row.name}</p>
-                <Button
-                  label="対象外の回答を閉じる"
-                  onClick={() => {
-                    queues.delete(id);
-                    setMissing((rows) =>
-                      rows.filter((memberId) => memberId !== id),
-                    );
-                  }}
-                />
-              </section>
-            ))}
-            <ul className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
-              {visible.map(({ memberId }) => {
-                const queue = queues.get(memberId)!;
-                return (
-                  <AnswerRow
-                    key={memberId}
-                    queue={queue}
-                    event={event}
-                    menus={eventMenus?.menus}
-                    online={online}
-                    reload={() => recover(memberId, queue)}
-                  />
-                );
-              })}
-            </ul>
-          </VStack>
-        </section>
-      )}
     </VStack>
   );
 }
 export function Event({
   id,
-  summaryOnly,
   teamId,
-  manageDrivers,
   canExport,
 }: {
   id: string;
-  summaryOnly: boolean;
   teamId?: string;
-  manageDrivers?: boolean;
   canExport?: boolean;
 }) {
   const { data, failed, retry } = useResource(id, load);
@@ -434,14 +485,7 @@ export function Event({
             <Button label="再試行" onClick={retry} />
           </section>
         ) : data ? (
-          <Editor
-            key={id}
-            {...data}
-            summaryOnly={summaryOnly}
-            teamId={teamId}
-            manageDrivers={manageDrivers}
-            canExport={canExport}
-          />
+          <Editor key={id} {...data} teamId={teamId} canExport={canExport} />
         ) : (
           <p role="status">回答を読み込み中…</p>
         )}

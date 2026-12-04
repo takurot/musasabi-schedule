@@ -51,19 +51,13 @@ import {
   writeLunchMenu,
   writeLunchMenuImage,
 } from './routes/lunch-menus';
-import { readEventDrivers, writeEventDriver } from './routes/event-drivers';
-import { readCarpoolPlan, writeCarpoolPlan } from './routes/event-carpool-plan';
 import { bulkMembers } from './routes/member-bulk';
 import {
   auditList,
   readSettings,
   writeSettings,
 } from './routes/admin-settings';
-import {
-  listChildChoices,
-  listMembers,
-  manageMembers,
-} from './routes/member-management';
+import { listMembers, manageMembers } from './routes/member-management';
 
 function createApp({
   now = Date.now,
@@ -156,12 +150,6 @@ function createApp({
   events.get('/:id/lunch-menus', readEventLunchMenus(now));
   events.post('/:id/lunch-menus/refresh', refreshEventLunchMenus(now));
   events.get('/:id/lunch-menus/:number/image', readLunchMenuImage);
-  events.get('/:id/carpool-plan', readCarpoolPlan);
-  events.post('/:id/carpool-plan', writeCarpoolPlan(now));
-  events.get('/:id/drivers', readEventDrivers);
-  events.post('/:id/drivers', writeEventDriver(now));
-  events.patch('/:id/drivers/:driverId', writeEventDriver(now));
-  app.get('/api/account/member-choices', protect, listChildChoices);
   app.get('/api/account/teams', protect, readAccountTeams);
   app.post('/api/account/teams', protect, createAccountTeam(now));
   app.post('/api/account/teams/join', protect, joinAccountTeam(now));
@@ -232,22 +220,9 @@ function createApp({
     const months = c.req.queries('month');
     if (months?.length !== 1 || !validMonth(months[0]))
       return failure(c, 'INVALID_REQUEST');
-    const values = c.req.query('children');
-    const children = values?.split(',') ?? [];
-    if (
-      children.length > 50 ||
-      children.some((id) => !/^[-_A-Za-z0-9]{1,80}$/.test(id))
-    )
-      return failure(c, 'INVALID_REQUEST');
     return success(
       c,
-      await getMonth(
-        c.env.DB,
-        c.get('principal').teamId,
-        months[0],
-        now(),
-        children,
-      ),
+      await getMonth(c.env.DB, c.get('principal').teamId, months[0], now()),
     );
   });
   events.get('/:id', async (c) =>

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { assertRenderedContrast } from './contrast';
 
 async function login(page: Page) {
@@ -9,6 +9,10 @@ async function login(page: Page) {
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();
   await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
 }
+async function openAnswer(row: Locator) {
+  await row.getByRole('button', { name: /の回答を編集$/ }).click();
+}
+
 test.beforeEach(async ({ page }) => login(page));
 
 async function fixedMonth(page: Page) {
@@ -44,13 +48,17 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const row = page
       .getByRole('listitem')
       .filter({ has: page.getByRole('heading', { name: new RegExp(name) }) });
+    await openAnswer(row);
     await row.getByLabel('出欠').selectOption('present');
     await expect(row.getByText('保存済み')).toBeVisible();
     await row.getByLabel('乗合').selectOption('required');
     await expect(row.getByText('保存済み')).toBeVisible();
     await page.reload();
+    await openAnswer(row);
     await expect(row.getByLabel('出欠')).toHaveValue('present');
-    await expect(row.getByText('✓ 出席')).toHaveCSS(
+    await expect(
+      row.locator('section').first().getByText('出席', { exact: true }),
+    ).toHaveCSS(
       'color',
       colorScheme === 'light' ? 'rgb(27, 127, 52)' : 'rgb(50, 215, 75)',
     );
@@ -106,8 +114,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const row = page
       .getByRole('listitem')
       .filter({ has: page.getByRole('heading', { name: new RegExp(name) }) });
-    await expect(row.getByLabel('出欠')).toHaveValue('unanswered');
     await page.getByLabel('出欠で絞り込み').selectOption('unanswered');
+    await openAnswer(row);
+    await expect(row.getByLabel('出欠')).toHaveValue('unanswered');
     await row.getByLabel('出欠').selectOption('present');
     await expect(
       row.getByText('保存結果を確認できません。再取得してください'),
@@ -146,9 +155,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
       row.getByText('最新値を取得しました。内容を確認してください'),
     ).toBeVisible();
     await row.getByRole('button', { name: '確認を閉じる' }).click();
+    await expect(row.getByLabel('乗合')).toBeEnabled();
+    await row.getByRole('button', { name: /の回答編集を閉じる$/ }).click();
     await expect(row).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '回答一覧' })).toBeFocused();
     expect(patches).toBe(1);
     await page.getByRole('button', { name: '絞り込みをリセット' }).click();
+    await openAnswer(row);
     await expect(row.getByLabel('出欠')).toHaveValue('present');
   });
 }
@@ -199,6 +212,7 @@ test('MVP-SAVE hung network reaches uncertainty without automatic retries', asyn
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: /架空 選手05/ }) });
   try {
+    await openAnswer(row);
     await row.getByLabel('出欠').selectOption('present');
     await expect(row.getByText('保存中…')).toBeVisible();
     await expect(
@@ -249,7 +263,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         'active navigation: accent/surface',
       );
       await assertRenderedContrast(
-        page.getByRole('link', { name: '回答', exact: true }),
+        page.getByRole('link', { name: '設定', exact: true }),
         'inactive navigation: text/surface',
       );
       await assertRenderedContrast(tab, 'primary button');
@@ -276,7 +290,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
         'weekday: secondary/background',
       );
       await page.goto('/events/demo-event-11');
-      await assertRenderedContrast(page.getByText('⦸ 中止'), 'cancelled alert');
+      await assertRenderedContrast(
+        page.getByText('中止', { exact: true }),
+        'cancelled alert',
+      );
       await assertRenderedContrast(
         page.getByText(/ⓘ 未回答が/),
         'warning alert',
@@ -286,19 +303,20 @@ for (const colorScheme of ['light', 'dark'] as const) {
           name: colorScheme === 'light' ? /架空 選手07/ : /架空 選手08/,
         }),
       });
+      await openAnswer(row);
       const attendance = row.getByLabel('出欠');
       await assertRenderedContrast(
-        row.getByText('ⓘ 未回答', { exact: true }),
+        row.locator('section').first().getByText('未回答', { exact: true }),
         'unanswered',
       );
       for (const [value, label] of [
-        ['present', '✓ 出席'],
-        ['absent', '× 欠席'],
+        ['present', '出席'],
+        ['absent', '欠席'],
       ]) {
         await attendance.selectOption(value);
         await expect(row.getByText('保存済み')).toBeVisible();
         await assertRenderedContrast(
-          row.getByText(label, { exact: true }),
+          row.locator('section').first().getByText(label, { exact: true }),
           value,
         );
       }
@@ -321,7 +339,7 @@ test('F3/F4 built preview serves hashed assets and follows OS theme changes with
   await expect(
     page.locator('script[type="module"][src^="/assets/"]'),
   ).toHaveCount(1);
-  const alert = page.getByText('⦸ 中止', { exact: true });
+  const alert = page.getByText('中止', { exact: true });
   await expect(alert).toHaveCSS('color', 'rgb(198, 40, 40)');
   await assertRenderedContrast(alert, 'system light cancellation');
   await page.emulateMedia({ colorScheme: 'dark' });

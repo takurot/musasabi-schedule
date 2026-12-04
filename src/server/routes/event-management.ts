@@ -11,7 +11,7 @@ import {
   shiftDeadline,
 } from '../../shared/recurrence';
 import { operatorName } from '../security/answer-policy';
-import { snapshotMenuColumns, snapshotMenuValues } from './event-lunch-menus';
+import { eventMenuSnapshot, saveEventLunchMenus } from './event-lunch-menus';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, digest, sessionBindings } from '../security/session';
 import { recordEventNotifications } from '../services/event-notifications';
@@ -21,7 +21,7 @@ export const eligible = `m.team_id=?1 AND m.status='active' AND CASE ?2
   WHEN 'groups' THEN m.group_name IN(SELECT value FROM json_each(?3))
   WHEN 'members' THEN m.id IN(SELECT value FROM json_each(?3)) ELSE 0 END`;
 
-export const rowJSON = `json_object('id',e.id,'title',e.title,'eventType',e.event_type,'eventDate',e.event_date,'meetingTime',e.meeting_time,'startTime',e.start_time,'endTime',e.end_time,'location',e.location,'mapUrl',e.map_url,'opponent',e.opponent,'description',e.description,'responseDeadline',e.response_deadline,'carpoolEnabled',e.carpool_enabled,'lunchEnabled',e.lunch_enabled,'targetType',e.target_type,'targetFilter',json(e.target_filter),'status',e.status,'deletedAt',e.deleted_at)`;
+export const rowJSON = `json_object('id',e.id,'title',e.title,'eventType',e.event_type,'eventDate',e.event_date,'meetingTime',e.meeting_time,'startTime',e.start_time,'endTime',e.end_time,'location',e.location,'mapUrl',e.map_url,'opponent',e.opponent,'description',e.description,'responseDeadline',e.response_deadline,'carpoolEnabled',e.carpool_enabled,'lunchEnabled',e.lunch_enabled,'targetType',e.target_type,'targetFilter',json(e.target_filter),'status',e.status,'deletedAt',e.deleted_at,'lunchMenus',json(${eventMenuSnapshot}))`;
 
 export const recurrenceEditBaseline = (snapshot: string, updatedAt: string) =>
   digest(JSON.stringify([snapshot, updatedAt]));
@@ -36,6 +36,8 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
   if (!parsed.success || names === undefined)
     return failure(c, 'INVALID_REQUEST');
   const { recurrence, ...event } = parsed.data;
+  if (event.eventLunchMenus && !event.lunchEnabled)
+    return failure(c, 'VALIDATION_ERROR');
   const target = targets.safeParse(event);
   if (!target.success) return failure(c, 'VALIDATION_ERROR');
   const { targetType, targetFilter } = target.data;
@@ -89,7 +91,7 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
       at = new Date(now).toISOString();
     const id = crypto.randomUUID();
     const identity = sessionBindings(actor, now);
-    const [active, targetCount, staged, created, , , , audit] = await db.batch<{
+    const [active, targetCount, staged, created] = await db.batch<{
       active?: number;
       matches?: number;
     }>([
@@ -121,8 +123,8 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
         ),
       db
         .prepare(
-          `INSERT INTO events(id,team_id,title,event_type,event_date,meeting_time,start_time,end_time,location,map_url,opponent,description,response_deadline,carpool_enabled,lunch_enabled,target_type,target_filter,status,created_by,created_at,updated_at)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
+          `INSERT INTO events(id,team_id,title,event_type,event_date,meeting_time,start_time,end_time,location,map_url,opponent,description,response_deadline,carpool_enabled,lunch_enabled,lunch_menu_custom,target_type,target_filter,status,created_by,created_at,updated_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
         )
         .bind(
           id,
@@ -140,6 +142,7 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
           event.responseDeadline ?? null,
           Number(event.carpoolEnabled),
           Number(event.lunchEnabled),
+          Number(!!event.eventLunchMenus),
           targetType,
           filter,
           event.status,
@@ -159,12 +162,9 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
       SELECT m.team_id,?4,m.id FROM members m WHERE ${eligible} AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?5)`,
         )
         .bind(team, targetType, filter, id, auditId),
-      db
-        .prepare(
-          `INSERT INTO event_lunch_menus(team_id,event_id,${snapshotMenuColumns})
-      SELECT m.team_id,?,${snapshotMenuValues} FROM lunch_menus m WHERE m.team_id=? AND ?=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
-        )
-        .bind(id, team, Number(event.lunchEnabled), auditId),
+      ...(event.lunchEnabled
+        ? saveEventLunchMenus(db, team, [id], auditId, event.eventLunchMenus)
+        : []),
       db
         .prepare(
           `UPDATE audit_logs SET after_json=(SELECT CASE WHEN ? IS NULL THEN ${rowJSON}
@@ -193,7 +193,6 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
     if (!staged.meta.changes) return failure(c, 'VALIDATION_ERROR');
     if (created.meta.changes !== 1)
       throw new Error('Event write not committed');
-    if (audit.meta.changes !== 1) throw new Error('Event write not committed');
     return success(c, { id });
   });
 };
@@ -292,8 +291,8 @@ async function createSeries(
     requireChanges(1),
     db
       .prepare(
-        `INSERT INTO events(id,team_id,title,event_type,event_date,meeting_time,start_time,end_time,location,map_url,opponent,description,response_deadline,carpool_enabled,lunch_enabled,target_type,target_filter,status,created_by,created_at,updated_at,recurrence_id)
-      SELECT json_extract(o.value,'$[0]'),?,?,?,json_extract(o.value,'$[2]'),?,?,?,?,?,?,?,json_extract(o.value,'$[3]'),?,?,?,?,?,?,?,?,?
+        `INSERT INTO events(id,team_id,title,event_type,event_date,meeting_time,start_time,end_time,location,map_url,opponent,description,response_deadline,carpool_enabled,lunch_enabled,lunch_menu_custom,target_type,target_filter,status,created_by,created_at,updated_at,recurrence_id)
+      SELECT json_extract(o.value,'$[0]'),?,?,?,json_extract(o.value,'$[2]'),?,?,?,?,?,?,?,json_extract(o.value,'$[3]'),?,?,?,?,?,?,?,?,?,?
       FROM json_each(?) o WHERE ${marker}`,
       )
       .bind(
@@ -309,6 +308,7 @@ async function createSeries(
         event.description ?? null,
         Number(event.carpoolEnabled),
         enabledLunch,
+        Number(!!event.eventLunchMenus),
         targetType,
         filter,
         event.status,
@@ -333,19 +333,15 @@ async function createSeries(
       AND ${marker} THEN json('invalid') END`,
       )
       .bind(teamId, targetType, filter, occurrences.length, auditId),
-    db
-      .prepare(
-        `INSERT INTO event_lunch_menus(team_id,event_id,${snapshotMenuColumns})
-      SELECT m.team_id,json_extract(o.value,'$[0]'),${snapshotMenuValues}
-      FROM lunch_menus m CROSS JOIN json_each(?) o WHERE m.team_id=? AND ?=1 AND ${marker}`,
-      )
-      .bind(rows, teamId, enabledLunch, auditId),
-    db
-      .prepare(
-        `SELECT CASE WHEN changes() != (SELECT count(*) FROM lunch_menus WHERE team_id=?) * ? * ?
-      AND ${marker} THEN json('invalid') END`,
-      )
-      .bind(teamId, enabledLunch, occurrences.length, auditId),
+    ...(event.lunchEnabled
+      ? saveEventLunchMenus(
+          db,
+          teamId,
+          occurrences.map(([eventId]) => eventId),
+          auditId,
+          event.eventLunchMenus,
+        )
+      : []),
     db
       .prepare(
         `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,after_json,created_at)
@@ -449,9 +445,15 @@ export async function eventEditData(c: Ctx) {
     .first<{ json: string; updatedAt: string; recurrenceId?: string | null }>();
   if (!row) return failure(c, 'NOT_FOUND');
   if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
-  const { id: _id, deletedAt: _deleted, ...value } = JSON.parse(row.json);
+  const {
+    id: _id,
+    deletedAt: _deleted,
+    lunchMenus: _menus,
+    ...value
+  } = JSON.parse(row.json);
   void _id;
   void _deleted;
+  void _menus;
   const input = {
     ...value,
     carpoolEnabled: !!value.carpoolEnabled,
@@ -459,9 +461,7 @@ export async function eventEditData(c: Ctx) {
   };
   if (!includeRecurrence) return success(c, eventInput.parse(input));
   const recurrenceId = row.recurrenceId ?? null;
-  const editBaseline = recurrenceId
-    ? await recurrenceEditBaseline(row.json, row.updatedAt)
-    : undefined;
+  const editBaseline = await recurrenceEditBaseline(row.json, row.updatedAt);
   return success(
     c,
     managedEventInput.parse({ ...input, recurrenceId, editBaseline }),

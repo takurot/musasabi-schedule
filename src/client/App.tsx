@@ -15,7 +15,12 @@ import { musasabiTheme } from './styles/musasabi.js';
 import { Dashboard } from './pages/Dashboard';
 import { Event } from './pages/Event';
 import { MonthlyReport } from './pages/MonthlyReport';
-import { type Mode, readMode, rememberMode, Settings } from './pages/Settings';
+import {
+  type Mode,
+  readMode,
+  rememberMode,
+  ThemeMenu,
+} from './components/ThemeMenu';
 import { PwaUpdate } from './pwa/PwaUpdate';
 import { validScheduleDate } from '../shared/jst';
 
@@ -69,25 +74,15 @@ function AppContent({
     ? path.slice(schedulePrefix.length)
     : undefined;
   const invalidDate = day !== undefined && !validScheduleDate(day);
-  const summaryOnly =
-    new URLSearchParams(location.search).get('view') === 'summary';
-  const nav = [
-    ['/', '予定'],
-    [match ? match[0] : '/answers', '回答'],
-    [match ? `${match[0]}?view=summary` : '/reports', '集計'],
-    ['/account', '設定'],
-  ];
-  const current = match
-    ? summaryOnly
-      ? '集計'
-      : '回答'
-    : path === '/answers'
-      ? '回答'
-      : path === '/summary' || path === '/reports'
-        ? '集計'
-        : path === '/settings' || path === '/account'
-          ? '設定'
-          : '予定';
+  const admin = session.role === 'admin';
+  const settings = ['/settings', '/account', '/admin/settings'].includes(path);
+  const current = settings || path.startsWith('/admin/') ? '設定' : '予定';
+  const nav = admin
+    ? [
+        ['/', '予定'],
+        ['/settings', '設定'],
+      ]
+    : [['/', '予定']];
   return (
     <>
       {checking && verifying}
@@ -97,40 +92,53 @@ function AppContent({
         inert={checking}
         className="min-h-screen bg-body text-primary"
       >
-        <header className="mx-auto max-w-6xl px-4 py-3">
-          <HStack gap={2}>
+        <header className="mx-auto max-w-6xl px-4 py-2 md:flex md:items-center md:justify-between md:gap-4">
+          <HStack gap={2} wrap="wrap">
             <Heading level={2}>musasabi</Heading>
-            {session.role === 'admin' && (
+            {session.personal && (
               <a
-                href="/admin/settings"
-                className="flex min-h-tap items-center text-accent"
+                href="/teams"
+                aria-current={path === '/teams' ? 'page' : undefined}
+                className="flex min-h-tap items-center text-accent focus-visible:outline-2 focus-visible:outline-accent"
               >
-                管理設定
+                所属チーム
               </a>
             )}
-            <Button label="ログアウト" clickAction={signOut} />
+            <Button label="ログアウト" variant="ghost" clickAction={signOut} />
           </HStack>
+          <nav
+            aria-label="メイン"
+            className="border-y border-border bg-surface md:border-0"
+          >
+            <HStack gap={1} wrap="wrap">
+              {nav.map(([href, label]) => (
+                <a
+                  href={href}
+                  key={label}
+                  aria-current={label === current ? 'page' : undefined}
+                  className={`grid min-h-tap min-w-tap place-items-center rounded-lg px-3 focus-visible:outline-2 focus-visible:outline-accent ${label === current ? 'font-bold text-accent' : 'text-primary'}`}
+                >
+                  {label}
+                </a>
+              ))}
+              <ThemeMenu
+                mode={mode}
+                onChange={(next) => {
+                  setMode(next);
+                  rememberMode(next);
+                }}
+              />
+            </HStack>
+          </nav>
         </header>
-        <nav
-          aria-label="メイン"
-          className="fixed inset-x-0 bottom-0 z-10 border-t border-border bg-surface px-2 md:static md:border-y"
-        >
-          <HStack gap={1}>
-            {nav.map(([href, label]) => (
-              <a
-                href={href}
-                key={label}
-                aria-current={label === current ? 'page' : undefined}
-                className={`grid min-h-tap min-w-tap flex-1 place-items-center rounded-lg p-2 focus-visible:outline-2 focus-visible:outline-accent ${label === current ? 'font-bold text-accent' : 'text-primary'}`}
-              >
-                {label}
+        <section className="mx-auto max-w-6xl px-2 pb-4 md:px-4">
+          {(settings || path.startsWith('/admin/')) && !admin ? (
+            <section>
+              <Heading level={1}>管理権限が必要です</Heading>
+              <a href="/" className="flex min-h-tap items-center text-accent">
+                月間予定に戻る
               </a>
-            ))}
-          </HStack>
-        </nav>
-        <section className="mx-auto max-w-6xl px-2 pb-20 pt-2 md:px-4 md:pb-4">
-          {path.startsWith('/admin/') && session.role !== 'admin' ? (
-            <Heading level={1}>管理権限が必要です</Heading>
+            </section>
           ) : path === '/admin/events/new' || edit ? (
             <ManageEvent id={path.endsWith('/new') ? undefined : edit?.[1]} />
           ) : path === '/admin/members' ? (
@@ -139,53 +147,23 @@ function AppContent({
             <ManageLunchMenus />
           ) : path === '/admin/audit-logs' ? (
             <AuditLogs />
-          ) : path === '/admin/settings' ? (
-            session.role === 'admin' ? (
-              <AdminSettings personal={session.personal} />
-            ) : (
-              <Heading level={1}>管理権限が必要です</Heading>
-            )
-          ) : path === '/reports' ? (
-            <MonthlyReport canExport={session.role === 'admin'} />
-          ) : match ? (
-            <>
-              {session.role === 'admin' && (
-                <a
-                  className="flex min-h-tap items-center text-accent"
-                  href={`/admin/events/${match[1]}`}
-                >
-                  予定を編集
-                </a>
-              )}
-              {summaryOnly && <Button label="月間集計" href="/reports" />}
-              <Event
-                id={match[1]}
-                summaryOnly={summaryOnly}
-                teamId={session.teamId}
-                manageDrivers={session.role === 'admin'}
-                canExport={session.role === 'admin'}
-              />
-            </>
-          ) : path === '/settings' || path === '/account' ? (
-            <Settings
-              mode={mode}
+          ) : settings ? (
+            <AdminSettings
+              personal={session.personal}
               teamId={session.teamId}
-              teams={
-                session.personal && (
-                  <MyTeams
-                    session={session}
-                    onSwitch={(value) => {
-                      history.replaceState(null, '', '/');
-                      signedIn(value);
-                    }}
-                  />
-                )
-              }
-              onChange={(next) => {
-                setMode(next);
-                rememberMode(next);
+            />
+          ) : path === '/teams' && session.personal ? (
+            <MyTeams
+              session={session}
+              onSwitch={(value) => {
+                history.replaceState(null, '', '/');
+                signedIn(value);
               }}
             />
+          ) : path === '/reports' ? (
+            <MonthlyReport canExport={admin} />
+          ) : match ? (
+            <Event id={match[1]} teamId={session.teamId} canExport={admin} />
           ) : path === '/answers' || path === '/summary' ? (
             <>
               <Heading level={1}>予定を選んでください</Heading>
@@ -201,25 +179,7 @@ function AppContent({
               </a>
             </section>
           ) : (
-            <>
-              {session.role === 'admin' && (
-                <HStack gap={3} wrap="wrap">
-                  <a
-                    className="flex min-h-tap items-center text-accent"
-                    href="/admin/events/new"
-                  >
-                    予定を登録
-                  </a>
-                  <a
-                    className="flex min-h-tap items-center text-accent"
-                    href="/admin/members"
-                  >
-                    選手管理
-                  </a>
-                </HStack>
-              )}
-              <Dashboard date={day} teamId={session.teamId} />
-            </>
+            <Dashboard date={day} teamId={session.teamId} canManage={admin} />
           )}
         </section>
       </section>

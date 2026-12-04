@@ -1,5 +1,7 @@
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { VStack } from '@astryxdesign/core/Layout';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import type { Participant, Summary as Data } from '../../shared/schemas';
 import { LineShare } from './LineShare';
@@ -17,9 +19,15 @@ export function Summary({
   data: Data;
   rows: Participant[];
   stale: boolean;
-  shareText?: string;
+  shareText?: () => string;
   canExport?: boolean;
 }) {
+  const output = useRef<HTMLDialogElement>(null);
+  const outputButton = useRef<HTMLButtonElement>(null);
+  const [outputOpen, setOutputOpen] = useState(false);
+  useEffect(() => {
+    if (outputOpen && !output.current?.open) output.current?.showModal();
+  }, [outputOpen]);
   const values = [
     ['出席', data.present],
     ['欠席', data.absent],
@@ -28,11 +36,65 @@ export function Summary({
     ['出席予定率', rate(data.attendanceRate)],
   ];
   return (
-    <section id="summary" className="scroll-mt-4">
+    <section
+      id="summary"
+      tabIndex={-1}
+      aria-labelledby="summary-title"
+      className="scroll-mt-4"
+    >
       <VStack gap={3}>
-        <Heading level={2}>日付別集計</Heading>
-        <LineShare key={shareText} text={shareText} />
-        {canExport && <CsvExport eventId={data.eventId} />}
+        <HStack gap={2} wrap="wrap" justify="between">
+          <Heading level={2} id="summary-title">
+            日付別集計
+          </Heading>
+          {(shareText || canExport || outputOpen) && (
+            <Button
+              label="出力"
+              ref={outputButton}
+              aria-haspopup="dialog"
+              onClick={() => setOutputOpen(true)}
+            />
+          )}
+        </HStack>
+        <dialog
+          ref={output}
+          aria-labelledby="event-output-title"
+          className="m-auto w-full max-w-sm rounded-lg border border-border bg-surface p-4 text-primary"
+          onClose={() => {
+            setOutputOpen(false);
+            (shareText || canExport
+              ? outputButton.current
+              : document.getElementById('summary')
+            )?.focus();
+          }}
+        >
+          {outputOpen && (
+            <VStack gap={3}>
+              <Heading level={2} id="event-output-title">
+                出力
+              </Heading>
+              {canExport && (
+                <section aria-labelledby="csv-output-title">
+                  <VStack gap={2}>
+                    <Heading level={3} id="csv-output-title">
+                      CSV出力
+                    </Heading>
+                    <CsvExport
+                      eventId={data.eventId}
+                      carpool={!!data.carpool}
+                      lunch={!!data.lunch}
+                    />
+                  </VStack>
+                </section>
+              )}
+              <LineShare getText={shareText} />
+              <Button
+                label="出力を閉じる"
+                onClick={() => output.current?.close()}
+              />
+            </VStack>
+          )}
+        </dialog>
         {stale && <p role="status">集計の最新値を取得できませんでした</p>}
         <dl className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-5">
           {values.map(([name, count]) => (
@@ -78,11 +140,17 @@ export function Summary({
               <Text>総数 {data.lunch.total}</Text>
               <ul>
                 {data.lunch.byType.map((n, i) => {
-                  const menu = data.lunch?.pricing?.menus[i];
+                  const menu = data.lunch?.pricing?.menus.find(
+                    (menu) => menu.menuNumber === i + 1,
+                  );
+                  if (i >= 5 && !menu && n === 0) return null;
                   return (
                     <li key={i}>
                       <Text>
-                        {menu?.name ?? `種類 ${i + 1}`}: {n} 個
+                        {menu?.name
+                          ? `${i + 1}番 ${menu.name}`
+                          : `種類 ${i + 1}`}
+                        : {n} 個
                       </Text>
                       {menu && (n > 0 || menu.priceYen !== null) && (
                         <Text>

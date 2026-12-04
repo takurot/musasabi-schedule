@@ -2,7 +2,6 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { writeDevice } from '../../src/client/hooks/device-settings';
 import { Dashboard } from '../../src/client/pages/Dashboard';
 
 const openEvent = {
@@ -53,7 +52,8 @@ const success = (data: unknown) =>
 let host: HTMLElement;
 let root: Root;
 
-const render = () => act(async () => root.render(<Dashboard teamId={team} />));
+const render = (date?: string) =>
+  act(async () => root.render(<Dashboard date={date} teamId={team} />));
 const click = (label: string) =>
   act(async () => {
     const button = [...host.querySelectorAll('button')].find(
@@ -64,7 +64,7 @@ const click = (label: string) =>
   });
 const fetchWithFeed = (
   feed: () => Response,
-  events = [openEvent, closedEvent, priorEvent],
+  events: unknown[] = [openEvent, closedEvent, priorEvent],
 ) => {
   const fetcher = vi.fn(async (path: string) => {
     if (path === '/api/notifications') return feed();
@@ -93,23 +93,27 @@ beforeEach(() => {
   host = document.createElement('section');
   document.body.appendChild(host);
   root = createRoot(host);
-  writeDevice(team, {
-    childIds: ['test-child'],
-    pin: true,
-    only: false,
-    operator: '',
-  });
+  localStorage.setItem(
+    `musasabi-device:${team}`,
+    JSON.stringify({
+      childIds: ['test-child'],
+      pin: true,
+      only: true,
+      operator: '',
+    }),
+  );
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   localStorage.clear();
+  history.replaceState(null, '', '/');
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-it('keeps notices across month navigation and only highlights child answers for open events', async () => {
+it('keeps notices and team counts while ignoring old child preferences', async () => {
   const fetcher = fetchWithFeed(() => success({ entries: [entry] }));
   await render();
   expect(host.textContent).toContain('チームの通知');
@@ -121,19 +125,18 @@ it('keeps notices across month navigation and only highlights child answers for 
   const created = item?.querySelector('time');
   expect(created?.dateTime).toBe(entry.createdAt);
   expect(created?.textContent).toContain('12/2 04:04');
-  expect(row('open')?.textContent).toContain('自分の子供の出欠未回答 1人');
-  expect(row('open')?.textContent).toContain('自分の子供の乗合未回答 1人');
-  expect(row('closed')?.textContent).not.toContain('自分の子供');
-  expect(row('legacy')?.textContent).not.toContain('自分の子供');
+  expect(row('open')?.textContent).toContain('出席 1 ／ 欠席 0 ／ 未回答 2');
+  expect(host.textContent).not.toContain('自分の子供');
+  expect(host.querySelector('a[href="/reports"]')?.textContent).toBe(
+    '月間集計',
+  );
   await click('翌月');
   const hits = fetcher.mock.calls.map(([path]) => path);
   expect(hits.filter((path) => path === '/api/notifications')).toHaveLength(1);
-  expect(
-    hits.filter(
-      (path) =>
-        path.startsWith('/api/events?') && path.includes('children=test-child'),
-    ),
-  ).toHaveLength(2);
+  expect(hits.filter((path) => path.startsWith('/api/events?'))).toHaveLength(
+    2,
+  );
+  expect(hits.some((path) => path.includes('children'))).toBe(false);
   expect(host.querySelector('a[href="/events/some%2Fencoded"]')).not.toBeNull();
 });
 
@@ -155,7 +158,7 @@ it('keeps the schedule visible and retries only the failed notifications', async
   ).toHaveLength(1);
 });
 
-it('marks days with actionable child replies and preserves single- and multi-event links', async () => {
+it('keeps single- and multi-event calendar links and ordinary team counts', async () => {
   vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
   fetchWithFeed(
     () => success({ entries: [] }),
@@ -163,13 +166,7 @@ it('marks days with actionable child replies and preserves single- and multi-eve
       openEvent,
       { ...closedEvent, eventDate: '2026-12-12' },
       { ...priorEvent, eventDate: '2026-12-13' },
-      {
-        ...openEvent,
-        id: 'ride-only',
-        eventDate: '2026-12-14',
-        myUnanswered: 0,
-      },
-      { ...openEvent, id: 'second', myCarpoolUnanswered: 0 },
+      { ...openEvent, id: 'second' },
     ],
   );
   await render();
@@ -178,24 +175,55 @@ it('marks days with actionable child replies and preserves single- and multi-eve
   const multi = calendar.querySelector(
     'a[href="/schedule/2026-12-11?type=all"]',
   );
-  expect(multi?.getAttribute('aria-label')).toBe(
-    '11日 2件 自分の子供に未回答あり',
-  );
-  expect(multi?.textContent).toContain('◷ 未回答');
-  expect(multi?.textContent?.match(/未回答/g)).toHaveLength(1);
-  const ride = calendar.querySelector('a[href="/events/ride-only"]');
-  expect(ride?.getAttribute('aria-label')).toBe(
-    '14日 1件 自分の子供に未回答あり',
-  );
-  expect(ride?.textContent).toContain('◷ 未回答');
+  expect(multi?.getAttribute('aria-label')).toBe('11日 2件');
+  expect(calendar.textContent).not.toContain('自分の子供');
   expect(
-    calendar
-      .querySelector('a[href="/events/closed"]')
-      ?.getAttribute('aria-label'),
-  ).toBe('12日 1件');
-  expect(
-    calendar
-      .querySelector('a[href="/events/legacy"]')
-      ?.getAttribute('aria-label'),
-  ).toBe('13日 1件');
+    calendar.querySelector('a[aria-label="12日 1件"]')?.getAttribute('href'),
+  ).toBe('/events/closed?day=2026-12-12&kind=all');
+});
+
+it('groups and follows each of 100 monthly rows without dropping same-time entries', async () => {
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+  const events = Array.from({ length: 100 }, (_, index) => ({
+    ...openEvent,
+    id: `day-${index}`,
+    eventDate: index < 50 ? '2026-12-11' : '2026-12-12',
+    startTime: index === 0 ? null : '09:00',
+  }));
+  fetchWithFeed(() => success({ entries: [] }), events);
+  await render();
+  const headlines = [...host.querySelectorAll('h2')].map((h) => h.textContent);
+  expect(headlines.slice(-2)).toEqual(['12月11日（金）', '12月12日（土）']);
+  const rows = [...host.querySelectorAll('a[href^="/events/day-"]')];
+  expect(rows).toHaveLength(100);
+  expect(rows.map((entry) => entry.getAttribute('href'))).toEqual(
+    events.map((event) => `/events/${event.id}`),
+  );
+  expect(rows[0].textContent).toContain('時刻未定');
+});
+
+it('focuses the date heading and keeps the selected kind in daily navigation', async () => {
+  history.replaceState(null, '', '/schedule/2026-12-11?type=practice');
+  fetchWithFeed(
+    () => success({ entries: [] }),
+    [
+      openEvent,
+      closedEvent,
+      { ...priorEvent, eventType: 'other' },
+      { ...priorEvent, id: 'next-day', eventDate: '2026-12-12' },
+    ],
+  );
+  await render('2026-12-11');
+  const headline = host.querySelector('h1');
+  expect(headline?.textContent).toBe('12月11日（金）の予定');
+  expect(document.activeElement).toBe(headline);
+  const back = [...host.querySelectorAll('a')].find(
+    (entry) => entry.textContent === '月間予定に戻る',
+  );
+  expect(back?.getAttribute('href')).toBe('/?month=2026-12&type=practice');
+  const rows = [...host.querySelectorAll('a[href^="/events/"]')];
+  expect(rows.map((entry) => entry.getAttribute('href'))).toEqual([
+    '/events/open?day=2026-12-11&kind=practice',
+    '/events/closed?day=2026-12-11&kind=practice',
+  ]);
 });

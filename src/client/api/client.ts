@@ -1,4 +1,3 @@
-import { carpoolPlan } from '../../shared/carpool-plan';
 import { z } from 'zod';
 import { activeOperator, activeTeamId } from '../hooks/device-settings';
 import {
@@ -15,11 +14,6 @@ import {
   lunchMenuList,
   type lunchMenuUpdate,
 } from '../../shared/lunch-menu';
-import {
-  driverList,
-  type DriverDraft,
-  type DriverPatch,
-} from '../../shared/event-drivers';
 import { memberRecord } from '../../shared/member-input';
 import {
   confirmedAnswer,
@@ -238,10 +232,6 @@ export const api = {
     request(`/lunch-menus/${number}/image`, lunchMenu, { method: 'DELETE' }),
   eventLunchMenus: (id: string) =>
     request(`${eventPath(id)}/lunch-menus`, eventLunchMenuList),
-  refreshEventLunchMenus: (id: string) =>
-    request(`${eventPath(id)}/lunch-menus/refresh`, eventLunchMenuList, {
-      method: 'POST',
-    }),
   teamSettings: () =>
     request(
       '/admin/settings',
@@ -291,13 +281,6 @@ export const api = {
     request(eventPath(id), z.object({ id: z.string() }), { method: 'DELETE' }),
   members: () =>
     request('/members', z.object({ members: z.array(memberRecord) })),
-  memberChoices: () =>
-    request(
-      '/account/member-choices',
-      z.object({
-        members: z.array(z.object({ id: z.string(), name: z.string() })),
-      }),
-    ),
   writeMember: (value: unknown, id?: string) =>
     tracked(
       id ? `/members/${encodeURIComponent(id)}` : '/members',
@@ -365,30 +348,12 @@ export const api = {
     request('/auth/logout', z.object({ loggedOut: z.literal(true) }), {
       method: 'POST',
     }),
-  month: (month: string, children: string[] = []) =>
-    request(
-      `/events?month=${encodeURIComponent(month)}${children.length ? `&children=${encodeURIComponent(children.join(','))}` : ''}`,
-      monthlyEvents,
-    ),
+  month: (month: string) =>
+    request(`/events?month=${encodeURIComponent(month)}`, monthlyEvents),
   monthlyReport: (month: string) =>
     request(
       `/reports/monthly?month=${encodeURIComponent(month)}`,
       monthlyReport,
-    ),
-  carpoolPlan: (id: string) =>
-    request(`${eventPath(id)}/carpool-plan`, carpoolPlan),
-  allocateCarpool: (id: string) =>
-    request(`${eventPath(id)}/carpool-plan`, carpoolPlan, { method: 'POST' }),
-  eventDrivers: (id: string) => request(`${eventPath(id)}/drivers`, driverList),
-  writeEventDriver: (
-    id: string,
-    value: DriverDraft | DriverPatch,
-    driverId?: string,
-  ) =>
-    tracked(
-      `${eventPath(id)}/drivers${driverId ? `/${encodeURIComponent(driverId)}` : ''}`,
-      z.object({ id: z.string() }),
-      { method: driverId ? 'PATCH' : 'POST', body: value },
     ),
   event: (id: string) => request(eventPath(id), eventDetail),
   participants: (id: string) =>

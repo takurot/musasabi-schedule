@@ -41,7 +41,7 @@ export function MyTeams({
   return (
     <section aria-label="所属チーム">
       <VStack gap={4}>
-        <Heading level={2}>所属チーム</Heading>
+        <Heading level={1}>所属チーム</Heading>
         {teams.failed && (
           <Button label="所属チームを再取得" clickAction={teams.retry} />
         )}

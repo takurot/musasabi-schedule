@@ -167,9 +167,17 @@ it('does not add a recurrence field to old managed responses and opts in with nu
     await api('GET', path, 'admin')
   ).json<{ data: object }>();
   expect(legacy.data).not.toHaveProperty('recurrenceId');
+  expect(legacy.data).not.toHaveProperty('editBaseline');
   expect(
     await (await api('GET', `${path}?includeRecurrence=1`, 'admin')).json(),
-  ).toEqual({ ...legacy, data: { ...legacy.data, recurrenceId: null } });
+  ).toEqual({
+    ...legacy,
+    data: {
+      ...legacy.data,
+      recurrenceId: null,
+      editBaseline: expect.stringMatching(/^[a-f0-9]{64}$/),
+    },
+  });
 });
 
 it('rejects unauthorized or oversized and empty series without changing stored state', async () => {
