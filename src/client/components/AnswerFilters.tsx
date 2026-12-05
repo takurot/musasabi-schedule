@@ -48,12 +48,14 @@ export function AnswerFilters({
   lunch,
   menus,
   onChange,
+  onOpenAttendance,
 }: {
   value: Filters;
   carpool: boolean;
   lunch: boolean;
   menus?: LunchMenu[];
   onChange: (filters: Filters) => void;
+  onOpenAttendance: () => void;
 }) {
   function field(key: keyof Filters) {
     const choices =
@@ -106,6 +108,15 @@ export function AnswerFilters({
       <Button
         label="絞り込みをリセット"
         onClick={() => onChange(initialFilters)}
+      />
+      <Button
+        label="出欠リスト"
+        aria-haspopup="dialog"
+        className="min-h-tap"
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onOpenAttendance();
+        }}
       />
     </HStack>
   );

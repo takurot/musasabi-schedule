@@ -461,6 +461,25 @@ for (const role of ['admin', 'general'] as const) {
       page.getByRole('link', { name: '12月6日の予定に戻る' }),
     ).toHaveAttribute('href', '/schedule/2026-12-06?type=practice_game');
     await page.goto(firstEvent);
+    const attendanceList = page.getByRole('button', {
+      name: '出欠リスト',
+      exact: true,
+    });
+    await attendanceList.click();
+    const attendanceDialog = page.getByRole('dialog', {
+      name: '出欠リスト',
+      exact: true,
+    });
+    await expect(
+      attendanceDialog.getByRole('columnheader', { name: '出欠' }),
+    ).toBeVisible();
+    await expect(
+      attendanceDialog.getByRole('cell', { name: /^架空/ }).first(),
+    ).toBeVisible();
+    await attendanceDialog
+      .getByRole('button', { name: '閉じる', exact: true })
+      .click();
+    await expect(attendanceList).toBeFocused();
     const filter = page.getByRole('combobox', {
       name: '出欠で絞り込み',
       exact: true,

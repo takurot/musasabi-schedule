@@ -16,7 +16,8 @@ import type {
 } from '../../shared/schemas';
 import { api, Rejected } from '../api/client';
 import { AnswerFilters } from '../components/AnswerFilters';
-import { AnswerRow, type AnswerField } from '../components/AnswerRow';
+import { AttendanceList } from '../components/AttendanceList';
+import { AnswerRow } from '../components/AnswerRow';
 import { Summary } from '../components/Summary';
 import { EventLunchDialog } from '../components/EventLunchDialog';
 import { initialFilters, visibleRows } from '../hooks/filters';
@@ -110,10 +111,8 @@ function Editor({
     'latest',
   );
   const [missing, setMissing] = useState<string[]>([]);
-  const [editing, setEditing] = useState<{
-    memberId: string;
-    field: AnswerField;
-  }>();
+  const [editing, setEditing] = useState<string>();
+  const [dirtyRemarks, setDirtyRemarks] = useState(new Set<string>());
   const [focusedMember, setFocusedMember] = useState<{
     id: string;
     attendance: Participant['attendance'];
@@ -121,6 +120,7 @@ function Editor({
   const answersHeading = useRef<HTMLHeadingElement>(null);
   const generation = useRef(0);
   const [filters, setFilters] = useState(initialFilters);
+  const [showAttendance, setShowAttendance] = useState(false);
   const online = useOnline();
   const menuResource = useResource(
     event.lunchEnabled ? event.id : '',
@@ -199,9 +199,8 @@ function Editor({
       setMissing((prev) =>
         prev.includes(memberId) ? prev : [...prev, memberId],
       );
-      setEditing((current) =>
-        current?.memberId === memberId ? undefined : current,
-      );
+      setEditing((current) => (current === memberId ? undefined : current));
+      markRemarksDirty(memberId, false);
       setFocusedMember((current) =>
         current?.id === memberId ? undefined : current,
       );
@@ -251,6 +250,16 @@ function Editor({
     );
   }
 
+  function markRemarksDirty(memberId: string, dirty: boolean) {
+    setDirtyRemarks((current) => {
+      if (current.has(memberId) === dirty) return current;
+      const next = new Set(current);
+      if (dirty) next.add(memberId);
+      else next.delete(memberId);
+      return next;
+    });
+  }
+
   function restoreAnswerFocus(
     queue: SaveQueue,
     target: Pick<HTMLElement, 'focus'> | null,
@@ -259,6 +268,7 @@ function Editor({
     const remains =
       editorStaysOpen ||
       queue.pinned ||
+      dirtyRemarks.has(queue.row.memberId) ||
       matchingRows([queue.row], () => false).length > 0;
     if (remains) target?.focus();
     else if (answerOwnsFocus(queue.row.memberId)) focusAnswers();
@@ -296,7 +306,8 @@ function Editor({
   const visible = matchingRows(
     visibleSource,
     (id) =>
-      id === editing?.memberId ||
+      id === editing ||
+      dirtyRemarks.has(id) ||
       id === focusedMember?.id ||
       (queues.get(id)?.pinned ?? false),
   );
@@ -392,7 +403,22 @@ function Editor({
             lunch={event.lunchEnabled}
             menus={eventMenus}
             onChange={setFilters}
+            onOpenAttendance={() => setShowAttendance(true)}
           />
+          {showAttendance && (
+            <AttendanceList
+              rows={confirmed}
+              isUnconfirmed={(memberId) => {
+                const state = queues.get(memberId)?.state;
+                return (
+                  state === 'saving' ||
+                  state === 'conflict' ||
+                  state === 'uncertain'
+                );
+              }}
+              onClose={() => setShowAttendance(false)}
+            />
+          )}
           {visible.length === 0 && (
             <Text>
               {confirmed.length
@@ -429,10 +455,9 @@ function Editor({
                   event={event}
                   menus={eventMenus}
                   online={online}
-                  editing={
-                    editing?.memberId === memberId ? editing.field : undefined
-                  }
-                  onEdit={(field) => setEditing({ memberId, field })}
+                  editing={editing === memberId}
+                  onEdit={() => setEditing(memberId)}
+                  onRemarksDirty={(dirty) => markRemarksDirty(memberId, dirty)}
                   onFocusChange={(focused) =>
                     setFocusedMember((current) => {
                       if (focused)
@@ -447,11 +472,7 @@ function Editor({
                     restoreAnswerFocus(queue, target, false);
                   }}
                   onDismiss={(target) =>
-                    restoreAnswerFocus(
-                      queue,
-                      target,
-                      editing?.memberId === memberId,
-                    )
+                    restoreAnswerFocus(queue, target, editing === memberId)
                   }
                   reload={() => recover(memberId, queue)}
                 />
@@ -524,10 +545,8 @@ function Editor({
         canExport={canExport && online}
       />
       {freshness === 'loading' && <p role="status">集計を更新中…</p>}
-      {freshness === 'latest' && (
-        <p role="status">
-          {awaitingReadback ? '集計は保存結果の確認待ちです' : '最新の集計'}
-        </p>
+      {freshness === 'latest' && awaitingReadback && (
+        <p role="status">集計は保存結果の確認待ちです</p>
       )}
       {freshness === 'failed' && (
         <Button

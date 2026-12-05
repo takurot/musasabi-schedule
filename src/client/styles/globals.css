@@ -9,6 +9,9 @@
 
 @theme inline {
   --color-schedule-success: var(--musasabi-success);
+  --color-schedule-success-surface: var(--musasabi-success-surface);
+  --color-schedule-order-surface: var(--musasabi-order-surface);
+  --color-schedule-order-text: var(--musasabi-order-text);
   --color-schedule-danger: var(--musasabi-danger);
   --color-schedule-danger-surface: var(--musasabi-danger-surface);
   --color-schedule-warning: var(--musasabi-warning);
