@@ -19,7 +19,7 @@ import {
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
 import {
   eventRecurrenceInput,
-  type eventInput,
+  eventInput,
   type managedEventInput,
   type recurrenceScope,
 } from '../../shared/event-input';
@@ -74,8 +74,30 @@ const fields = {
   location: '場所',
   mapUrl: '地図のURL',
   opponent: '対戦相手',
-  responseDeadline: '回答期限（UTC ISO 8601）',
+  responseDeadline: '回答期限（日本時間）',
 } as const;
+const deadlineExample = '2026-12-04 18:00';
+function displayDeadline(utc: string | null | undefined) {
+  if (!utc) return '';
+  const jst = new Date(Date.parse(utc) + 9 * 60 * 60 * 1000);
+  return jst.toISOString().slice(0, 16).replace('T', ' ');
+}
+
+function deadlineForSave(
+  input: string | null | undefined,
+  original: string | null | undefined,
+) {
+  const value = input?.trim();
+  if (!value) return null;
+  if (value === displayDeadline(original)) return original;
+  if (eventInput.shape.responseDeadline.safeParse(value).success) return value;
+  const match = /^(\d{4}-\d{2}-\d{2})[ T]([01]\d|2[0-3]):([0-5]\d)$/.exec(
+    value,
+  );
+  if (!match || !validScheduleDate(match[1])) return undefined;
+  return new Date(`${match[1]}T${match[2]}:${match[3]}:00+09:00`).toISOString();
+}
+
 const weekdayLabels = [
   '日曜日',
   '月曜日',
@@ -159,7 +181,10 @@ function Editor({
   cancelLabel: string;
 }) {
   const { recurrenceId, editBaseline, ...initialDraft } = initialValue;
-  const [draft, setDraft] = useState(initialDraft);
+  const [draft, setDraft] = useState<Draft>({
+    ...initialDraft,
+    responseDeadline: displayDeadline(initialDraft.responseDeadline),
+  });
   const [choices, setChoices] = useState<LunchChoice[]>(() =>
     initialMenus?.menus.length
       ? initialMenus.menus.map((menu) => ({
@@ -249,34 +274,66 @@ function Editor({
         eventLunchMenus.push({ menuNumber: choice.menuNumber, ...parsed.data });
       }
     }
+    const responseDeadline = deadlineForSave(
+      draft.responseDeadline,
+      initialDraft.responseDeadline,
+    );
+    if (responseDeadline === undefined) {
+      setError(
+        `回答期限は日本時間で入力してください（例 ${deadlineExample}）。`,
+      );
+      return;
+    }
+    const values = filter
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const validated = eventInput.safeParse({
+      ...draft,
+      responseDeadline,
+      lunchEnabled,
+      targetType: bulkEdit ? initialDraft.targetType : draft.targetType,
+      targetFilter: bulkEdit
+        ? initialDraft.targetFilter
+        : draft.targetType === 'all'
+          ? null
+          : draft.targetType === 'grades'
+            ? values.map(Number)
+            : values,
+      ...(eventLunchMenus.length > 0 && menusChanged && { eventLunchMenus }),
+    });
+    if (!validated.success) {
+      const issue = validated.error.issues[0];
+      const key = issue.path[0];
+      const label =
+        typeof key === 'string' && Object.hasOwn(fields, key)
+          ? fields[key as keyof typeof fields]
+          : key === 'description'
+            ? '詳細'
+            : '入力内容';
+      setError(
+        key === 'endTime' && issue.code === 'custom'
+          ? '終了時刻は開始時刻より後にしてください。'
+          : key === 'mapUrl'
+            ? '地図のURLは http:// または https:// で始まる400文字以内のURLを入力してください。'
+            : `${label}を確認してください。`,
+      );
+      return;
+    }
     if (priceChanges.length && !pricesConfirmed) {
+      setError('');
       setReview({ kind: 'prices', choices: priceChanges });
       return;
     }
     setBusy(true);
     setError('');
     try {
-      const values = filter
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean);
       const result = await api.writeEvent(
         {
-          ...draft,
-          lunchEnabled,
-          targetType: bulkEdit ? initialDraft.targetType : draft.targetType,
-          targetFilter: bulkEdit
-            ? initialDraft.targetFilter
-            : draft.targetType === 'all'
-              ? null
-              : draft.targetType === 'grades'
-                ? values.map(Number)
-                : values,
+          ...validated.data,
           ...(recurrence && { recurrence }),
           ...(bulkEdit && { recurrenceScope: scope }),
           ...(editBaseline && { editBaseline }),
-          ...(eventLunchMenus.length > 0 &&
-            menusChanged && { eventLunchMenus }),
           confirmation,
         },
         id,
@@ -331,6 +388,11 @@ function Editor({
               <TextInput
                 key={key}
                 label={label}
+                description={
+                  key === 'responseDeadline'
+                    ? `YYYY-MM-DD HH:mm（例 ${deadlineExample}）。未設定なら空欄のまま保存できます。`
+                    : undefined
+                }
                 value={draft[key] ?? ''}
                 onChange={(value) =>
                   update(

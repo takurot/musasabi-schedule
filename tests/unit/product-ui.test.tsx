@@ -476,15 +476,24 @@ it('requires the recurring inputs and sends the selected interval and weekdays',
 it('sends the loaded edit baseline and preserves the original roster during bulk edits', async () => {
   const writes = vi.fn();
   const editBaseline = 'a'.repeat(64);
+  const responseDeadline = '2026-12-20T01:12:34.123456Z';
   mock((path, init) => {
     if (path === '/api/admin/events/e?includeRecurrence=1')
-      return ok({ ...event, recurrenceId: 'fixture-series', editBaseline });
+      return ok({
+        ...event,
+        recurrenceId: 'fixture-series',
+        editBaseline,
+        responseDeadline,
+      });
     if (path === '/api/members') return ok({ members: [fixture] });
     if (path === '/api/events/e/lunch-menus') return ok(menuList);
     writes(path, init);
     return denied(409, 'VERSION_CONFLICT');
   });
   await render(<ManageEvent id="e" />);
+  expect(textFields().some(({ value }) => value === '2026-12-20 10:12')).toBe(
+    true,
+  );
   expect(
     host.querySelector<HTMLInputElement>('input[type=radio][value=single]')
       ?.checked,
@@ -494,6 +503,7 @@ it('sends the loaded edit baseline and preserves the original roster during bulk
   await submit();
   const single = JSON.parse(writes.mock.calls[0][1].body);
   expect(single.targetType).toBe('grades');
+  expect(single.responseDeadline).toBe(responseDeadline);
   expect(single).toHaveProperty('editBaseline', editBaseline);
   expect(single).not.toHaveProperty('recurrenceScope');
   expect(single).not.toHaveProperty('recurrenceId');
@@ -516,6 +526,7 @@ it('sends the loaded edit baseline and preserves the original roster during bulk
     targetType: 'members',
     targetFilter: ['m1'],
     recurrenceScope: 'following',
+    responseDeadline,
     editBaseline,
   });
   expect(payload).not.toHaveProperty('recurrenceId');
