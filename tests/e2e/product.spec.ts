@@ -538,7 +538,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expect(rows).toHaveCount(30);
         const summary = general.locator('#summary');
         const totals = summary.locator('dd');
-        await expect(totals).toHaveCount(5);
+        await expect(summary.locator('dt')).toHaveText([
+          '出席',
+          '遅刻',
+          '早退',
+          '欠席',
+          '未回答',
+          '回答率',
+          '出席予定率',
+        ]);
+        await expect(totals).toHaveCount(7);
         const baseline = await totals.allTextContents();
         await answers.getByText('絞り込み・並び替え', { exact: true }).click();
         await answers
