@@ -466,6 +466,19 @@ export const authFailures = sqliteTable(
   ],
 );
 
+export const teamCreationLimits = sqliteTable(
+  'team_creation_limits',
+  {
+    key: text().primaryKey().notNull(),
+    attempts: integer().notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (t) => [
+    check('team_creation_attempts', sql`${t.attempts} BETWEEN 1 AND 5`),
+    index('team_creation_expiry').on(t.expiresAt),
+  ],
+);
+
 export const teamSettings = sqliteTable(
   'team_settings',
   {

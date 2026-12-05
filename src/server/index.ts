@@ -151,7 +151,7 @@ function createApp({
   events.post('/:id/lunch-menus/refresh', refreshEventLunchMenus(now));
   events.get('/:id/lunch-menus/:number/image', readLunchMenuImage);
   app.get('/api/account/teams', protect, readAccountTeams);
-  app.post('/api/account/teams', protect, createAccountTeam(now));
+  app.post('/api/account/teams', protect, createAccountTeam(now, ip));
   app.post('/api/account/teams/join', protect, joinAccountTeam(now));
   app.post('/api/account/teams/switch', protect, switchAccountTeam(now));
   app.post('/api/admin/team-invites', protect, createTeamInvite(now));
