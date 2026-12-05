@@ -29,6 +29,8 @@ Playwrightはビルド済み画面をループバックで起動し、実行ご�
 
 DB再現・分離とアクセス制限付き検証の方針は [検証環境の手順](docs/deployment.md)、TDDとTCの対応は [実装証跡](docs/verification.md) を参照してください。
 
+CIでは `npm audit --omit=dev --audit-level=high` を実行します。npm依存関係とGitHub Actionsの更新は週次のDependabot PRで確認します。開発依存関係を含めて調べる場合は `npm audit` を使います。
+
 ## 注意
 
 公開リポジトリです。実データ・秘密情報・本番のリソースIDをコミットしないでください（SPEC 13.4）。
