@@ -1,3 +1,4 @@
+import { isAttending } from '../../shared/answer-options';
 import { answerLunchOrders } from '../../shared/schemas';
 import type {
   AnswerPatch,
@@ -56,7 +57,7 @@ export class SaveQueue {
     return this.pending.reduce<Participant>(
       (row, patch) => ({
         ...row,
-        ...(patch.attendance && patch.attendance !== 'present'
+        ...(patch.attendance && !isAttending(patch.attendance)
           ? {
               carpool: 'unanswered' as const,
               lunchType: 0,

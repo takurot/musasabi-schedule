@@ -1,12 +1,22 @@
 import { z } from 'zod';
 import {
+  attendanceDetails,
+  attendanceOptions,
+  carpoolDetails,
+  carpoolOptions,
+} from './answer-options';
+import {
   defaultLunchMenuNumbers,
   lunchMenuNumber,
   maxLunchMenuNumber,
 } from './lunch-menu';
 
-export const attendance = z.enum(['unanswered', 'present', 'absent']);
-export const carpool = z.enum(['unanswered', 'required', 'not_required']);
+export const attendance = z.enum(attendanceOptions);
+export const carpool = z.enum(carpoolOptions);
+const answerDetails = {
+  attendanceDetail: z.enum(attendanceDetails).nullish(),
+  carpoolDetail: z.enum(carpoolDetails).nullish(),
+};
 export const lunchType = z.int().min(0).max(maxLunchMenuNumber);
 export const maxLunchQuantity = 10;
 export const lunchQuantity = z.int().min(0).max(maxLunchQuantity);
@@ -65,17 +75,25 @@ export function answerLunchOrders(
 }
 export const answerPatch = answerValues
   .partial()
-  .extend({ version })
+  .extend({ version, ...answerDetails })
   .refine(
     (patch) =>
       patch.lunchOrders === undefined ||
       (patch.lunchType === undefined && patch.lunchQuantity === undefined),
+  )
+  .refine(
+    (patch) =>
+      (patch.attendanceDetail === undefined ||
+        patch.attendance === 'present') &&
+      (patch.carpoolDetail === undefined || patch.carpool === 'required'),
   );
 export type AnswerPatch = z.infer<typeof answerPatch>;
 export const patchStructure = z
   .strictObject({
     attendance: z.unknown().optional(),
+    attendanceDetail: z.unknown().optional(),
     carpool: z.unknown().optional(),
+    carpoolDetail: z.unknown().optional(),
     lunchType: z.unknown().optional(),
     lunchQuantity: z.unknown().optional(),
     lunchOrders: z.unknown().optional(),
@@ -106,6 +124,54 @@ export const participantList = z.object({
   title: z.string(),
   participants: z.array(participant),
 });
+
+// Cached clients can still parse the original status fields while newer clients read the details.
+export function answerForWire<
+  T extends Pick<AnswerValues, 'attendance' | 'carpool'>,
+>(answer: T) {
+  const { attendance, carpool } = answer;
+  const attendanceDetail =
+    attendance === 'late' || attendance === 'early' ? attendance : undefined;
+  const carpoolDetail =
+    carpool === 'outbound' || carpool === 'return' || carpool === 'round_trip'
+      ? carpool
+      : undefined;
+  return {
+    ...answer,
+    attendance: attendanceDetail ? 'present' : attendance,
+    carpool: carpoolDetail ? 'required' : carpool,
+    ...(attendanceDetail && { attendanceDetail }),
+    ...(carpoolDetail && { carpoolDetail }),
+  };
+}
+
+function decodeAnswer<T extends Pick<AnswerValues, 'attendance' | 'carpool'>>({
+  attendanceDetail,
+  carpoolDetail,
+  ...row
+}: T & {
+  attendanceDetail?: (typeof attendanceDetails)[number] | null;
+  carpoolDetail?: (typeof carpoolDetails)[number] | null;
+}) {
+  return {
+    ...row,
+    attendance:
+      row.attendance === 'present'
+        ? (attendanceDetail ?? row.attendance)
+        : row.attendance,
+    carpool:
+      row.carpool === 'required' ? (carpoolDetail ?? row.carpool) : row.carpool,
+  };
+}
+
+export const confirmedAnswerFromWire = confirmedAnswer
+  .extend(answerDetails)
+  .transform(decodeAnswer<ConfirmedAnswer>);
+export const participantListFromWire = participantList.extend({
+  participants: z.array(
+    participant.extend(answerDetails).transform(decodeAnswer<Participant>),
+  ),
+});
 export const eventDetail = z.object({
   id: z.string(),
   title: z.string(),
@@ -126,6 +192,8 @@ export const eventDetail = z.object({
 export type EventDetail = z.infer<typeof eventDetail>;
 const counts = {
   present: z.int().nonnegative(),
+  late: z.int().nonnegative().optional(),
+  early: z.int().nonnegative().optional(),
   absent: z.int().nonnegative(),
   unanswered: z.int().nonnegative(),
 };
@@ -160,7 +228,14 @@ export const summary = z.object({
   responseRate: z.number().nullable(),
   attendanceRate: z.number().nullable(),
   carpool: z
-    .object({ required: z.int(), notRequired: z.int(), unanswered: z.int() })
+    .object({
+      required: z.int(),
+      notRequired: z.int(),
+      unanswered: z.int(),
+      outbound: z.int().nonnegative().optional(),
+      returnOnly: z.int().nonnegative().optional(),
+      roundTrip: z.int().nonnegative().optional(),
+    })
     .nullable(),
   lunch: z
     .object({

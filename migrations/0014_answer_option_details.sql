@@ -1,0 +1,2 @@
+ALTER TABLE `event_participants` ADD `attendance_detail` text CONSTRAINT "participants_attendance_detail" CHECK ("attendance_detail" IS NULL OR ("attendance" = 'present' AND "attendance_detail" IN ('late','early')));--> statement-breakpoint
+ALTER TABLE `event_participants` ADD `carpool_detail` text CONSTRAINT "participants_carpool_detail" CHECK ("carpool_detail" IS NULL OR ("carpool" = 'required' AND "carpool_detail" IN ('outbound','return','round_trip')));

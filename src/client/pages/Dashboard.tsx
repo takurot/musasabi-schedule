@@ -9,6 +9,11 @@ import { Text, Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { List, ListItem } from '@astryxdesign/core/List';
+import {
+  attendanceBreakdown,
+  attendanceBreakdownKeys,
+} from '../../shared/answer-counts';
+import { attendanceLabels } from '../../shared/answer-options';
 import { currentMonth, moveMonth, validMonth } from '../../shared/jst';
 import type { MonthlyEvent } from '../../shared/schemas';
 import { api } from '../api/client';
@@ -35,6 +40,16 @@ const eventPath = (id: string, day?: string, kind = 'all') => {
 const links =
   'min-h-tap rounded-lg text-primary focus-visible:outline-2 focus-visible:outline-accent';
 const statusLabels = { scheduled: '予定', cancelled: '中止', finished: '終了' };
+
+function attendanceLine(event: MonthlyEvent) {
+  const counts = attendanceBreakdown(event);
+  return attendanceBreakdownKeys
+    .filter(
+      (key) => !((key === 'late' || key === 'early') && counts[key] === 0),
+    )
+    .map((key) => `${attendanceLabels[key]} ${counts[key]}`)
+    .join(' ／ ');
+}
 
 function EventRows({
   events,
@@ -86,8 +101,7 @@ function EventRows({
                 </Text>
               </VStack>
               <Text type="supporting" className="col-start-2 md:col-start-auto">
-                出席 {event.present} ／ 欠席 {event.absent} ／ 未回答{' '}
-                {event.unanswered}
+                {attendanceLine(event)}
               </Text>
             </a>
           }

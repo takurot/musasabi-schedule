@@ -533,7 +533,7 @@ it('keeps an edited answer in a filtered list while saving and updates the full 
   expect(document.activeElement).toBe(select('出欠'));
   expect(host.querySelector('[aria-label="出欠の入力"]')).toBeNull();
   await act(async () => select('乗合').focus());
-  await pick(select('乗合'), 'required');
+  await pick(select('乗合'), 'round_trip');
   expect(document.activeElement).toBe(select('乗合'));
   expect(host.querySelector('[aria-label="乗合の入力"]')).toBeNull();
   const filter = select('出欠で絞り込み');
@@ -661,6 +661,18 @@ it('restores focus to the recovered inline ride control instead of attendance', 
     }),
   );
   await mount('/events/e');
+  const ride = select('乗合');
+  expect(
+    [...ride.options]
+      .filter((option) => !option.disabled)
+      .map((option) => option.textContent),
+  ).toEqual(['行きのみ', '帰りのみ', '往復', '不要']);
+  expect(ride.querySelector('option[value="required"]')).toBeNull();
+  expect(ride.value).toBe('unanswered');
+  expect(host.textContent).toContain('現在の回答：必要（区分未指定）');
+  expect(
+    select('乗合で絞り込み').querySelector('option[value="required"]'),
+  ).toBeNull();
   await act(async () => select('乗合').focus());
   await pick(select('乗合'), 'not_required');
   expect(select('乗合').disabled).toBe(true);
@@ -1148,16 +1160,19 @@ it('opens attendance for all participants in server order and shows the last con
     expect(dialog?.textContent).toContain('対象者全員');
     expect(
       [...dialog!.querySelectorAll('th')].map((cell) => cell.textContent),
-    ).toEqual(['選手名', '出欠']);
+    ).toEqual(['選手名', '出欠', '乗合', '備考']);
     expect(
       [...dialog!.querySelectorAll('tbody tr')].map((entry) =>
         [...entry.querySelectorAll('td')].map((cell) => cell.textContent),
       ),
     ).toEqual([
-      ['架空 太郎', '未回答（確定済み）'],
-      ['架空 花子', '欠席'],
-      ['架空 二郎', '出席'],
+      ['架空 太郎', '', '—', ''],
+      ['架空 花子', '欠席', '—', ''],
+      ['架空 二郎', '出席', '必要（区分未指定）', ''],
     ]);
+    expect(
+      dialog?.querySelector('[aria-label="未回答（確定済み）"]'),
+    ).toBeTruthy();
     expect(dialog?.querySelectorAll('input,textarea,select')).toHaveLength(0);
     await click('閉じる');
     expect(host.querySelector('dialog[open]')).toBeNull();

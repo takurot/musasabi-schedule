@@ -3,6 +3,13 @@ import {
   eventCsvOptions,
   monthlyCsvOptions,
 } from '../../shared/csv-export';
+import { attendanceBreakdown } from '../../shared/answer-counts';
+import {
+  attendanceLabels,
+  carpoolLabels,
+  isAttending,
+  isRideRequested,
+} from '../../shared/answer-options';
 import { validMonth } from '../../shared/jst';
 import {
   getEventAttendanceExport,
@@ -16,13 +23,6 @@ import { encodeCsv, type CsvRow } from '../services/csv';
 
 type EventCsvType = (typeof eventCsvOptions)[number][0];
 type MonthlyCsvType = (typeof monthlyCsvOptions)[number][0];
-
-const attendance = { present: '出席', absent: '欠席', unanswered: '未回答' };
-const carpool = {
-  required: '必要',
-  not_required: '不要',
-  unanswered: '未回答',
-};
 
 async function eventRows(
   db: D1Database,
@@ -52,8 +52,10 @@ async function eventRows(
       rows.push([
         row.name,
         row.grade,
-        attendance[row.attendance],
-        report.carpoolEnabled ? carpool[row.carpool] : carpool.unanswered,
+        attendanceLabels[row.attendance],
+        report.carpoolEnabled
+          ? carpoolLabels[row.carpool]
+          : carpoolLabels.unanswered,
         orders.length > 1
           ? orders
               .map(
@@ -64,19 +66,19 @@ async function eventRows(
       ]);
     }
   } else if (type === 'carpool') {
-    rows.push(['選手名', '学年']);
+    rows.push(['選手名', '学年', '乗合']);
     for (const row of report.participants) {
       if (
         report.carpoolEnabled &&
-        row.attendance === 'present' &&
-        row.carpool === 'required'
+        isAttending(row.attendance) &&
+        isRideRequested(row.carpool)
       )
-        rows.push([row.name, row.grade]);
+        rows.push([row.name, row.grade, carpoolLabels[row.carpool]]);
     }
   } else {
     rows.push(['選手名', '学年', '弁当', '個数']);
     for (const row of report.participants) {
-      if (report.lunchEnabled && row.attendance === 'present')
+      if (report.lunchEnabled && isAttending(row.attendance))
         for (const { menuNumber, quantity } of row.lunchOrders)
           rows.push([row.name, row.grade, menuNumber, quantity]);
     }
@@ -100,25 +102,40 @@ async function monthlyRows(
         row.title,
         row.name,
         row.grade,
-        attendance[row.attendance],
+        attendanceLabels[row.attendance],
       ]),
     ];
   }
 
   const report = await getMonthlyReport(db, team, month, now, 'admin');
   return [
-    ['選手名', '学年', '対象予定数', '出席', '欠席', '未回答', '出席率'],
-    ...report.members.map((row) => [
-      row.name,
-      row.grade,
-      row.total,
-      row.present,
-      row.absent,
-      row.unanswered,
-      row.attendanceRate === null
-        ? null
-        : `${Math.round(row.attendanceRate * 100)}%`,
-    ]),
+    [
+      '選手名',
+      '学年',
+      '対象予定数',
+      '出席',
+      '欠席',
+      '未回答',
+      '出席率',
+      '遅刻',
+      '早退',
+    ],
+    ...report.members.map((row) => {
+      const { present, late, early } = attendanceBreakdown(row);
+      return [
+        row.name,
+        row.grade,
+        row.total,
+        present,
+        row.absent,
+        row.unanswered,
+        row.attendanceRate === null
+          ? null
+          : `${Math.round(row.attendanceRate * 100)}%`,
+        late,
+        early,
+      ];
+    }),
   ];
 }
 

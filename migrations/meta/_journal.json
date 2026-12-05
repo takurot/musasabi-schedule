@@ -99,6 +99,13 @@
       "when": 1796439943935,
       "tag": "0013_shared_login_retirement",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796472176420,
+      "tag": "0014_answer_option_details",
+      "breakpoints": true
     }
   ]
 }

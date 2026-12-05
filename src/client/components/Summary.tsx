@@ -3,6 +3,18 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
+import {
+  attendanceBreakdown,
+  attendanceBreakdownKeys,
+  carpoolBreakdown,
+  carpoolBreakdownKeys,
+} from '../../shared/answer-counts';
+import {
+  attendanceLabels,
+  carpoolLabels,
+  isAttending,
+  isRideRequested,
+} from '../../shared/answer-options';
 import type { Participant, Summary as Data } from '../../shared/schemas';
 import { LineShare } from './LineShare';
 import { CsvExport } from './CsvExport';
@@ -30,10 +42,13 @@ export function Summary({
   useEffect(() => {
     if (outputOpen && !output.current?.open) output.current?.showModal();
   }, [outputOpen]);
+  const attendance = attendanceBreakdown(data);
+  const rides = data.carpool && carpoolBreakdown(data.carpool);
   const values = [
-    ['出席', data.present],
-    ['欠席', data.absent],
-    ['未回答', data.unanswered],
+    ...attendanceBreakdownKeys.map((key) => [
+      attendanceLabels[key],
+      attendance[key],
+    ]),
     ['回答率', rate(data.responseRate)],
     ['出席予定率', rate(data.attendanceRate)],
   ];
@@ -113,23 +128,26 @@ export function Summary({
             ⓘ 未回答が {data.unanswered} 人います
           </p>
         )}
-        {data.carpool && (
+        {rides && (
           <Card>
             <VStack gap={1}>
               <Heading level={3}>乗合集計</Heading>
               <Text>
-                必要 {data.carpool.required} ／ 不要 {data.carpool.notRequired}{' '}
-                ／ 未回答 {data.carpool.unanswered}
+                {carpoolBreakdownKeys
+                  .map((key) => `${carpoolLabels[key]} ${rides[key]}`)
+                  .join(' ／ ')}
               </Text>
               <Text>乗合希望者</Text>
               <ul>
                 {rows
                   .filter(
                     (r) =>
-                      r.attendance === 'present' && r.carpool === 'required',
+                      isAttending(r.attendance) && isRideRequested(r.carpool),
                   )
                   .map((r) => (
-                    <li key={r.memberId}>{r.name}</li>
+                    <li key={r.memberId}>
+                      {r.name}（{carpoolLabels[r.carpool]}）
+                    </li>
                   ))}
               </ul>
             </VStack>

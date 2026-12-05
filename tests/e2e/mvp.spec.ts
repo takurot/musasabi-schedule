@@ -52,7 +52,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(row.getByText('保存済み')).toBeVisible();
     await row
       .getByRole('combobox', { name: /の乗合$/ })
-      .selectOption('required');
+      .selectOption('round_trip');
     await expect(row.getByText('保存済み')).toBeVisible();
     await page.reload();
     await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
@@ -67,7 +67,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         ?.height,
     ).toBeGreaterThanOrEqual(44);
     await expect(row.getByRole('combobox', { name: /の乗合$/ })).toHaveValue(
-      'required',
+      'round_trip',
     );
     await row.getByRole('combobox', { name: /の出欠$/ }).selectOption('absent');
     await expect(page.getByRole('dialog')).toBeVisible();
@@ -158,10 +158,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
       version: committedVersion,
       attendance: 'present',
     });
-    await expect(page.locator('#summary dd').nth(0)).toHaveText(
+    const summaryValue = (label: RegExp) =>
+      page
+        .locator('#summary dt')
+        .filter({ hasText: label })
+        .locator('..')
+        .locator('dd');
+    await expect(summaryValue(/^出席$/)).toHaveText(
       String(initialSummary.present + 1),
     );
-    await expect(page.locator('#summary dd').nth(2)).toHaveText(
+    await expect(summaryValue(/^未回答$/)).toHaveText(
       String(initialSummary.unanswered - 1),
     );
     await expect(

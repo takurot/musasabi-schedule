@@ -1,5 +1,6 @@
 import { Button } from '@astryxdesign/core/Button';
 import { HStack } from '@astryxdesign/core/Layout';
+import { attendanceLabels, carpoolLabels } from '../../shared/answer-options';
 import type { LunchMenu } from '../../shared/lunch-menu';
 import { initialFilters } from '../hooks/filters';
 import type { Filters } from '../hooks/filters';
@@ -10,17 +11,13 @@ const grades = Array.from(
   (_, i) => [`${i + 1}`, `${i + 1}年`] as const,
 );
 const options: Record<keyof Filters, readonly (readonly [string, string])[]> = {
-  attendance: [
-    ['all', 'すべて'],
-    ['unanswered', '未回答'],
-    ['present', '出席'],
-    ['absent', '欠席'],
-  ],
+  attendance: [['all', 'すべて'], ...Object.entries(attendanceLabels)],
   carpool: [
     ['all', 'すべて'],
-    ['required', '必要'],
-    ['not_required', '不要'],
-    ['unanswered', '出席者の乗合未回答'],
+    ...Object.entries(carpoolLabels).filter(
+      ([id]) => id !== 'unanswered' && id !== 'required',
+    ),
+    ['unanswered', '参加者の乗合未回答'],
   ],
   lunch: [
     ['all', 'すべて'],
@@ -111,8 +108,9 @@ export function AnswerFilters({
       />
       <Button
         label="出欠リスト"
+        variant="primary"
         aria-haspopup="dialog"
-        className="min-h-tap"
+        className="min-h-tap bg-blue-700! text-white! hover:bg-blue-800! active:bg-blue-900!"
         onClick={(event) => {
           event.currentTarget.focus({ preventScroll: true });
           onOpenAttendance();

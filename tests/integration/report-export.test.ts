@@ -120,12 +120,12 @@ it('TC-022 downloads all six CSVs and records only the target and selection in t
   );
   expect(attendance).toEqual([
     '選手名,学年,出欠,乗合,弁当',
-    '架空 選手一,3,出席,必要,2',
+    '架空 選手一,3,出席,必要（区分未指定）,2',
     '架空 選手二,4,欠席,未回答,不要',
   ]);
   expect(await csv(daily('carpool'), 'event-2026-12-09-carpool.csv')).toEqual([
-    '選手名,学年',
-    '架空 選手一,3',
+    '選手名,学年,乗合',
+    '架空 選手一,3,必要（区分未指定）',
   ]);
   expect(
     await csv(daily('lunch-orders'), 'event-2026-12-09-lunch-orders.csv'),
@@ -143,10 +143,10 @@ it('TC-022 downloads all six CSVs and records only the target and selection in t
     '2026-12-11,今後の練習,架空 選手三,5,未回答',
   ]);
   expect(await csv(monthly('summary'), 'monthly-2026-12-summary.csv')).toEqual([
-    '選手名,学年,対象予定数,出席,欠席,未回答,出席率',
-    '架空 選手一,3,2,1,1,0,50%',
-    '架空 選手二,4,1,0,1,0,0%',
-    '架空 選手三,5,1,0,0,1,',
+    '選手名,学年,対象予定数,出席,欠席,未回答,出席率,遅刻,早退',
+    '架空 選手一,3,2,1,1,0,50%,0,0',
+    '架空 選手二,4,1,0,1,0,0%,0,0',
+    '架空 選手三,5,1,0,0,1,,0,0',
   ]);
   expect(await auditCount()).toBe(before! + 6);
   const { results } = await db
@@ -191,7 +191,7 @@ it('exports defaults for disabled options while retaining stored answers and can
   ).toEqual(['選手名,学年,出欠,乗合,弁当']);
   expect(
     await csv(daily('carpool', 'disabled'), 'event-2026-11-29-carpool.csv'),
-  ).toEqual(['選手名,学年']);
+  ).toEqual(['選手名,学年,乗合']);
   expect(
     await csv(
       daily('lunch-orders', 'disabled'),
@@ -206,7 +206,7 @@ it('exports defaults for disabled options while retaining stored answers and can
   ).toEqual(['弁当,注文数']);
   expect(
     await csv(daily('carpool', 'cancelled'), 'event-2026-12-10-carpool.csv'),
-  ).toContain('架空 選手一,3');
+  ).toContain('架空 選手一,3,必要（区分未指定）');
   expect(
     await db
       .prepare(
@@ -214,6 +214,78 @@ it('exports defaults for disabled options while retaining stored answers and can
       )
       .first(),
   ).toEqual({ carpool: 'required', lunch_type: 2 });
+});
+
+it('reports partial attendance, ride directions, and lunch together', async () => {
+  await db.batch([
+    db.prepare(`INSERT INTO events(id,team_id,event_date,title,event_type,status,carpool_enabled,lunch_enabled)
+      VALUES ('details','demo','2026-11-28','回答区分の集計','practice','scheduled',1,1)`),
+    db.prepare(`INSERT INTO event_participants(team_id,event_id,member_id,attendance,attendance_detail,carpool,carpool_detail,lunch_type)
+      VALUES ('demo','details','m1','present','late','required','outbound',2),
+        ('demo','details','m2','present','early','required','return',0),
+        ('demo','details','m3','present',NULL,'required','round_trip',0),
+        ('demo','details','m4','present',NULL,'required',NULL,0)`),
+  ]);
+
+  const summary = await request('events/details/summary');
+  expect(summary.status).toBe(200);
+  expect(await summary.json()).toMatchObject({
+    data: {
+      total: 4,
+      present: 4,
+      late: 1,
+      early: 1,
+      absent: 0,
+      unanswered: 0,
+      attendanceRate: 1,
+      responseRate: 1,
+      carpool: {
+        required: 4,
+        outbound: 1,
+        returnOnly: 1,
+        roundTrip: 1,
+        notRequired: 0,
+        unanswered: 0,
+      },
+      lunch: { total: 1 },
+    },
+  });
+  expect(
+    await csv(
+      daily('attendance', 'details'),
+      'event-2026-11-28-attendance.csv',
+    ),
+  ).toEqual([
+    '選手名,学年,出欠,乗合,弁当',
+    '架空 選手一,3,遅刻,行きのみ,2',
+    '架空 選手二,4,早退,帰りのみ,不要',
+    '架空 選手三,5,出席,往復,不要',
+    '除外 選手,6,出席,必要（区分未指定）,不要',
+  ]);
+  expect(
+    await csv(daily('carpool', 'details'), 'event-2026-11-28-carpool.csv'),
+  ).toEqual([
+    '選手名,学年,乗合',
+    '架空 選手一,3,行きのみ',
+    '架空 選手二,4,帰りのみ',
+    '架空 選手三,5,往復',
+    '除外 選手,6,必要（区分未指定）',
+  ]);
+  expect(
+    await csv(
+      daily('lunch-orders', 'details'),
+      'event-2026-11-28-lunch-orders.csv',
+    ),
+  ).toContain('架空 選手一,3,2,1');
+  expect(
+    await csv(
+      monthly('attendance', '2026-11'),
+      'monthly-2026-11-attendance.csv',
+    ),
+  ).toContain('2026-11-28,回答区分の集計,架空 選手一,3,遅刻');
+  expect(
+    await csv(monthly('summary', '2026-11'), 'monthly-2026-11-summary.csv'),
+  ).toContain('架空 選手二,4,1,0,0,0,100%,0,1');
 });
 
 it('TC-015-CSV rejects unauthorized and invalid requests without attachment or export audit', async () => {

@@ -21,6 +21,26 @@ const totals = {
 };
 
 describe('REP-006 LINE daily summary', () => {
+  it('reports partial attendance and each ride direction without counting them twice', () => {
+    const text = formatLineShare(event, {
+      ...totals,
+      late: 2,
+      early: 1,
+      carpool: {
+        ...totals.carpool,
+        outbound: 2,
+        returnOnly: 3,
+        roundTrip: 4,
+      },
+    });
+    expect(text).toContain(
+      '出席：21名\n遅刻：2名\n早退：1名\n欠席：3名\n未回答：2名',
+    );
+    expect(text).toContain(
+      '行きのみ：2名\n帰りのみ：3名\n往復：4名\n必要（区分未指定）：1名\n不要：8名\n未回答：6名',
+    );
+  });
+
   it('matches the specification example and never includes row identities', () => {
     const payload = { ...totals, rows: [{ name: '共有に含めない架空選手' }] };
     expect(formatLineShare(event, payload)).toBe(`【12月6日（日）練習試合】
@@ -29,11 +49,16 @@ describe('REP-006 LINE daily summary', () => {
 
 ■ 出欠状況
 出席：24名
+遅刻：0名
+早退：0名
 欠席：3名
 未回答：2名
 
 ■ 車の乗合
-必要：10名
+行きのみ：0名
+帰りのみ：0名
+往復：0名
+必要（区分未指定）：10名
 不要：8名
 未回答：6名
 
