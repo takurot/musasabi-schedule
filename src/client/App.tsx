@@ -165,7 +165,12 @@ function AuthenticatedContent({
     ) : path === '/admin/audit-logs' ? (
       <AuditLogs />
     ) : settings ? (
-      <AdminSettings personal={session.personal} teams={teamSettings} />
+      <AdminSettings
+        personal={session.personal}
+        teamId={session.teamId}
+        teamName={active?.teamName}
+        teams={teamSettings}
+      />
     ) : personalSettings ? (
       <section className="grid gap-4">
         <Heading level={1}>個人設定</Heading>

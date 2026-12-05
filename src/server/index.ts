@@ -29,6 +29,7 @@ import {
   loginPersonal,
   readAccountTeams,
   readTeamMemberships,
+  promoteTeamMembership,
   removeTeamMembership,
   signupPersonal,
   switchAccountTeam,
@@ -154,6 +155,11 @@ function createApp({
   app.post('/api/account/teams/switch', protect, switchAccountTeam(now));
   app.post('/api/admin/team-invites', protect, createTeamInvite(now));
   app.get('/api/admin/team-memberships', protect, readTeamMemberships);
+  app.patch(
+    '/api/admin/team-memberships/:accountId',
+    protect,
+    promoteTeamMembership(now),
+  );
   app.delete(
     '/api/admin/team-memberships/:accountId',
     protect,

@@ -28,6 +28,7 @@ const labels = {
   report: '帳票',
   team_settings: 'チーム設定',
   team_login: '共有ログイン',
+  team_membership: 'チーム所属',
   lunch_menu: '弁当メニュー',
 };
 const jst = new Intl.DateTimeFormat('ja-JP', {
@@ -51,7 +52,12 @@ const columns = [
       <p className="wrap-anywhere">{row.operatorName || '（未設定）'}</p>
     ),
   },
-  { key: 'action', header: '操作' },
+  {
+    key: 'action',
+    header: '操作',
+    renderCell: (row: AuditEntry) =>
+      row.action === 'team_membership.promote' ? '管理権限の付与' : row.action,
+  },
   {
     key: 'target',
     header: '対象',

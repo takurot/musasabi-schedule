@@ -20,6 +20,7 @@ const request = (
   cookie?: string,
   team?: string,
   operation?: string,
+  database = env.DB,
 ) =>
   app.request(
     origin + '/api' + path,
@@ -34,7 +35,7 @@ const request = (
       },
       body: body && JSON.stringify(body),
     },
-    bindings,
+    { ...bindings, DB: database },
   );
 
 async function loginResult(result: Response) {
@@ -443,4 +444,257 @@ it('keeps personal and shared receipts distinct even when their team and role ma
       )
     ).status,
   ).toBe(404);
+});
+
+async function accountId(login: string) {
+  return (await env.DB.prepare(
+    'SELECT id FROM personal_accounts WHERE login_name=?',
+  )
+    .bind(login)
+    .first<string>('id'))!;
+}
+
+it('promotes only a same-team general account and revokes only its selected-team sessions', async () => {
+  const operator = 'promotion-owner';
+  const targetLogin = 'promotion-target';
+  const admin = await loginResult(
+    await signup(operator, { teamName: '昇格の対象チーム' }),
+  );
+  const other = await loginResult(
+    await signup('promotion-other-owner', { teamName: '昇格対象外のチーム' }),
+  );
+  const target = await loginResult(
+    await signup(targetLogin, { inviteCode: await invite(admin) }),
+  );
+  const anotherSession = await loginResult(
+    await request('/auth/login', 'POST', { loginName: targetLogin, password }),
+  );
+  const otherTeamSession = await loginResult(
+    await write('/account/teams/join', anotherSession, {
+      inviteCode: await invite(other),
+    }),
+  );
+  const targetId = await accountId(targetLogin);
+  const path = '/admin/team-memberships/' + targetId;
+  const promote = (
+    session: { cookie: string; teamId: string },
+    body?: object,
+  ) => request(path, 'PATCH', body, session.cookie, session.teamId);
+  const auditRows = () =>
+    env.DB.prepare(
+      `SELECT operator_name,entity_id,before_json,after_json
+       FROM audit_logs WHERE team_id=? AND entity_type='team_membership'
+       AND action='team_membership.promote'`,
+    )
+      .bind(admin.teamId)
+      .all();
+
+  const sharedCredential = await createCredential(password);
+  await env.DB.prepare(
+    `UPDATE team_logins SET login_name=?,password_hash=?,salt=?,iterations=?
+     WHERE team_id=? AND role='admin'`,
+  )
+    .bind(
+      'promotion-shared',
+      sharedCredential.passwordHash,
+      sharedCredential.salt,
+      sharedCredential.iterations,
+      admin.teamId,
+    )
+    .run();
+  const shared = await loginResult(
+    await request('/auth/login', 'POST', {
+      loginName: 'promotion-shared',
+      password,
+    }),
+  );
+  expect((await promote(target)).status).toBe(403);
+  expect((await promote(shared)).status).toBe(403);
+  expect(
+    (await request(path, 'PATCH', undefined, admin.cookie, other.teamId))
+      .status,
+  ).toBe(409);
+  expect(
+    (await promote(admin, { role: 'admin', teamId: other.teamId })).status,
+  ).toBe(400);
+  for (const deniedId of [
+    'invalid-account',
+    crypto.randomUUID(),
+    await accountId('promotion-other-owner'),
+    await accountId(operator),
+  ]) {
+    expect(
+      (
+        await request(
+          '/admin/team-memberships/' + deniedId,
+          'PATCH',
+          undefined,
+          admin.cookie,
+          admin.teamId,
+        )
+      ).status,
+    ).toBe(404);
+  }
+  expect((await auditRows()).results).toEqual([]);
+
+  const [a, b] = await Promise.all([promote(admin), promote(admin)]);
+  expect([a.status, b.status].sort()).toEqual([200, 404]);
+  expect(await (a.ok ? a : b).json()).toMatchObject({
+    data: { role: 'admin' },
+  });
+  expect((await promote(admin)).status).toBe(404);
+  expect((await auditRows()).results).toEqual([
+    {
+      operator_name: operator,
+      entity_id: targetId,
+      before_json: '{"role":"general"}',
+      after_json: '{"role":"admin"}',
+    },
+  ]);
+  const history = await request(
+    '/admin/audit-logs?entityType=team_membership&entityId=' + targetId,
+    'GET',
+    undefined,
+    admin.cookie,
+    admin.teamId,
+  );
+  expect(history.status).toBe(200);
+  expect(await history.json()).toMatchObject({
+    data: {
+      entries: [
+        {
+          operatorName: operator,
+          action: 'team_membership.promote',
+          entityType: 'team_membership',
+          entityId: targetId,
+        },
+      ],
+    },
+  });
+
+  expect((await request('/me', 'GET', undefined, target.cookie)).status).toBe(
+    401,
+  );
+  const otherTeamRead = await request(
+    '/me',
+    'GET',
+    undefined,
+    otherTeamSession.cookie,
+  );
+  expect(otherTeamRead.status).toBe(200);
+  expect(await otherTeamRead.json()).toMatchObject({
+    data: { teamId: other.teamId, role: 'general' },
+  });
+  expect((await request('/me', 'GET', undefined, admin.cookie)).status).toBe(
+    200,
+  );
+  const promoted = await loginResult(
+    await request('/auth/login', 'POST', { loginName: targetLogin, password }),
+  );
+  expect(promoted).toMatchObject({ teamId: admin.teamId, role: 'admin' });
+  const roster = await request(
+    '/admin/team-memberships',
+    'GET',
+    undefined,
+    promoted.cookie,
+    admin.teamId,
+  );
+  expect(roster.status).toBe(200);
+  expect(await roster.json()).toMatchObject({
+    data: {
+      members: [
+        { loginName: operator, role: 'admin' },
+        { loginName: targetLogin, role: 'admin' },
+      ],
+    },
+  });
+});
+
+it('does not leave an audit, promoted membership or revoked session if the promotion write fails', async () => {
+  const admin = await loginResult(
+    await signup('promotion-rollback-admin', {
+      teamName: '昇格失敗検証チーム',
+    }),
+  );
+  const loginName = 'promotion-rollback-target';
+  const target = await loginResult(
+    await signup(loginName, { inviteCode: await invite(admin) }),
+  );
+  const targetId = await accountId(loginName);
+  const path = '/admin/team-memberships/' + targetId;
+  await env.DB.prepare(
+    `CREATE TRIGGER fixture_promotion_write BEFORE UPDATE OF login_id ON account_team_memberships
+     BEGIN SELECT RAISE(IGNORE); END`,
+  ).run();
+  try {
+    expect(
+      (await request(path, 'PATCH', undefined, admin.cookie, admin.teamId))
+        .status,
+    ).toBe(500);
+  } finally {
+    await env.DB.prepare('DROP TRIGGER fixture_promotion_write').run();
+  }
+  const me = await request('/me', 'GET', undefined, target.cookie);
+  expect(me.status).toBe(200);
+  expect(await me.json()).toMatchObject({ data: { role: 'general' } });
+  expect(
+    await env.DB.prepare(
+      `SELECT id FROM audit_logs WHERE team_id=? AND entity_type='team_membership' AND entity_id=?`,
+    )
+      .bind(admin.teamId, targetId)
+      .first(),
+  ).toBeNull();
+});
+
+it('returns the role attached to the new session when a switch races with a promotion', async () => {
+  const admin = await loginResult(
+    await signup('promotion-race-admin', { teamName: '切替競合の移動先' }),
+  );
+  const memberLogin = 'promotion-race-member';
+  const source = await loginResult(
+    await signup(memberLogin, { teamName: '切替競合の移動元' }),
+  );
+  const member = await loginResult(
+    await write('/account/teams/join', source, {
+      inviteCode: await invite(admin),
+    }),
+  );
+  const sourceAgain = await loginResult(
+    await write('/account/teams/switch', member, { teamId: source.teamId }),
+  );
+  const targetId = await accountId(memberLogin);
+  const db = new Proxy(env.DB, {
+    get(database, property) {
+      if (property === 'batch') {
+        return async (statements: D1PreparedStatement[]) => {
+          const promoted = await request(
+            '/admin/team-memberships/' + targetId,
+            'PATCH',
+            undefined,
+            admin.cookie,
+            admin.teamId,
+          );
+          expect(promoted.status).toBe(200);
+          return database.batch(statements);
+        };
+      }
+      const value: unknown = Reflect.get(database, property);
+      return typeof value === 'function' ? value.bind(database) : value;
+    },
+  });
+  const switched = await loginResult(
+    await request(
+      '/account/teams/switch',
+      'POST',
+      { teamId: admin.teamId },
+      sourceAgain.cookie,
+      source.teamId,
+      undefined,
+      db,
+    ),
+  );
+  expect(switched).toMatchObject({ teamId: admin.teamId, role: 'admin' });
+  expect(
+    await (await request('/me', 'GET', undefined, switched.cookie)).json(),
+  ).toMatchObject({ data: { teamId: admin.teamId, role: 'admin' } });
 });

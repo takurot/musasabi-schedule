@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { Login } from '../../src/client/pages/Login';
 import { AdminSettings } from '../../src/client/pages/AdminSettings';
+import { TeamMemberships } from '../../src/client/pages/Teams';
 import { AuditLogs } from '../../src/client/pages/AuditLogs';
 import { ManageEvent } from '../../src/client/pages/ManageEvent';
 import { ManageMembers } from '../../src/client/pages/ManageMembers';
@@ -349,7 +350,7 @@ it('ignores obsolete audit responses and retries a failed current search', async
   expect(reads).toBe(3);
 });
 
-it('shows and filters report and driver audit targets', async () => {
+it('shows and filters report, driver and team membership audit targets', async () => {
   const common = {
     operatorName: '架空担当',
     loginId: null,
@@ -368,6 +369,13 @@ it('shows and filters report and driver audit targets', async () => {
           entityType: 'event_driver',
           entityId: 'driver-1',
         },
+        {
+          ...common,
+          id: 'c',
+          action: 'team_membership.promote',
+          entityType: 'team_membership',
+          entityId: 'd540b6d1-0842-4e05-ad25-baeb38772d09',
+        },
       ],
       nextCursor: null,
     });
@@ -375,9 +383,12 @@ it('shows and filters report and driver audit targets', async () => {
   await render(<AuditLogs />);
   expect(body()).toContain('帳票 · 2026-12');
   expect(body()).toContain('配車担当 · driver-1');
+  expect(body()).toContain('管理権限の付与');
+  expect(body()).toContain('チーム所属 · d540b6d1-0842-4e05-ad25-baeb38772d09');
   for (const [kind, entityId] of [
     ['report', '2026-12'],
     ['event_driver', 'driver-1'],
+    ['team_membership', 'd540b6d1-0842-4e05-ad25-baeb38772d09'],
   ]) {
     await pick(0, kind);
     await fill(1, entityId);
@@ -649,6 +660,59 @@ it('supports member creation, edit cancellation, and corrected CSV readback', as
   await click('CSVをプレビュー');
   await click('CSVを確定');
   expect(body()).toContain('1件を登録しました');
+});
+
+it('reconciles an unconfirmed promotion with the selected team roster before reporting the role', async () => {
+  const target = { accountId: 'target-account', loginName: 'fixture-guest' };
+  const readTeams: string[] = [];
+  const patch = vi.fn();
+  setActiveTeam('other-team');
+  mock((path, init) => {
+    if (path === '/api/admin/team-memberships') {
+      const team = (init?.headers as Record<string, string>)['X-Team-Context'];
+      readTeams.push(team);
+      if (readTeams.length === 2) return failure();
+      return ok({
+        members: [
+          { ...target, role: readTeams.length > 2 ? 'admin' : 'general' },
+        ],
+      });
+    }
+    if (path === '/api/admin/team-memberships/target-account') {
+      patch(init);
+      return failure();
+    }
+    throw new Error(`Unexpected path: ${path}`);
+  });
+  await render(<TeamMemberships teamId="fixture-team" />);
+  expect(body()).toContain('fixture-guest（一般）');
+  expect(body()).not.toContain('管理者にする');
+
+  await render(
+    <TeamMemberships teamId="fixture-team" promotionTeamName="架空チーム" />,
+  );
+  await click('fixture-guest を管理者にする');
+  const dialog = document.querySelector('dialog[open]');
+  expect(dialog?.textContent).toContain('架空チーム');
+  expect(dialog?.textContent).toContain('fixture-guest');
+  await click('昇格を確定');
+  expect(patch).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      method: 'PATCH',
+      headers: { 'X-Team-Context': 'fixture-team' },
+    }),
+  );
+  expect(patch.mock.calls[0][0]).not.toHaveProperty('body');
+  expect(body()).toContain('現在の権限を確認できません');
+  expect(body()).not.toContain('fixture-guest（一般）');
+  expect(body()).not.toContain('管理者にしました');
+
+  await click('所属一覧を再取得');
+  expect(body()).toContain('fixture-guest（管理）');
+  expect(body()).toContain('fixture-guest の現在の権限は管理者です');
+  expect(body()).not.toContain('管理者にしました');
+  expect(body()).not.toContain('管理者にする');
+  expect(readTeams).toEqual(['fixture-team', 'fixture-team', 'fixture-team']);
 });
 
 it('prevents resending after an unconfirmed member save and reloads on dismissal', async () => {

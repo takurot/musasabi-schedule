@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -114,16 +115,55 @@ export function MyTeams({
   );
 }
 
-export function TeamMemberships() {
-  const roster = useResource('memberships', api.teamMemberships);
+type Membership = Awaited<
+  ReturnType<typeof api.teamMemberships>
+>['members'][number];
+
+export function TeamMemberships({
+  teamId = '',
+  promotionTeamName,
+}: {
+  teamId?: string;
+  promotionTeamName?: string;
+}) {
+  const roster = useResource(teamId, api.teamMemberships);
+  const rosterHeading = useRef<HTMLHeadingElement>(null);
+  const confirmation = useRef<HTMLDialogElement>(null);
+  const restoreRosterFocus = useRef(false);
   const [invite, setInvite] =
     useState<Awaited<ReturnType<typeof api.inviteToTeam>>>();
   const [remove, setRemove] = useState<string>();
+  const [promotion, setPromotion] = useState<{
+    member: Membership;
+    teamId: string;
+    teamName: string;
+  }>();
+  const [lastPromotion, setLastPromotion] = useState<{
+    member: Membership;
+    result: 'acknowledged' | 'unknown' | 'rejected';
+    error?: string;
+  }>();
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
   const [error, setError] = useState('');
+  const canPromote = Boolean(teamId && promotionTeamName);
+
+  useEffect(() => {
+    if (!canPromote) return;
+    const dialog = confirmation.current;
+    if (!dialog) return;
+    const restoreFocus = () => {
+      if (!restoreRosterFocus.current) return;
+      restoreRosterFocus.current = false;
+      rosterHeading.current?.focus({ preventScroll: true });
+    };
+    dialog.addEventListener('close', restoreFocus);
+    return () => dialog.removeEventListener('close', restoreFocus);
+  }, [canPromote]);
 
   async function run(action: () => Promise<void>) {
-    if (pending) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     setError('');
     try {
@@ -131,14 +171,47 @@ export function TeamMemberships() {
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
+      inFlight.current = false;
       setPending(false);
+    }
+  }
+
+  let feedback: { message: string; error?: true } | undefined;
+  if (lastPromotion) {
+    const { accountId, loginName } = lastPromotion.member;
+    const readback = roster.data?.members.find(
+      (member) => member.accountId === accountId,
+    );
+    if (roster.pending) {
+      feedback = { message: '所属一覧を再取得しています…' };
+    } else if (roster.failed) {
+      feedback = {
+        message: '現在の権限を確認できません。所属一覧を再取得してください。',
+        error: true,
+      };
+    } else if (readback?.role === 'admin') {
+      feedback = {
+        message:
+          lastPromotion.result === 'acknowledged'
+            ? `${loginName} を管理者にしました`
+            : `${loginName} の現在の権限は管理者です`,
+      };
+    } else if (lastPromotion.result === 'rejected' && lastPromotion.error) {
+      feedback = { message: lastPromotion.error, error: true };
+    } else {
+      feedback = {
+        message: '現在の所属一覧で管理者権限を確認できませんでした。',
+        error: true,
+      };
     }
   }
 
   return (
     <section aria-label="チームへの招待と所属">
       <VStack gap={4}>
-        <Heading level={2}>チームへの招待と所属</Heading>
+        <Heading level={2} tabIndex={-1} ref={rosterHeading}>
+          チームへの招待と所属
+        </Heading>
         <Button
           label="一般メンバーの招待コードを発行"
           isDisabled={pending}
@@ -161,12 +234,17 @@ export function TeamMemberships() {
             </Text>
           </VStack>
         )}
+        {feedback && (
+          <output role={feedback.error ? 'alert' : 'status'}>
+            {feedback.message}
+          </output>
+        )}
         {roster.failed && (
           <Button label="所属一覧を再取得" clickAction={roster.retry} />
         )}
         {roster.data?.members.map((member) => (
-          <HStack gap={2} key={member.accountId}>
-            <Text>
+          <HStack gap={2} wrap="wrap" vAlign="center" key={member.accountId}>
+            <Text className="min-w-0 wrap-anywhere">
               {member.loginName}（{roleName[member.role]}）
             </Text>
             {member.role === 'general' &&
@@ -190,14 +268,71 @@ export function TeamMemberships() {
                   />
                 </>
               ) : (
-                <Button
-                  label={member.loginName + ' の所属を解除'}
-                  clickAction={() => setRemove(member.accountId)}
-                  isDisabled={pending}
-                />
+                <>
+                  {teamId && promotionTeamName && (
+                    <Button
+                      label={member.loginName + ' を管理者にする'}
+                      className="min-h-tap"
+                      isDisabled={pending}
+                      onClick={(event) => {
+                        event.currentTarget.focus({ preventScroll: true });
+                        setPromotion({
+                          member,
+                          teamId,
+                          teamName: promotionTeamName,
+                        });
+                      }}
+                    >
+                      管理者にする
+                    </Button>
+                  )}
+                  <Button
+                    label={member.loginName + ' の所属を解除'}
+                    clickAction={() => setRemove(member.accountId)}
+                    isDisabled={pending}
+                  />
+                </>
               ))}
           </HStack>
         ))}
+        {canPromote && (
+          <AlertDialog
+            ref={confirmation}
+            isOpen={!!promotion}
+            onOpenChange={(open) => {
+              if (!open && !inFlight.current) setPromotion(undefined);
+            }}
+            title="管理者にしますか？"
+            description={
+              promotion
+                ? `チーム「${promotion.teamName}」の「${promotion.member.loginName}」に管理権限を付与します。対象者はこのチームに入り直すと管理機能を使えます。`
+                : ''
+            }
+            actionLabel="昇格を確定"
+            cancelLabel="キャンセル"
+            isActionLoading={pending}
+            onAction={() =>
+              run(async () => {
+                if (!promotion) return;
+                const { member, teamId } = promotion;
+                try {
+                  await api.promoteMembership(member.accountId, teamId);
+                  setLastPromotion({ member, result: 'acknowledged' });
+                } catch (cause) {
+                  setLastPromotion(
+                    cause instanceof Rejected
+                      ? { member, result: 'rejected', error: cause.message }
+                      : { member, result: 'unknown' },
+                  );
+                } finally {
+                  restoreRosterFocus.current = true;
+                  setPromotion(undefined);
+                  roster.retry();
+                }
+              })
+            }
+          />
+        )}
         {error && <output role="alert">{error}</output>}
       </VStack>
     </section>
