@@ -17,6 +17,8 @@ import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
 
 type Member = z.infer<typeof memberRecord>;
+type RosterAction =
+  'grade-preview' | 'grade-confirm' | 'grade-commit' | 'csv-commit';
 const initial: MemberInput = {
   lastName: '',
   firstName: '',
@@ -49,11 +51,26 @@ export function ManageMembers() {
   const savedOpener = useRef<HTMLElement>(null);
   const [bulk, setBulk] =
     useState<Awaited<ReturnType<typeof api.previewBulk>>>();
+  const [rosterAction, setRosterAction] = useState<RosterAction>();
+  const activeRosterAction = useRef<RosterAction | undefined>(undefined);
   const [message, setMessage] = useState('');
   const gradePath = '/members/advance-grades';
+  const updateRosterAction = (next: RosterAction | undefined) => {
+    activeRosterAction.current = next;
+    setRosterAction(next);
+  };
+  const beginImport = () => {
+    if (activeRosterAction.current) return false;
+    updateRosterAction('csv-commit');
+    return true;
+  };
   const refresh = () => {
     if (list.data) setPreviousMembers(list.data.members);
     list.retry();
+  };
+  const recover = () => {
+    setRecovering(true);
+    refresh();
   };
   useEffect(() => {
     if (list.data) setRecovering(false);
@@ -78,11 +95,15 @@ export function ManageMembers() {
     setMember(next);
   };
   const reviewGrades = async () => {
+    if (activeRosterAction.current || awaitingRecovery) return;
+    updateRosterAction('grade-preview');
     try {
       setMessage('');
       setBulk(await api.previewBulk(gradePath));
+      updateRosterAction('grade-confirm');
     } catch (cause) {
       setMessage(describe(cause));
+      updateRosterAction(undefined);
     }
   };
   return (
@@ -98,7 +119,14 @@ export function ManageMembers() {
                 isDisabled={awaitingRecovery}
                 onClick={(event) => openEditor('new', event.currentTarget)}
               />
-              <Button label="学年一括更新" clickAction={reviewGrades} />
+              <Button
+                label="学年一括更新"
+                isDisabled={
+                  awaitingRecovery || !!bulk || rosterAction === 'csv-commit'
+                }
+                isLoading={rosterAction === 'grade-preview'}
+                onClick={reviewGrades}
+              />
             </HStack>
             <TextInput
               ref={search}
@@ -158,26 +186,47 @@ export function ManageMembers() {
               refresh={refresh}
             />
           )}
-          <ImportMembers refresh={refresh} />
+          <ImportMembers
+            refresh={refresh}
+            recover={recover}
+            awaitingRecovery={awaitingRecovery}
+            gradeOperationActive={
+              !!rosterAction && rosterAction !== 'csv-commit'
+            }
+            beginImport={beginImport}
+            finishImport={() => updateRosterAction(undefined)}
+          />
           {message && <output aria-live="polite">{message}</output>}
           <AlertDialog
             isOpen={!!bulk}
             onOpenChange={(open) => {
-              if (!open) setBulk(undefined);
+              if (!open && activeRosterAction.current === 'grade-confirm') {
+                setBulk(undefined);
+                updateRosterAction(undefined);
+              }
             }}
             title="学年を更新しますか？"
             description={`${bulk?.count ?? 0}件。${[1, 2, 3, 4, 5].map((grade) => `${grade}→${grade + 1}年: ${bulk?.changes?.filter((change) => change.from === grade).length ?? 0}件`).join('、')}。6年生は変更しません。`}
             actionLabel="確定する"
             cancelLabel="取り消す"
+            isActionLoading={rosterAction === 'grade-commit'}
             onAction={async () => {
-              if (!bulk) return;
+              if (
+                !bulk ||
+                activeRosterAction.current !== 'grade-confirm' ||
+                awaitingRecovery
+              )
+                return;
+              updateRosterAction('grade-commit');
               try {
                 const result = await api.runBulk(gradePath, bulk.confirmation);
                 setMessage(`${result.count}件を更新しました`);
                 refresh();
               } catch (cause) {
                 setMessage(describe(cause));
+                if (!(cause instanceof Rejected)) recover();
               } finally {
+                updateRosterAction(undefined);
                 setBulk(undefined);
               }
             }}
@@ -416,12 +465,28 @@ function MemberEditor({
   );
 }
 
-function ImportMembers({ refresh }: { refresh: () => void }) {
+function ImportMembers({
+  refresh,
+  recover,
+  awaitingRecovery,
+  gradeOperationActive,
+  beginImport,
+  finishImport,
+}: {
+  refresh: () => void;
+  recover: () => void;
+  awaitingRecovery: boolean;
+  gradeOperationActive: boolean;
+  beginImport: () => boolean;
+  finishImport: () => void;
+}) {
   const [csv, setCsv] = useState('');
   const [preview, setPreview] =
     useState<Awaited<ReturnType<typeof api.previewMembers>>>();
   const [result, setResult] = useState('');
   const [errors, setErrors] = useState<{ row: number; message: string }[]>([]);
+  const [request, setRequest] = useState<'preview' | 'commit'>();
+  const pending = useRef(false);
   const showError = (cause: unknown) => {
     const parsed = csvErrors.safeParse(
       cause instanceof Rejected ? cause.details : null,
@@ -437,7 +502,9 @@ function ImportMembers({ refresh }: { refresh: () => void }) {
         <TextArea
           label="選手CSV"
           value={csv}
+          isDisabled={!!request}
           onChange={(value) => {
+            if (pending.current) return;
             setCsv(value);
             setPreview(undefined);
             setErrors([]);
@@ -448,8 +515,12 @@ function ImportMembers({ refresh }: { refresh: () => void }) {
         />
         <Button
           label="CSVをプレビュー"
-          isDisabled={!csv.trim()}
-          clickAction={async () => {
+          isDisabled={!csv.trim() || request === 'commit' || awaitingRecovery}
+          isLoading={request === 'preview'}
+          onClick={async () => {
+            if (pending.current || awaitingRecovery || !csv.trim()) return;
+            pending.current = true;
+            setRequest('preview');
             setResult('');
             setErrors([]);
             setPreview(undefined);
@@ -457,6 +528,9 @@ function ImportMembers({ refresh }: { refresh: () => void }) {
               setPreview(await api.previewMembers(csv));
             } catch (cause) {
               showError(cause);
+            } finally {
+              pending.current = false;
+              setRequest(undefined);
             }
           }}
         />
@@ -483,21 +557,40 @@ function ImportMembers({ refresh }: { refresh: () => void }) {
               <Button
                 label="CSVを確定"
                 variant="primary"
-                clickAction={async () => {
-                  setPreview(undefined);
+                isDisabled={awaitingRecovery || gradeOperationActive}
+                isLoading={request === 'commit'}
+                onClick={async () => {
+                  if (pending.current || awaitingRecovery || !beginImport())
+                    return;
+                  pending.current = true;
+                  setRequest('commit');
+                  setResult('');
+                  setErrors([]);
                   try {
                     const value = await api.importMembers(csv);
+                    setPreview(undefined);
                     setResult(`${value.count}件を登録しました`);
                     setCsv('');
                     refresh();
                   } catch (cause) {
                     showError(cause);
+                    if (!(cause instanceof Rejected)) {
+                      setPreview(undefined);
+                      recover();
+                    }
+                  } finally {
+                    finishImport();
+                    pending.current = false;
+                    setRequest(undefined);
                   }
                 }}
               />
               <Button
                 label="CSV確認を取り消す"
-                onClick={() => setPreview(undefined)}
+                isDisabled={!!request}
+                onClick={() => {
+                  if (!pending.current) setPreview(undefined);
+                }}
               />
             </HStack>
           </>
