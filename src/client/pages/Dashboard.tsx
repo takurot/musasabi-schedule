@@ -7,6 +7,7 @@ import {
 } from '@astryxdesign/core/Layout';
 import { Text, Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
 import { Link } from '@astryxdesign/core/Link';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { currentMonth, moveMonth, validMonth } from '../../shared/jst';
@@ -261,6 +262,11 @@ function CalendarGrid({
     </ol>
   );
 }
+const scheduleViews = [
+  { label: '一覧', icon: 'menu', calendar: false },
+  { label: 'カレンダー', icon: 'calendar', calendar: true },
+] as const;
+
 export function Dashboard({
   date,
   teamId,
@@ -284,12 +290,21 @@ export function Dashboard({
   });
   const heading = useRef<HTMLHeadingElement>(null);
   const { data, failed, retry } = useResource(month, api.month);
+  const unfilteredEvents = data?.events.filter(
+    (event) => !date || event.eventDate === date,
+  );
   const events =
-    data?.events.filter(
-      (event) =>
-        (!date || event.eventDate === date) &&
-        (kind === 'all' || event.eventType === kind),
+    unfilteredEvents?.filter(
+      (event) => kind === 'all' || event.eventType === kind,
     ) ?? [];
+  const emptyMessage =
+    data && events.length === 0
+      ? unfilteredEvents?.length
+        ? '絞り込み条件に一致する予定はありません'
+        : date
+          ? 'この日の予定はありません'
+          : 'この月の予定はありません'
+      : undefined;
   useEffect(() => {
     if (date) heading.current?.focus();
   }, [date]);
@@ -301,17 +316,11 @@ export function Dashboard({
 
   return (
     <Layout>
-      <LayoutContent>
+      <LayoutContent padding={0}>
         <VStack gap={4}>
-          <HStack gap={2} wrap="wrap">
-            <Heading level={1} ref={heading} tabIndex={date ? -1 : undefined}>
-              {date ? dayLabel(date) + 'の予定' : '月間予定'}
-            </Heading>
-            {!date && <Button label="月間集計" href="/reports" />}
-            {canManage && (
-              <Button label="予定を登録" variant="primary" href={createPath} />
-            )}
-          </HStack>
+          <Heading level={1} ref={heading} tabIndex={date ? -1 : undefined}>
+            {date ? dayLabel(date) + 'の予定' : '月間予定'}
+          </Heading>
           {date ? (
             <a
               href={monthPath}
@@ -320,70 +329,110 @@ export function Dashboard({
               月間予定に戻る
             </a>
           ) : (
-            <>
-              <HStack gap={2} wrap="wrap">
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <HStack
+                as="section"
+                aria-label="表示する月"
+                gap={2}
+                vAlign="center"
+              >
                 <Button
                   label="前月"
+                  isDisabled={month === '0001-01'}
                   onClick={() => setMonth((m) => moveMonth(m, -1))}
                 />
-                <Text>
+                <Text className="whitespace-nowrap">
                   {month.slice(0, 4)}年{Number(month.slice(5))}月
                 </Text>
                 <Button
                   label="翌月"
+                  isDisabled={month === '9999-12'}
                   onClick={() => setMonth((m) => moveMonth(m, 1))}
                 />
-                <Button label="今月" onClick={() => setMonth(currentMonth())} />
               </HStack>
-              <HStack gap={2} wrap="wrap">
-                <Button
-                  label="一覧"
-                  aria-pressed={!calendar}
-                  variant={!calendar ? 'primary' : 'secondary'}
-                  onClick={() => setCalendar(false)}
-                />
-                <Button
-                  label="カレンダー"
-                  aria-pressed={calendar}
-                  variant={calendar ? 'primary' : 'secondary'}
-                  onClick={() => setCalendar(true)}
-                />
-                <label className="flex flex-wrap items-center gap-2">
-                  予定種別
-                  <select
-                    className="min-h-tap max-w-full rounded-lg border border-border bg-surface p-2 text-primary"
-                    value={kind}
-                    onChange={(e) => setKind(e.target.value)}
-                  >
-                    <option value="all">すべて</option>
-                    {Object.entries(eventKindLabels).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </HStack>
-            </>
+              <Button label="今月" onClick={() => setMonth(currentMonth())} />
+              <Button
+                label="月間集計"
+                href="/reports"
+                variant="ghost"
+                className="md:ms-auto"
+              />
+            </HStack>
           )}
-          {!date && <Notifications teamId={teamId} />}
-          {failed ? (
-            <section role="alert">
-              <Text>予定を取得できませんでした</Text>
-              <Button label="再試行" onClick={retry} />
-            </section>
-          ) : !data ? (
-            <p role="status">予定を読み込み中…</p>
-          ) : (
-            <>
-              {events.length === 0 && <Text>対象の予定はありません</Text>}
-              {calendar ? (
+          <section aria-label={date ? '日別の予定' : '月間の予定'}>
+            <VStack gap={3}>
+              <HStack
+                gap={2}
+                vAlign="center"
+                wrap="wrap"
+                className="empty:hidden"
+              >
+                {!date && (
+                  <>
+                    <HStack role="group" aria-label="予定の表示形式" gap={1}>
+                      {scheduleViews.map((view) => {
+                        const selected = calendar === view.calendar;
+                        return (
+                          <Button
+                            key={view.label}
+                            label={view.label}
+                            icon={<Icon icon={view.icon} />}
+                            tooltip={view.label}
+                            isIconOnly
+                            aria-pressed={selected}
+                            variant={selected ? 'primary' : 'secondary'}
+                            className={`min-h-tap min-w-tap ${selected ? 'ring-2 ring-current ring-inset' : ''}`}
+                            onClick={() => setCalendar(view.calendar)}
+                          />
+                        );
+                      })}
+                    </HStack>
+                    <label className="flex flex-wrap items-center gap-2">
+                      予定種別
+                      <select
+                        className="min-h-tap max-w-full rounded-lg border border-border bg-surface p-2 text-primary"
+                        value={kind}
+                        onChange={(e) => setKind(e.target.value)}
+                      >
+                        <option value="all">すべて</option>
+                        {Object.entries(eventKindLabels).map(([k, label]) => (
+                          <option key={k} value={k}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+                {emptyMessage && (
+                  <Text as="p" color="secondary">
+                    {emptyMessage}
+                  </Text>
+                )}
+                {canManage && (
+                  <Button
+                    label="予定を登録"
+                    variant="primary"
+                    href={createPath}
+                    className="md:ms-auto"
+                  />
+                )}
+              </HStack>
+              {!date && <Notifications teamId={teamId} />}
+              {failed ? (
+                <section role="alert">
+                  <Text>予定を取得できませんでした</Text>
+                  <Button label="再試行" onClick={retry} />
+                </section>
+              ) : !data ? (
+                <p role="status">予定を読み込み中…</p>
+              ) : calendar ? (
                 <CalendarGrid month={month} events={events} kind={kind} />
               ) : events.length > 0 ? (
                 <EventList events={events} date={date} kind={kind} />
               ) : null}
-            </>
-          )}
+            </VStack>
+          </section>
         </VStack>
       </LayoutContent>
     </Layout>

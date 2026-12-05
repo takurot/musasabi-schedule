@@ -64,6 +64,12 @@ const mount = async (path: string) => {
     async (input: RequestInfo | URL, options?: RequestInit) => {
       if (input === '/api/me')
         return ok({ teamId: 'fixture-team', role: 'admin' });
+      if (input === '/api/account/teams')
+        return ok({
+          teams: [
+            { teamId: 'fixture-team', teamName: '架空チーム', role: 'admin' },
+          ],
+        });
       if (input === '/api/events/e/lunch-menus') {
         return ok({
           menus: defaultLunchMenuNumbers.map((menuNumber) => ({
@@ -167,7 +173,7 @@ it('shows the schedule, month changes, controls, filtered empty state and retrie
   await click('一覧');
   expect(host.textContent).not.toContain('二件目');
   await click('翌月');
-  expect(host.textContent).toContain('対象の予定はありません');
+  expect(host.textContent).toContain('この月の予定はありません');
   await click('前月');
   expect(host.textContent).toContain('架空の予定');
   unavailable = true;
@@ -508,8 +514,8 @@ it.each([
       '日付が正しくありません',
     );
     expect(
-      host.querySelector('a[href="/"]:not([aria-current])')?.textContent,
-    ).toBe('月間予定に戻る');
+      [...host.querySelectorAll('a[href="/"]')].map((link) => link.textContent),
+    ).toContain('月間予定に戻る');
     expect(host.textContent).not.toContain('再試行');
     expect(fetcher).not.toHaveBeenCalled();
   },
@@ -526,7 +532,7 @@ it.each(['/schedule/2028-02-29', '/schedule/2026-12-06'])(
       `/api/events?month=${month}`,
       expect.anything(),
     );
-    expect(host.textContent).toContain('対象の予定はありません');
+    expect(host.textContent).toContain('この日の予定はありません');
     expect(host.textContent).not.toContain('日付が正しくありません');
   },
 );

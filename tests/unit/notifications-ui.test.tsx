@@ -52,12 +52,16 @@ const success = (data: unknown) =>
 let host: HTMLElement;
 let root: Root;
 
-const render = (date?: string) =>
-  act(async () => root.render(<Dashboard date={date} teamId={team} />));
+const render = (date?: string, canManage = false) =>
+  act(async () =>
+    root.render(<Dashboard date={date} teamId={team} canManage={canManage} />),
+  );
 const click = (label: string) =>
   act(async () => {
     const button = [...host.querySelectorAll('button')].find(
-      (node) => node.textContent?.trim() === label,
+      (node) =>
+        node.textContent?.trim() === label ||
+        node.getAttribute('aria-label') === label,
     );
     expect(button, label).toBeDefined();
     button!.click();
@@ -192,8 +196,10 @@ it('groups and follows each of 100 monthly rows without dropping same-time entri
   }));
   fetchWithFeed(() => success({ entries: [] }), events);
   await render();
-  const headlines = [...host.querySelectorAll('h2')].map((h) => h.textContent);
-  expect(headlines.slice(-2)).toEqual(['12月11日（金）', '12月12日（土）']);
+  const headlines = [...host.querySelectorAll('h2 time')].map(
+    (h) => h.textContent,
+  );
+  expect(headlines).toEqual(['12月11日（金）', '12月12日（土）']);
   const rows = [...host.querySelectorAll('a[href^="/events/day-"]')];
   expect(rows).toHaveLength(100);
   expect(rows.map((entry) => entry.getAttribute('href'))).toEqual(
@@ -226,4 +232,39 @@ it('focuses the date heading and keeps the selected kind in daily navigation', a
     '/events/open?day=2026-12-11&kind=practice',
     '/events/closed?day=2026-12-11&kind=practice',
   ]);
+});
+
+it('keeps registration with empty results and distinguishes an empty filter', async () => {
+  history.replaceState(null, '', '/?month=2026-12&type=other');
+  fetchWithFeed(() => success({ entries: [] }), [openEvent]);
+  await render(undefined, true);
+  const results = host.querySelector('section[aria-label="月間の予定"]');
+  const create = 'a[href="/admin/events/new"]';
+  expect(results?.textContent).toContain(
+    '絞り込み条件に一致する予定はありません',
+  );
+  expect(results?.querySelector(create)?.textContent).toBe('予定を登録');
+  expect(host.querySelectorAll(create)).toHaveLength(1);
+
+  await click('カレンダー');
+  expect(results?.querySelector(create)?.textContent).toBe('予定を登録');
+  expect(results?.textContent).toContain(
+    '絞り込み条件に一致する予定はありません',
+  );
+});
+
+it('offers a single registration action in an empty day with the selected date and kind', async () => {
+  history.replaceState(null, '', '/schedule/2026-12-11?type=practice');
+  fetchWithFeed(() => success({ entries: [] }), []);
+  await render('2026-12-11', true);
+  const results = host.querySelector('section[aria-label="日別の予定"]');
+  expect(results?.textContent).toContain('この日の予定はありません');
+  const actions = [...host.querySelectorAll('a')].filter(
+    (link) => link.textContent === '予定を登録',
+  );
+  expect(actions).toHaveLength(1);
+  expect(results?.contains(actions[0])).toBe(true);
+  expect(actions[0].getAttribute('href')).toBe(
+    '/admin/events/new?date=2026-12-11&kind=practice',
+  );
 });

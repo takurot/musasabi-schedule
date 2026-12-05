@@ -176,7 +176,49 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.goto('/');
     const month = page.getByText('2026年12月', { exact: true });
     await expect(month).toBeVisible();
-    await page.getByRole('button', { name: 'カレンダー' }).click();
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const [monthBox, previous, next] = await Promise.all([
+        month.boundingBox(),
+        page.getByRole('button', { name: '前月' }).boundingBox(),
+        page.getByRole('button', { name: '翌月' }).boundingBox(),
+      ]);
+      for (const button of [previous, next]) {
+        expect(
+          Math.abs(
+            monthBox!.y + monthBox!.height / 2 - button!.y - button!.height / 2,
+          ),
+        ).toBeLessThanOrEqual(2);
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+    }
+    const results = page.getByRole('region', { name: '月間の予定' });
+    const display = results.getByRole('group', { name: '予定の表示形式' });
+    const list = display.getByRole('button', { name: '一覧', exact: true });
+    const calendar = display.getByRole('button', {
+      name: 'カレンダー',
+      exact: true,
+    });
+    for (const button of [list, calendar]) {
+      await expect(button.locator('svg')).toBeVisible();
+      await expect(button).toHaveText('');
+      const target = await button.boundingBox();
+      expect(Math.min(target!.height, target!.width)).toBeGreaterThanOrEqual(
+        44,
+      );
+    }
+    await expect(list).toHaveAttribute('aria-pressed', 'true');
+    await list.focus();
+    await page.keyboard.press('Tab');
+    await expect(calendar).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+    await expect(list).toHaveAttribute('aria-pressed', 'false');
+    await expect(
+      results.getByRole('link', { name: '予定を登録', exact: true }),
+    ).toHaveCount(1);
     const day = page.getByRole('link', { name: '6日 2件' });
     await expect(day).toBeVisible();
     const box = await day.boundingBox();
