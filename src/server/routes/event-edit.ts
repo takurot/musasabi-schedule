@@ -9,7 +9,11 @@ import {
 } from '../../shared/event-input';
 import { auditedEvent, editRecurrence } from './recurrence-edit';
 import { operatorName } from '../security/answer-policy';
-import { initializeLunchSnapshots } from './event-lunch-menus';
+import {
+  initializeLunchSnapshots,
+  lunchMenuEditOpen,
+  saveEventLunchMenus,
+} from './event-lunch-menus';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, digest, sessionBindings } from '../security/session';
 import { recordEventNotifications } from '../services/event-notifications';
@@ -75,6 +79,12 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
   const { confirmation, recurrenceScope, editBaseline, ...changes } =
     parsed.data;
   const bulk = recurrenceScope === 'following' || recurrenceScope === 'all';
+  const menus = changes.eventLunchMenus;
+  if (
+    menus &&
+    (bulk || !changes.lunchEnabled || changes.status !== 'scheduled')
+  )
+    return failure(c, 'VALIDATION_ERROR');
   const pending = await operation(
     c,
     bulk ? [parsed.data, Object.keys(body).sort()] : parsed.data,
@@ -84,8 +94,6 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
   return withOperation(c, operationKey, fingerprint, async () => {
     const previousEvent = JSON.parse(previous) as {
       targetType: string;
-      carpoolEnabled: number;
-      status: string;
       targetFilter: (string | number)[] | null;
       eventDate: string;
       meetingTime: string | null;
@@ -97,18 +105,13 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
     const targetChanged =
       previousEvent.targetType !== targetType ||
       sorted(previousEvent.targetFilter) !== sorted(targetFilter);
-    const carpoolChanged =
-      targetChanged ||
-      previousEvent.carpoolEnabled !== Number(changes.carpoolEnabled) ||
-      previousEvent.status !== changes.status ||
-      previousEvent.eventDate !== changes.eventDate ||
-      previousEvent.meetingTime !== (changes.meetingTime ?? null) ||
-      previousEvent.startTime !== (changes.startTime ?? null) ||
-      previousEvent.endTime !== (changes.endTime ?? null);
+    if (menus && !editBaseline) return failure(c, 'VALIDATION_ERROR');
+    if (
+      (bulk || menus) &&
+      editBaseline !== (await recurrenceEditBaseline(previous, updatedAt))
+    )
+      return failure(c, editBaseline ? 'VERSION_CONFLICT' : 'VALIDATION_ERROR');
     if (bulk) {
-      if (!editBaseline) return failure(c, 'VALIDATION_ERROR');
-      if (editBaseline !== (await recurrenceEditBaseline(previous, updatedAt)))
-        return failure(c, 'VERSION_CONFLICT');
       if (
         targetChanged &&
         (Object.hasOwn(body, 'targetType') ||
@@ -171,13 +174,17 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
       active?: number;
       found?: number;
       valid?: number;
+      menuOpen?: number;
+      menusRetained?: number;
     }>([
       db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
       db
         .prepare(
-          'SELECT 1 AS found FROM events WHERE team_id=? AND id=? AND deleted_at IS NULL',
+          `SELECT 1 AS found,${lunchMenuEditOpen('?')} AS menuOpen,
+            NOT EXISTS(SELECT 1 FROM event_lunch_menus l WHERE l.team_id=e.team_id AND l.event_id=e.id AND l.menu_number>?) AS menusRetained
+            FROM events e WHERE e.team_id=? AND e.id=? AND e.deleted_at IS NULL`,
         )
-        .bind(team, id),
+        .bind(now, menus?.length ?? 0, team, id),
       db
         .prepare(
           `SELECT (?5=0 OR ((SELECT count(*) FROM members m WHERE ${eligible})<=500 AND (SELECT count(*) FROM event_participants WHERE team_id=?1 AND event_id=?4)<=500 AND (?2!='members' OR (SELECT count(*) FROM members m WHERE ${eligible})=?6))) AS valid`,
@@ -187,7 +194,9 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
         .prepare(
           `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,created_at,operation_key)
        SELECT ?5,e.team_id,?6,?7,?11,'event',e.id,${auditedEvent},?8,?13 FROM events e
-       WHERE e.team_id=?1 AND e.id=?4 AND e.deleted_at IS NULL AND (${rowJSON})=?9 AND (?12=0 OR ${exclusionState}=?10) AND ${currentSession}
+       WHERE e.team_id=?1 AND e.id=?4 AND e.deleted_at IS NULL AND (${rowJSON})=?9 AND (?12=0 OR ${exclusionState}=?10)
+       AND (?14=0 OR (${lunchMenuEditOpen('?15')} AND NOT EXISTS(
+         SELECT 1 FROM event_lunch_menus l WHERE l.team_id=e.team_id AND l.event_id=e.id AND l.menu_number>?14))) AND ${currentSession}
        AND (?12=0 OR ((SELECT count(*) FROM members m WHERE ${eligible})<=500 AND (SELECT count(*) FROM event_participants WHERE team_id=?1 AND event_id=?4)<=500))
        AND (?12=0 OR ?2 != 'members' OR (SELECT count(*) FROM members m WHERE ${eligible})=?)`,
         )
@@ -202,18 +211,21 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           action,
           Number(targetChanged),
           operationKey,
+          menus?.length ?? 0,
+          now,
           ...identity,
           targetFilter?.length ?? 0,
         ),
       db
         .prepare(
-          `UPDATE events SET title=?,event_type=?,event_date=?,meeting_time=?,start_time=?,end_time=?,location=?,map_url=?,opponent=?,description=?,response_deadline=?,carpool_enabled=?,lunch_enabled=?,status=?,target_type=?,target_filter=?,updated_at=? WHERE team_id=? AND id=? AND ${marker}`,
+          `UPDATE events SET title=?,event_type=?,event_date=?,meeting_time=?,start_time=?,end_time=?,location=?,map_url=?,opponent=?,description=?,response_deadline=?,carpool_enabled=?,lunch_enabled=?,status=?,target_type=?,target_filter=?,updated_at=?,lunch_menu_custom=max(lunch_menu_custom,?) WHERE team_id=? AND id=? AND ${marker}`,
         )
         .bind(
           ...eventValues(changes),
           targetType,
           filter,
           at,
+          Number(!!menus),
           team,
           id,
           auditId,
@@ -223,18 +235,11 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           `SELECT CASE WHEN changes()!=1 AND ${marker} THEN json('invalid') END`,
         )
         .bind(auditId),
-      ...(carpoolChanged
-        ? [
-            db
-              .prepare(
-                `UPDATE event_carpool_plans SET input=NULL WHERE team_id=? AND event_id=? AND ${marker}`,
-              )
-              .bind(team, id, auditId),
-          ]
-        : []),
-      ...(changes.lunchEnabled
-        ? [initializeLunchSnapshots(db, [auditId], now)]
-        : []),
+      ...(menus
+        ? saveEventLunchMenus(db, team, [id], auditId, menus)
+        : changes.lunchEnabled
+          ? [initializeLunchSnapshots(db, [auditId], now)]
+          : []),
       ...(targetChanged
         ? [
             db
@@ -270,7 +275,11 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
       ...recordEventNotifications(db, team, [auditId], now),
     ]);
     if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
-    if (!exists.results[0]?.found) return failure(c, 'NOT_FOUND');
+    const eventState = exists.results[0];
+    if (!eventState?.found) return failure(c, 'NOT_FOUND');
+    if (menus && !eventState.menuOpen) return failure(c, 'EVENT_CLOSED');
+    if (menus && !eventState.menusRetained)
+      return failure(c, 'VALIDATION_ERROR');
     if (!valid.results[0]?.valid) return failure(c, 'VALIDATION_ERROR');
     if (!staged.meta.changes) {
       const latest = await visible();

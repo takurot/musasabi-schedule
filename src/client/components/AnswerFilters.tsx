@@ -1,5 +1,6 @@
 import { Button } from '@astryxdesign/core/Button';
 import { HStack } from '@astryxdesign/core/Layout';
+import type { LunchMenu } from '../../shared/lunch-menu';
 import { initialFilters } from '../hooks/filters';
 import type { Filters } from '../hooks/filters';
 export const selectClass =
@@ -25,7 +26,6 @@ const options: Record<keyof Filters, readonly (readonly [string, string])[]> = {
     ['all', 'すべて'],
     ['ordered', '注文あり'],
     ['0', '不要'],
-    ...grades.slice(0, 5).map(([v]) => [v, `種類 ${v}`] as const),
   ],
   grade: [['all', 'すべて'], ...grades],
   sort: [
@@ -45,33 +45,63 @@ export function AnswerFilters({
   value,
   carpool,
   lunch,
+  menus,
   onChange,
 }: {
   value: Filters;
   carpool: boolean;
   lunch: boolean;
+  menus?: LunchMenu[];
   onChange: (filters: Filters) => void;
 }) {
+  function field(key: keyof Filters) {
+    const choices =
+      key === 'lunch'
+        ? [
+            ...options.lunch,
+            ...(menus ?? []).map(
+              ({ menuNumber, name }) =>
+                [
+                  String(menuNumber),
+                  name ? `${menuNumber}番 ${name}` : `種類 ${menuNumber}`,
+                ] as const,
+            ),
+          ]
+        : options[key];
+    return (
+      <label key={key} className="grid min-w-0 gap-1 text-secondary">
+        {labels[key]}
+        <select
+          className={selectClass}
+          value={value[key]}
+          onChange={(event) =>
+            onChange({ ...value, [key]: event.target.value })
+          }
+        >
+          {choices.map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+
   return (
-    <HStack gap={2} wrap="wrap">
-      {(Object.keys(labels) as (keyof Filters)[])
-        .filter((k) => (k !== 'carpool' || carpool) && (k !== 'lunch' || lunch))
-        .map((k) => (
-          <label key={k} className="grid min-w-0 gap-1 text-secondary">
-            {labels[k]}
-            <select
-              className={selectClass}
-              value={value[k]}
-              onChange={(e) => onChange({ ...value, [k]: e.target.value })}
-            >
-              {options[k].map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-        ))}
+    <HStack gap={2} wrap="wrap" align="end">
+      {field('attendance')}
+      <details>
+        <summary className="min-h-tap cursor-pointer content-center text-accent focus-visible:outline-2 focus-visible:outline-accent">
+          絞り込み・並び替え
+        </summary>
+        <HStack gap={2} wrap="wrap">
+          {carpool && field('carpool')}
+          {lunch && field('lunch')}
+          {field('grade')}
+          {field('sort')}
+        </HStack>
+      </details>
       <Button
         label="絞り込みをリセット"
         onClick={() => onChange(initialFilters)}

@@ -1,9 +1,6 @@
 import { z } from 'zod';
 
 const schema = z.object({
-  childIds: z.array(z.string()).max(50),
-  pin: z.boolean(),
-  only: z.boolean(),
   operator: z
     .string()
     .refine(
@@ -11,12 +8,7 @@ const schema = z.object({
     ),
 });
 export type DeviceSettings = z.infer<typeof schema>;
-const empty: DeviceSettings = {
-  childIds: [],
-  pin: false,
-  only: false,
-  operator: '',
-};
+const empty: DeviceSettings = { operator: '' };
 const cache = new Map<string, DeviceSettings>();
 let activeTeam: string | undefined;
 export function setActiveTeam(team?: string) {
@@ -51,15 +43,3 @@ export function writeDevice(team: string, settings: DeviceSettings) {
 }
 export const activeTeamId = () => activeTeam;
 export const activeOperator = () => readDevice(activeTeam).operator.trim();
-export function preferredRows<T extends { memberId: string }>(
-  rows: T[],
-  settings: DeviceSettings,
-) {
-  const keys = new Set(settings.childIds);
-  if (settings.only) return rows.filter((row) => keys.has(row.memberId));
-  return settings.pin
-    ? [...rows].sort(
-        (a, b) => Number(keys.has(b.memberId)) - Number(keys.has(a.memberId)),
-      )
-    : rows;
-}

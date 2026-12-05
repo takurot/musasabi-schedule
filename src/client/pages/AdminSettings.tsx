@@ -6,14 +6,23 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
 import { TeamMemberships } from './Teams';
+import { OperatorSettings } from '../components/OperatorSettings';
 
-export function AdminSettings({ personal }: { personal?: true }) {
+export function AdminSettings({
+  personal,
+  teamId,
+}: {
+  personal?: true;
+  teamId: string;
+}) {
   return (
     <Layout>
       <LayoutContent>
         <VStack gap={4}>
-          <Heading level={1}>管理設定</Heading>
+          <Heading level={1}>設定</Heading>
+          <Button label="選手管理" href="/admin/members" />
           <Button label="弁当メニュー管理" href="/admin/lunch-menus" />
+          <OperatorSettings teamId={teamId} />
           <TeamSettings />
           <TeamMemberships />
           {!personal && <SharedPasswordSettings />}

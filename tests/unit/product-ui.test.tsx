@@ -7,13 +7,10 @@ import { AdminSettings } from '../../src/client/pages/AdminSettings';
 import { AuditLogs } from '../../src/client/pages/AuditLogs';
 import { ManageEvent } from '../../src/client/pages/ManageEvent';
 import { ManageMembers } from '../../src/client/pages/ManageMembers';
-import { Settings } from '../../src/client/pages/Settings';
 import { App } from '../../src/client/App';
 import { api } from '../../src/client/api/client';
-import { EventDrivers } from '../../src/client/components/EventDrivers';
 import {
   activeOperator,
-  preferredRows,
   readDevice,
   setActiveTeam,
   writeDevice,
@@ -106,6 +103,19 @@ const event = {
   status: 'scheduled',
   targetType: 'members',
   targetFilter: ['m1'],
+};
+const menuList = {
+  editAllowed: true,
+  refreshAllowed: false,
+  menus: [1, 2, 3, 4, 5].map((menuNumber) => ({
+    menuNumber,
+    name: null,
+    description: null,
+    priceYen: null,
+    imageUrl: null,
+    orderedQuantity: 0,
+    enabled: true,
+  })),
 };
 const mock = (
   handler: (path: string, init?: RequestInit) => Response | Promise<Response>,
@@ -200,24 +210,36 @@ it('writes team privacy preference, renders audit names and reports password fai
         ? failure()
         : ok({ changed: true });
   });
-  await render(<AdminSettings />);
+  await render(<AdminSettings teamId="fixture-team" />);
   expect(body()).toContain('（未設定）');
   await pick(0, 'last_name');
   await click('表示名設定を保存');
   expect(body()).toContain('表示名設定を保存しました');
   await pick(1, 'admin');
-  await fill(0, 'fixture');
-  await fill(1, 'fixture next');
-  await submit();
+  const updatePassword = async () => {
+    const fields = textFields();
+    const current = fields.findIndex(
+      (field) => field.autocomplete === 'current-password',
+    );
+    const next = fields.findIndex(
+      (field) => field.autocomplete === 'new-password',
+    );
+    await fill(current, 'fixture');
+    await fill(next, 'fixture next');
+    await click('パスワードを変更');
+  };
+  await updatePassword();
   expect(body()).toContain('拒否しました');
   password = 'unknown';
-  await submit();
+  await updatePassword();
   expect(body()).toContain('変更を確認できません');
   password = 'ok';
-  await submit();
+  await updatePassword();
   expect(body()).toContain('パスワードを変更しました');
   expect(
-    calls.mock.calls.some(([path]) => path.includes('/admin/password')),
+    calls.mock.calls.some(
+      ([path]) => path === '/api/admin/logins/admin/password',
+    ),
   ).toBe(true);
 });
 
@@ -308,76 +330,65 @@ it('shows and filters report and driver audit targets', async () => {
 
 it('shows failed team settings reads separately', async () => {
   mock(failure);
-  await render(<AdminSettings />);
+  await render(<AdminSettings teamId="fixture-team" />);
   expect(body()).toContain('現在の設定を取得できませんでした');
   expect(body()).toContain('操作履歴を取得できませんでした');
 });
 
-it('stores team-scoped child filters, preserves other teams, and tolerates disabled storage', async () => {
-  mock(() =>
-    ok({
-      members: [
-        { id: 'm1', name: '架空一' },
-        { id: 'm2', name: '架空二' },
-      ],
-    }),
-  );
-  await render(
-    <Settings teamId="settings-test" mode="system" onChange={vi.fn()} />,
-  );
-  await fill(0, '架空の保護者');
-  await check(0);
-  await check(1);
-  await check(0);
-  await check(2);
-  await click('端末設定を保存');
-  expect(body()).toContain('この端末に保存しました');
+it('keeps the team-scoped operator from older storage and tolerates disabled storage', () => {
+  const stored = {
+    childIds: ['m2'],
+    only: true,
+    pin: true,
+    operator: '架空の保護者',
+  };
+  localStorage.setItem('musasabi-device:settings-test', JSON.stringify(stored));
   const settings = readDevice('settings-test');
-  expect(settings.childIds).toEqual(['m2']);
-  expect(readDevice('other').childIds).toEqual([]);
+  expect(settings).toEqual({ operator: '架空の保護者' });
+  expect(readDevice('other')).toEqual({ operator: '' });
+  expect(writeDevice('settings-test', { operator: '長'.repeat(21) })).toBe(
+    false,
+  );
   setActiveTeam('settings-test');
   expect(activeOperator()).toBe('架空の保護者');
-  const rows = [{ memberId: 'm1' }, { memberId: 'm2' }];
-  expect(preferredRows(rows, settings)).toEqual([...rows].reverse());
-  expect(preferredRows(rows, { ...settings, only: true })).toEqual([rows[1]]);
-  await fill(0, '長'.repeat(21));
-  await click('端末設定を保存');
-  expect(body()).toContain('操作者名・選手の選択数を確認してください');
-  const memoryKey = 'musasabi-device:memory-only';
-  expect(localStorage.getItem(memoryKey)).toBeNull();
   const blockedWrite = vi
     .spyOn(Storage.prototype, 'setItem')
     .mockImplementation(() => {
       throw new Error('unavailable');
     });
-  const memoryOnly = { ...settings, only: true, operator: '代理' };
-  expect(writeDevice('memory-only', memoryOnly)).toBe(true);
+  expect(writeDevice('memory-only', { operator: '代理' })).toBe(true);
   expect(blockedWrite).toHaveBeenCalledWith(
-    memoryKey,
-    JSON.stringify(memoryOnly),
+    'musasabi-device:memory-only',
+    '{"operator":"代理"}',
   );
-  expect(localStorage.getItem(memoryKey)).toBeNull();
-  expect(readDevice('memory-only')).toEqual(memoryOnly);
-  expect(preferredRows(rows, readDevice('memory-only'))).toEqual([rows[1]]);
+  expect(localStorage.getItem('musasabi-device:memory-only')).toBeNull();
+  expect(readDevice('memory-only')).toEqual({ operator: '代理' });
   expect(readDevice('settings-test')).toEqual(settings);
-  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-    throw new Error('unavailable');
-  });
-  expect(readDevice('new-team').childIds).toEqual([]);
 });
 
 it('renders event input, member selection, and reports a rejected save without navigation', async () => {
   const calls = vi.fn();
   mock((path, init) => {
     calls(path, init);
-    if (path.includes('/choices') || path.includes('member-choices'))
-      return ok({ members: [{ id: 'm1', name: '架空一' }] });
+    if (path === '/api/members')
+      return ok({
+        members: [
+          {
+            id: 'm1',
+            lastName: '架空',
+            firstName: '一',
+            grade: 3,
+            status: 'active',
+          },
+        ],
+      });
+    if (path === '/api/events/e/lunch-menus') return ok(menuList);
     if (path.includes('/admin/events/')) return ok(event);
     return denied();
   });
   await render(<ManageEvent id="e" />);
   expect(body()).toContain('予定編集');
-  expect(body()).toContain('架空一');
+  expect(body()).toContain('架空 一');
   await check(2);
   await check(2);
   await check(1);
@@ -398,7 +409,7 @@ it('renders event input, member selection, and reports a rejected save without n
 it('shows an unavailable event and creates a draft with optional fields', async () => {
   mock(failure);
   await render(<ManageEvent id="absent" key="bad" />);
-  expect(body()).toContain('予定を読み込めませんでした');
+  expect(body()).toContain('予定と弁当の設定を読み込めませんでした');
   await render(<ManageEvent key="new" />);
   expect(body()).toContain('予定登録');
   await fill(0, '新規');
@@ -462,14 +473,14 @@ it('requires the recurring inputs and sends the selected interval and weekdays',
   });
 });
 
-it('sends the loaded edit baseline only for bulk edits and preserves the original roster', async () => {
+it('sends the loaded edit baseline and preserves the original roster during bulk edits', async () => {
   const writes = vi.fn();
   const editBaseline = 'a'.repeat(64);
   mock((path, init) => {
     if (path === '/api/admin/events/e?includeRecurrence=1')
       return ok({ ...event, recurrenceId: 'fixture-series', editBaseline });
-    if (path.includes('/account/member-choices'))
-      return ok({ members: [{ id: 'm1', name: '架空一' }] });
+    if (path === '/api/members') return ok({ members: [fixture] });
+    if (path === '/api/events/e/lunch-menus') return ok(menuList);
     writes(path, init);
     return denied(409, 'VERSION_CONFLICT');
   });
@@ -483,7 +494,7 @@ it('sends the loaded edit baseline only for bulk edits and preserves the origina
   await submit();
   const single = JSON.parse(writes.mock.calls[0][1].body);
   expect(single.targetType).toBe('grades');
-  expect(single).not.toHaveProperty('editBaseline');
+  expect(single).toHaveProperty('editBaseline', editBaseline);
   expect(single).not.toHaveProperty('recurrenceScope');
   expect(single).not.toHaveProperty('recurrenceId');
   await act(async () => {
@@ -523,6 +534,7 @@ it('requires reloading before bulk edits when the edit baseline is missing', asy
         targetType: 'all',
         recurrenceId: 'fixture-series',
       });
+    if (path === '/api/events/e/lunch-menus') return ok(menuList);
     writes(path, init);
     return denied();
   });
@@ -674,98 +686,4 @@ it('loads the monthly report, retries after a failure, and clears rows when the 
   expect(body()).not.toContain('架空 一郎');
   await click('今月');
   expect(body()).toContain('架空 一郎');
-});
-
-it('validates driver registration and reads the saved row before presenting it', async () => {
-  const draft = { displayName: '架空 運転手', seats: 4 };
-  const saved = { id: 'driver', ...draft, version: 1 };
-  let drivers: (typeof saved)[] = [];
-  let submitted = 0;
-  let allocated = false;
-  const passenger = { id: 'member', name: '架空 乗合希望' };
-  mock((path, init) => {
-    if (path === '/api/events/e/carpool-plan') {
-      if (init?.method === 'POST') allocated = true;
-      return ok({
-        editable: true,
-        status: allocated ? 'current' : 'empty',
-        drivers: drivers.map((driver) => ({
-          ...driver,
-          passengers: allocated ? [passenger] : [],
-        })),
-        unassigned: allocated ? [] : [passenger],
-      });
-    }
-    expect(path).toBe('/api/events/e/drivers');
-    if (init?.method === 'POST') {
-      submitted += 1;
-      expect(JSON.parse(String(init.body))).toEqual(draft);
-      drivers = [saved];
-      return ok({ id: saved.id });
-    }
-    return ok({ editable: true, drivers });
-  });
-  await render(<EventDrivers eventId="e" online planVersion={0} />);
-  expect(body()).toContain('登録済みの運転手はいません。');
-  await click('運転手を登録');
-  await fill(0, '架空 運転手');
-  await fill(1, '0');
-  await submit();
-  expect(body()).toContain('1以上の空席数');
-  expect(submitted).toBe(0);
-  await fill(1, '4');
-  await submit();
-  expect(submitted).toBe(1);
-  expect(body()).toContain('空席 4席');
-  expect(textFields()).toHaveLength(0);
-  expect(body()).toContain('未割り当て 1人');
-  await click('自動で割り当て');
-  expect(body()).toContain('架空 運転手（1/4席）');
-  expect(body()).toContain('未割り当て 0人');
-});
-
-it('refreshes a conflicted driver edit and shows read-only entries after cancellation of the event', async () => {
-  const driver = {
-    id: 'driver',
-    displayName: '架空 運転手',
-    seats: 2,
-    version: 1,
-  };
-  let enabled = true;
-  let unavailable = true;
-  mock((path, init) => {
-    if (path === '/api/events/e/carpool-plan')
-      return ok({
-        editable: enabled,
-        status: 'empty',
-        drivers: [],
-        unassigned: [],
-      });
-    if (init?.method === 'PATCH') {
-      expect(path).toBe('/api/events/e/drivers/driver');
-      expect(JSON.parse(String(init.body))).toEqual({
-        version: 1,
-        displayName: '架空 運転手',
-        seats: 3,
-      });
-      enabled = false;
-      driver.seats = 5;
-      driver.version = 2;
-      return denied(409, 'VERSION_CONFLICT');
-    }
-    expect(path).toBe('/api/events/e/drivers');
-    return unavailable
-      ? failure()
-      : ok({ editable: enabled, drivers: [driver] });
-  });
-  await render(<EventDrivers eventId="e" online planVersion={0} />);
-  expect(body()).toContain('運転手一覧を取得できませんでした');
-  unavailable = false;
-  await click('一覧を再取得');
-  await click('変更');
-  await fill(1, '3');
-  await submit();
-  expect(body()).toContain('拒否しました');
-  expect(body()).toContain('空席 5席');
-  expect(body()).toContain('この予定の運転手は変更できません。');
 });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { validScheduleDate } from './jst';
+import { eventLunchMenuDrafts } from './lunch-menu';
 
 const clockTime = z
   .string()
@@ -48,6 +49,7 @@ export const eventInput = z
     responseDeadline: z.iso.datetime().nullish(),
     carpoolEnabled: z.boolean().default(true),
     lunchEnabled: z.boolean().default(true),
+    eventLunchMenus: eventLunchMenuDrafts.optional(),
     status: z.enum(['scheduled', 'cancelled']).default('scheduled'),
     targetType: z.unknown().default('all'),
     targetFilter: z.unknown().optional(),

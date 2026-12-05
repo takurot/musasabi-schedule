@@ -38,6 +38,7 @@ const api = (
         Origin: origin,
         Cookie: `__Host-musasabi=${sessions[role]}`,
         'Content-Type': 'application/json',
+        'X-Musasabi-Export': '1',
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
@@ -320,4 +321,246 @@ it('keeps legacy orders without snapshots unpriced when lunch is re-enabled', as
   expect((await read(summary(id))).data).toMatchObject({
     lunch: { total: 1, pricing: { totalYen: 450 } },
   });
+});
+
+const options = (length: number) =>
+  Array.from({ length }, (_, index) => ({
+    menuNumber: index + 1,
+    name: null,
+    priceYen: null,
+    description: null,
+    enabled: true,
+  }));
+const forEdit = async (id: string) => {
+  const response = await api(
+    'GET',
+    `/api/admin/events/${id}?includeRecurrence=1`,
+    'admin',
+  );
+  expect(response.status).toBe(200);
+  const { data } = await response.json<{ data: Record<string, unknown> }>();
+  const { recurrenceId: _, ...values } = data;
+  void _;
+  return values;
+};
+
+it('explicit event options support number-only orders, price confirmation readback, and retained closed orders', async () => {
+  const eventLunchMenus = options(7);
+  const id = await create({ ...draft, eventLunchMenus });
+  const sibling = await create();
+  const onlyFive = await create({ ...draft, eventLunchMenus: options(5) });
+  const update = (version: number, lunchType: number, lunchQuantity: number) =>
+    api('PATCH', answer(id), 'general', {
+      attendance: 'present',
+      lunchType,
+      lunchQuantity,
+      version,
+    });
+  expect((await read(menus(id))).data).toMatchObject({
+    menus: options(7).map((menu) => ({ ...menu, orderedQuantity: 0 })),
+  });
+  expect((await update(1, 8, 2)).status).toBe(422);
+  expect(
+    (
+      await api('PATCH', answer(onlyFive), 'general', {
+        attendance: 'present',
+        lunchType: 6,
+        lunchQuantity: 2,
+        version: 1,
+      })
+    ).status,
+  ).toBe(422);
+  expect((await update(1, 7, 3)).status).toBe(200);
+  expect((await read(summary(id))).data).toMatchObject({
+    lunch: {
+      total: 3,
+      byType: [0, 0, 0, 0, 0, 0, 3],
+      pricing: { totalYen: null },
+    },
+  });
+  expect((await read(menus(id), 'admin')).data).toMatchObject({
+    editAllowed: true,
+    refreshAllowed: false,
+    menus: expect.arrayContaining([
+      expect.objectContaining({ menuNumber: 7, orderedQuantity: 3 }),
+    ]),
+  });
+  const edit = await forEdit(id);
+  const details = {
+    ...edit,
+    eventLunchMenus: eventLunchMenus.map((menu) =>
+      menu.menuNumber === 7
+        ? { ...menu, name: '季節のお弁当', priceYen: 630, enabled: false }
+        : menu,
+    ),
+  };
+  expect(
+    (await api('PATCH', `/api/events/${id}`, 'general', details)).status,
+  ).toBe(403);
+  expect(
+    (await api('PATCH', `/api/events/${id}`, 'other', details)).status,
+  ).toBe(404);
+  expect(
+    (await api('PATCH', `/api/events/${id}`, 'admin', details)).status,
+  ).toBe(200);
+  expect(
+    (await api('PATCH', `/api/events/${id}`, 'admin', details)).status,
+  ).toBe(409);
+  expect((await api('POST', `${menus(id)}/refresh`, 'admin')).status).toBe(403);
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) AS total FROM event_notifications WHERE team_id=? AND event_id=? AND kind='event_changed'",
+    )
+      .bind(team, id)
+      .first('total'),
+  ).toBe(0);
+  expect((await read(summary(id))).data).toMatchObject({
+    lunch: {
+      total: 3,
+      byType: [0, 0, 0, 0, 0, 0, 3],
+      pricing: { totalYen: 1890 },
+    },
+  });
+  const orders = await api(
+    'GET',
+    `/api/events/${id}/export?type=lunch-orders`,
+    'admin',
+  );
+  expect(orders.status).toBe(200);
+  expect(await orders.text()).toMatch(/弁当,個数\r?\n[^\n]+,7,3/);
+  const totals = await api(
+    'GET',
+    `/api/events/${id}/export?type=lunch-summary`,
+    'admin',
+  );
+  expect(totals.status).toBe(200);
+  expect(await totals.text()).toContain('7,3');
+  expect((await read(summary(sibling))).data).toMatchObject({
+    lunch: { total: 0, byType: [0, 0, 0, 0, 0] },
+  });
+  expect((await read(`/api/events/${id}/participants`)).data).toMatchObject({
+    participants: [
+      { memberId: member, lunchType: 7, lunchQuantity: 3, version: 2 },
+    ],
+  });
+  expect((await update(2, 7, 4)).status).toBe(422);
+  expect((await update(2, 7, 2)).status).toBe(200);
+  expect((await update(3, 0, 0)).status).toBe(200);
+  expect((await update(4, 7, 1)).status).toBe(422);
+  const latest = await forEdit(id);
+  expect(
+    (
+      await api('PATCH', `/api/events/${id}`, 'admin', {
+        ...latest,
+        eventLunchMenus: options(6),
+      })
+    ).status,
+  ).toBe(422);
+  now = Date.parse(draft.responseDeadline);
+  try {
+    expect((await read(menus(id), 'admin')).data).toMatchObject({
+      editAllowed: false,
+    });
+    expect(
+      (
+        await api('PATCH', `/api/events/${id}`, 'admin', {
+          ...latest,
+          eventLunchMenus: options(7),
+        })
+      ).status,
+    ).toBe(403);
+  } finally {
+    now = start;
+  }
+});
+
+it('rolls back both the event and its settings when writing one of the lunch slots fails', async () => {
+  await env.DB.prepare(
+    `CREATE TRIGGER skip_event_lunch_insert BEFORE INSERT ON event_lunch_menus
+     WHEN NEW.menu_number=6 BEGIN SELECT RAISE(IGNORE); END`,
+  ).run();
+  try {
+    const title = '書き込みに失敗する選択肢のある予定';
+    const response = await api('POST', '/api/events', 'admin', {
+      ...draft,
+      title,
+      eventLunchMenus: options(6),
+    });
+    expect(response.status).toBe(500);
+    expect(
+      await env.DB.prepare('SELECT id FROM events WHERE title=?')
+        .bind(title)
+        .first(),
+    ).toBeNull();
+  } finally {
+    await env.DB.prepare('DROP TRIGGER skip_event_lunch_insert').run();
+  }
+});
+
+it('creates number-only slots with no team presets and scopes recurring menu edits to one occurrence', async () => {
+  const blank = await api('POST', '/api/events', 'other', {
+    ...draft,
+    targetType: 'all',
+    targetFilter: null,
+    eventLunchMenus: options(5),
+  });
+  expect(blank.status).toBe(200);
+  const {
+    data: { id: blankId },
+  } = await blank.json<{ data: { id: string } }>();
+  expect((await read(menus(blankId), 'other')).data).toMatchObject({
+    menus: options(5),
+  });
+
+  const eventLunchMenus = options(6);
+  const id = await create({
+    ...draft,
+    recurrence: { frequency: 'weekly', weekdays: [6], endDate: '2026-12-12' },
+    eventLunchMenus,
+  });
+  const sibling = await env.DB.prepare(
+    'SELECT e.id FROM events e JOIN events anchor ON e.team_id=anchor.team_id AND e.recurrence_id=anchor.recurrence_id WHERE anchor.id=? AND e.id!=anchor.id',
+  )
+    .bind(id)
+    .first<string>('id');
+  expect(sibling).toBeTypeOf('string');
+  const beforeSibling = await read(menus(sibling!));
+  expect(beforeSibling.data).toMatchObject({ menus: eventLunchMenus });
+  expect(
+    (
+      await api('PATCH', answer(id), 'general', {
+        attendance: 'present',
+        lunchType: 6,
+        lunchQuantity: 2,
+        version: 1,
+      })
+    ).status,
+  ).toBe(200);
+
+  const changes = {
+    ...(await forEdit(id)),
+    eventLunchMenus: eventLunchMenus.map((menu) =>
+      menu.menuNumber === 6 ? { ...menu, priceYen: 550 } : menu,
+    ),
+  };
+  expect(
+    (
+      await api('PATCH', `/api/events/${id}`, 'admin', {
+        ...changes,
+        recurrenceScope: 'all',
+      })
+    ).status,
+  ).toBe(422);
+  expect(
+    (
+      await api('PATCH', `/api/events/${id}`, 'admin', {
+        ...changes,
+        recurrenceScope: 'single',
+      })
+    ).status,
+  ).toBe(200);
+  expect((await read(summary(id))).data).toMatchObject({
+    lunch: { total: 2, pricing: { totalYen: 1100 } },
+  });
+  expect(await read(menus(sibling!))).toEqual(beforeSibling);
 });

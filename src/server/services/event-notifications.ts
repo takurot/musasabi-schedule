@@ -1,7 +1,5 @@
-// Before/after snapshots share a projection. The operation receipt is
-// metadata, and array order does not change who an event targets.
 function comparableEvent(snapshot: string) {
-  const payload = `json_remove(${snapshot},'$.operationDigest','$.result')`;
+  const payload = `json_remove(${snapshot},'$.operationDigest','$.result','$.lunchMenus')`;
   return `CASE WHEN json_type(${snapshot},'$.targetFilter')='array'
     THEN json_set(${payload},'$.targetFilter',json(
       (SELECT json_group_array(value) FROM (

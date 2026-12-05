@@ -41,17 +41,6 @@ export async function listMembers(c: Ctx) {
   return success(c, { members: response.results });
 }
 
-export async function listChildChoices(c: Ctx) {
-  const actor = c.get('principal');
-  const response = await c.env.DB.prepare(
-    `SELECT m.id,CASE WHEN s.member_name_display='last_name' AND ?='general' THEN m.last_name ELSE m.last_name || ' ' || m.first_name END AS name
-    FROM members m LEFT JOIN team_settings s ON s.team_id=m.team_id WHERE m.team_id=? AND m.status='active' ORDER BY m.grade,m.id LIMIT 500`,
-  )
-    .bind(actor.role, actor.teamId)
-    .all();
-  return success(c, { members: response.results });
-}
-
 export const manageMembers =
   (clock: () => number, mode: 'create' | 'edit' | 'import') =>
   async (c: Ctx) => {

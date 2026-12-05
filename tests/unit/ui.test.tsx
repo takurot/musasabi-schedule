@@ -3,9 +3,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
-import { readMode, rememberMode } from '../../src/client/pages/Settings';
+import { readMode, rememberMode } from '../../src/client/components/ThemeMenu';
 import type { EventDetail, Participant } from '../../src/shared/schemas';
-import { lunchMenuNumbers } from '../../src/shared/lunch-menu';
+import { defaultLunchMenuNumbers } from '../../src/shared/lunch-menu';
 
 const row: Participant = {
   memberId: 'm',
@@ -66,15 +66,17 @@ const mount = async (path: string) => {
         return ok({ teamId: 'fixture-team', role: 'admin' });
       if (input === '/api/events/e/lunch-menus') {
         return ok({
-          menus: lunchMenuNumbers.map((menuNumber) => ({
+          menus: defaultLunchMenuNumbers.map((menuNumber) => ({
             menuNumber,
             name: null,
             priceYen: null,
             description: null,
             enabled: true,
             imageUrl: null,
+            orderedQuantity: 0,
           })),
           refreshAllowed: false,
+          editAllowed: true,
         });
       }
       return fetcher(input, options);
@@ -93,7 +95,7 @@ const pick = async (select: HTMLSelectElement, value: string) =>
   });
 const click = async (label: string) => {
   const target = [...host.querySelectorAll('button')].find(
-    (b) => b.textContent === label,
+    (b) => b.textContent === label || b.getAttribute('aria-label') === label,
   );
   expect(target, `missing ${label}`).toBeTruthy();
   await act(async () => {
@@ -176,55 +178,119 @@ it('shows the schedule, month changes, controls, filtered empty state and retrie
   await click('今月');
   expect(host.textContent).toContain('2026年12月');
 });
-it('renders event rows and summary, pins recovery until explicit dismissal, and filters', async () => {
-  let fail = true;
-  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
-    if (options?.method === 'PATCH')
-      return fail
-        ? new Response(
-            JSON.stringify({
-              success: false,
-              data: null,
-              error: {
-                code: 'VERSION_CONFLICT',
-                message: 'conflict',
-                details: null,
-              },
-            }),
-            { status: 409 },
-          )
-        : ok({ ...row, eventId: 'e', version: 2, lunchType: 2 });
-    if (url.endsWith('/participants'))
-      return ok({
-        eventId: 'e',
-        eventDate: evt.eventDate,
-        title: evt.title,
-        participants: [row],
-      });
-    if (url.endsWith('/summary')) return ok(summary);
-    return ok(evt);
-  });
-  vi.stubGlobal('fetch', fetcher);
-  await mount('/events/e');
-  expect(host.textContent).toContain('乗合希望者');
-  expect(host.textContent).toContain('回答期限');
-  await pick(select('弁当'), '2');
-  expect(host.textContent).toContain('先に保存');
-  await pick(select('出欠で絞り込み'), 'absent');
-  expect(select('弁当')).toBeTruthy();
-  await click('最新値を再取得');
-  expect(host.textContent).toContain('最新値を取得しました');
-  await click('確認を閉じる');
-  expect(host.textContent).toContain('絞り込み結果はありません');
-  await click('絞り込みをリセット');
-  fail = false;
-  await pick(select('弁当'), '2');
+it.each([false, true])(
+  'preserves filtered recovery and restores focus with a closed editor: %s',
+  async (collapsed) => {
+    let fail = true;
+    const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+      if (options?.method === 'PATCH')
+        return fail
+          ? new Response(
+              JSON.stringify({
+                success: false,
+                data: null,
+                error: {
+                  code: 'VERSION_CONFLICT',
+                  message: 'conflict',
+                  details: null,
+                },
+              }),
+              { status: 409 },
+            )
+          : ok({ ...row, eventId: 'e', version: 2, lunchType: 2 });
+      if (url.endsWith('/participants'))
+        return ok({
+          eventId: 'e',
+          eventDate: evt.eventDate,
+          title: evt.title,
+          participants: [row],
+        });
+      if (url.endsWith('/summary')) return ok(summary);
+      return ok(evt);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await mount('/events/e');
+    expect(host.textContent).toContain('乗合希望者');
+    expect(host.textContent).toContain('回答期限');
+    await click('架空 太郎の回答を編集');
+    await pick(select('弁当'), '2');
+    expect(host.textContent).toContain('先に保存');
+    await pick(select('出欠で絞り込み'), 'absent');
+    expect(select('弁当')).toBeTruthy();
+    if (collapsed) await click('架空 太郎の回答編集を閉じる');
+    await click('最新値を再取得');
+    expect(host.textContent).toContain('最新値を取得しました');
+    await click('確認を閉じる');
+    if (!collapsed) await click('架空 太郎の回答編集を閉じる');
+    expect(host.textContent).toContain('絞り込み結果はありません');
+    expect(document.activeElement).toBe(host.querySelector('#answers-title'));
+    await click('絞り込みをリセット');
+    fail = false;
+    await click('架空 太郎の回答を編集');
+    await pick(select('弁当'), '2');
+    expect(host.textContent).toContain('保存済み');
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await act(async () => window.dispatchEvent(new Event('offline')));
+    expect(select('出欠').disabled).toBe(true);
+    expect(host.textContent).toContain('オフライン');
+  },
+);
+it('keeps an edited answer in a filtered list while saving and updates the full summary', async () => {
+  let saved = {
+    ...row,
+    attendance: 'unanswered' as Participant['attendance'],
+    carpool: 'unanswered' as Participant['carpool'],
+    lunchType: 0 as Participant['lunchType'],
+    lunchQuantity: 0 as Participant['lunchQuantity'],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        const patch = JSON.parse(String(init.body));
+        saved = { ...saved, ...patch, version: saved.version + 1 };
+        return ok({ ...saved, eventId: 'e' });
+      }
+      if (url.endsWith('/participants'))
+        return ok({
+          eventId: 'e',
+          eventDate: evt.eventDate,
+          title: evt.title,
+          participants: [saved],
+        });
+      if (url.endsWith('/summary'))
+        return ok({
+          ...summary,
+          total: 1,
+          present: Number(saved.attendance === 'present'),
+          unanswered: Number(saved.attendance === 'unanswered'),
+        });
+      return ok(evt);
+    }),
+  );
+  await mount('/events/e?view=summary');
+  const answers = [...host.querySelectorAll('h2')].find(
+    (heading) => heading.textContent === '回答一覧',
+  )!;
+  const summarySection = host.querySelector('#summary')!;
+  expect(
+    answers.compareDocumentPosition(summarySection) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(select('出欠')).toBeFalsy();
+  await pick(select('出欠で絞り込み'), 'unanswered');
+  await click('架空 太郎の回答を編集');
+  await pick(select('出欠'), 'present');
   expect(host.textContent).toContain('保存済み');
-  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-  await act(async () => window.dispatchEvent(new Event('offline')));
-  expect(select('出欠').disabled).toBe(true);
-  expect(host.textContent).toContain('オフライン');
+  await pick(select('乗合'), 'required');
+  await pick(select('弁当'), '2');
+  expect(select('弁当').value).toBe('2');
+  await click('架空 太郎の回答編集を閉じる');
+  expect(host.textContent).toContain('絞り込み結果はありません');
+  expect(document.activeElement).toBe(answers);
+  expect([...summarySection.querySelectorAll('dd')][0].textContent).toBe('1');
 });
+
 it('uses memory when storage is blocked and keeps navigation hints and settings', async () => {
   const spies = vi
     .spyOn(Storage.prototype, 'getItem')
@@ -237,12 +303,15 @@ it('uses memory when storage is blocked and keeps navigation hints and settings'
   });
   expect(() => rememberMode('dark')).not.toThrow();
   await mount('/settings');
-  await act(async () =>
-    host.querySelector<HTMLInputElement>('input[value=dark]')!.click(),
-  );
+  await click('表示テーマ（端末に合わせる）');
+  const dark = [
+    ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+  ].find((item) => item.textContent === 'ダーク');
+  expect(dark).toBeTruthy();
+  await act(async () => dark?.click());
   expect(
-    host.querySelector<HTMLInputElement>('input[value=dark]')!.checked,
-  ).toBe(true);
+    host.querySelector('button[aria-label="表示テーマ（ダーク）"]'),
+  ).toBeTruthy();
   spies.mockRestore();
   await mount('/answers');
   expect(host.textContent).toContain('予定を選んでください');
@@ -272,6 +341,7 @@ it('MVP-RECOVERY keeps a row blocked until both readbacks succeed and can close 
   });
   vi.stubGlobal('fetch', requests);
   await mount('/events/e');
+  await click('架空 太郎の回答を編集');
   await pick(select('弁当'), '2');
   expect(host.textContent).toContain('保存結果を確認できません');
   summaryFails = true;
@@ -349,6 +419,7 @@ it('MVP-SUMMARY preserves successful save while summary loads, fails and manuall
     }),
   );
   await mount('/events/e');
+  await click('架空 太郎の回答を編集');
   await pick(select('弁当'), '2');
   expect(host.textContent).toContain('保存済み');
   expect(host.textContent).toContain('集計を更新中…');
@@ -401,6 +472,7 @@ it.each(['not found', 'malformed success', 'skipped version'])(
       }),
     );
     await mount('/events/e');
+    await click('架空 太郎の回答を編集');
     await pick(select('弁当'), '2');
     expect(host.textContent).toContain('保存結果を確認できません');
     removed = mode === 'not found';

@@ -112,11 +112,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.goto(firstEvent);
     const row = page.getByRole('listitem').filter({ hasText: firstMember });
     await expect(row).toBeVisible();
+    await row
+      .getByRole('button', { name: `${firstMember}の回答を編集` })
+      .click();
     await row.getByLabel('出欠').selectOption('present');
     await expect(row.getByText('保存済み')).toBeVisible();
     await page.getByRole('link', { name: '設定', exact: true }).click();
     await page.goBack();
-    await expect(row.getByLabel('出欠')).toHaveValue('present');
+    await expect(row.getByText('出席', { exact: true })).toBeVisible();
     await page.getByRole('link', { name: '設定', exact: true }).click();
 
     const other = await context.newPage();
@@ -124,7 +127,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const otherRow = other
       .getByRole('listitem')
       .filter({ hasText: firstMember });
-    await expect(otherRow.getByLabel('出欠')).toHaveValue('present');
+    await expect(otherRow.getByText('出席', { exact: true })).toBeVisible();
     await page.bringToFront();
     await page.getByRole('button', { name: 'ログアウト' }).click();
     await expect(page.getByRole('heading', { name: 'ログイン' })).toBeVisible();
@@ -151,13 +154,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
       page
         .getByRole('listitem')
         .filter({ hasText: '別組 選手' })
-        .getByLabel('出欠'),
-    ).toHaveValue('absent');
+        .getByText('欠席', { exact: true }),
+    ).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/\/events\/demo-event-01$/);
     await expect(row).toHaveCount(0);
     await expect(page.getByText('予定を取得できませんでした')).toBeVisible();
-    await expect(page.getByRole('link', { name: '管理設定' })).toHaveCount(0);
+    await expect(
+      page.getByRole('link', { name: '設定', exact: true }),
+    ).toHaveCount(0);
     await checkRestore('under second team');
   });
 }
@@ -174,12 +179,24 @@ test('personal onboarding and team switching preserve membership roles', async (
   await page.getByLabel(/^チーム名/).fill('架空チーム青');
   await page.getByRole('button', { name: '作成して開始' }).click();
   await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
-  await page.goto('/account');
+  await page.getByRole('link', { name: '設定', exact: true }).click();
+  await page.getByText('操作者名の設定', { exact: true }).click();
+  await page
+    .getByRole('textbox', { name: '操作者名', exact: true })
+    .fill('最初の管理者');
+  await page.getByRole('button', { name: '操作者名を保存' }).click();
+  await expect(page.getByText('この端末に保存しました')).toBeVisible();
+  await page.getByLabel('一般ログインの表示').selectOption('last_name');
+  await page.getByRole('button', { name: '表示名設定を保存' }).click();
+  await expect(page.getByRole('list', { name: '操作履歴' })).toContainText(
+    '最初の管理者',
+  );
+  await page.getByRole('link', { name: '所属チーム', exact: true }).click();
   await expect(page.getByText('架空チーム青（管理）')).toBeVisible();
   await page.getByLabel('新しいチーム名').fill('架空チーム緑');
   await page.getByRole('button', { name: 'チームを作成', exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
-  await page.goto('/account');
+  await page.getByRole('link', { name: '所属チーム', exact: true }).click();
   await expect(page.getByText('架空チーム緑（管理）')).toBeVisible();
   await page.getByRole('button', { name: '架空チーム青 に切り替え' }).click();
   await expect(page).toHaveURL(/\/$/);
@@ -207,14 +224,138 @@ test('personal onboarding and team switching preserve membership roles', async (
     await expect(
       joined.getByRole('button', { name: 'ログアウト' }),
     ).toBeVisible();
-    await joined.goto('/account');
+    await joined.getByRole('link', { name: '所属チーム', exact: true }).click();
     await expect(joined.getByText('架空チーム青（一般）')).toBeVisible();
     await expect(joined.getByText('架空チーム緑（管理）')).toHaveCount(0);
-    await joined.goto('/admin/settings');
-    await expect(
-      joined.getByRole('heading', { name: '管理権限が必要です' }),
-    ).toBeVisible();
+    await joined.getByLabel('新しいチーム名').fill('架空チーム白');
+    await joined
+      .getByRole('button', { name: 'チームを作成', exact: true })
+      .click();
+    const mainNav = joined.getByRole('navigation', { name: 'メイン' });
+    const settings = mainNav.getByRole('link', { name: '設定', exact: true });
+    await expect(settings).toBeVisible();
+    await joined.getByRole('link', { name: '所属チーム', exact: true }).click();
+    await joined
+      .getByRole('button', { name: '架空チーム青 に切り替え' })
+      .click();
+    await expect(settings).toHaveCount(0);
+    for (const legacyPath of ['/admin/settings', '/settings', '/account']) {
+      await joined.goto(legacyPath);
+      await expect(
+        joined.getByRole('heading', { name: '管理権限が必要です' }),
+      ).toBeVisible();
+      await expect(
+        joined.getByRole('link', { name: '月間予定に戻る', exact: true }),
+      ).toHaveAttribute('href', '/');
+    }
   } finally {
     await guest.close();
   }
 });
+
+for (const role of ['admin', 'general'] as const) {
+  test(`theme menu on the schedule and event preserves preferences for ${role}`, async ({
+    page,
+  }, info) => {
+    if (info.project.name === 'mobile')
+      await page.setViewportSize({ width: 320, height: 720 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto('/login');
+    await page.evaluate(() => localStorage.setItem('musasabi-theme', 'dark'));
+    await page.getByLabel('ログイン名').fill(`e2e-${role}`);
+    await page
+      .getByLabel(/^パスワード/)
+      .fill(
+        role === 'admin'
+          ? 'synthetic e2e password'
+          : 'synthetic general password',
+      );
+    await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: 'ログアウト' }),
+    ).toBeVisible();
+    await page.goto('/?month=2026-12');
+
+    const nav = page.getByRole('navigation', { name: 'メイン' });
+    const theme = nav.getByRole('button', { name: /^表示テーマ/ });
+    await expect(theme).toHaveAccessibleName('表示テーマ（ダーク）');
+    const bounds = (await theme.boundingBox())!;
+    expect(bounds.width).toBeGreaterThanOrEqual(44);
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    await expect(nav).toHaveCSS('background-color', 'rgb(30, 30, 30)');
+    await expect(
+      nav.getByRole('link', { name: '予定', exact: true }),
+    ).toBeVisible();
+    await expect(nav.getByRole('link', { name: /^(回答|集計)$/ })).toHaveCount(
+      0,
+    );
+    await expect(
+      nav.getByRole('link', { name: '設定', exact: true }),
+    ).toHaveCount(role === 'admin' ? 1 : 0);
+
+    const calendar = page.getByRole('button', {
+      name: 'カレンダー',
+      exact: true,
+    });
+    const list = page.getByRole('button', { name: '一覧', exact: true });
+    await calendar.click();
+    const calendarDay = page.getByRole('link', { name: /^6日 \d+件$/ });
+    await expect(calendarDay).toBeVisible();
+    if (info.project.name === 'mobile') {
+      for (const target of [calendar, list, calendarDay]) {
+        const rect = (await target.boundingBox())!;
+        expect(Math.min(rect.width, rect.height)).toBeGreaterThanOrEqual(44);
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(320);
+    }
+    await theme.focus();
+    await page.keyboard.press('Enter');
+    await expect(
+      page.getByRole('menuitem', { name: 'ダーク（選択中）' }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(theme).toBeFocused();
+    await theme.press('Enter');
+    await page
+      .getByRole('menuitem', { name: 'ライト', exact: true })
+      .press('Enter');
+    await expect(theme).toHaveAccessibleName('表示テーマ（ライト）');
+    await expect(nav).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(calendarDay).toBeVisible();
+
+    await calendarDay.click();
+    await expect(
+      page.getByRole('heading', { name: '12月6日（日）の予定' }),
+    ).toBeFocused();
+    const create = page.getByRole('link', { name: '予定を登録', exact: true });
+    if (role === 'admin') {
+      await expect(create).toHaveAttribute(
+        'href',
+        '/admin/events/new?date=2026-12-06&kind=all',
+      );
+    } else {
+      await expect(create).toHaveCount(0);
+    }
+
+    await page.goto(firstEvent);
+    const filter = page.getByRole('combobox', {
+      name: '出欠で絞り込み',
+      exact: true,
+    });
+    await filter.selectOption('absent');
+    await expect(theme).toHaveAccessibleName('表示テーマ（ライト）');
+    await theme.press('Enter');
+    await page
+      .getByRole('menuitem', { name: '端末に合わせる', exact: true })
+      .press('Enter');
+    await expect(theme).toHaveAccessibleName('表示テーマ（端末に合わせる）');
+    await expect(filter).toHaveValue('absent');
+    await expect(page).toHaveURL(/\/events\/demo-event-01$/);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(nav).toHaveCSS('background-color', 'rgb(30, 30, 30)');
+    await page.reload();
+    await expect(theme).toHaveAccessibleName('表示テーマ（端末に合わせる）');
+  });
+}

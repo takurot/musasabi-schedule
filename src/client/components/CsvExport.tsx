@@ -5,9 +5,19 @@ import { Text } from '@astryxdesign/core/Text';
 import { eventCsvOptions, monthlyCsvOptions } from '../../shared/csv-export';
 import { downloadCsv } from '../api/client';
 
-export function CsvExport(target: { eventId: string } | { month: string }) {
+export function CsvExport(
+  target:
+    { eventId: string; carpool: boolean; lunch: boolean } | { month: string },
+) {
   const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
-  const options = 'eventId' in target ? eventCsvOptions : monthlyCsvOptions;
+  const options =
+    'eventId' in target
+      ? eventCsvOptions.filter(
+          ([type]) =>
+            type === 'attendance' ||
+            (type === 'carpool' ? target.carpool : target.lunch),
+        )
+      : monthlyCsvOptions;
   const path =
     'eventId' in target
       ? `/events/${encodeURIComponent(target.eventId)}/export?`

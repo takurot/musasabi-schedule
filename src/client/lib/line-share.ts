@@ -1,3 +1,4 @@
+import type { LunchMenu } from '../../shared/lunch-menu';
 import type { EventDetail, Summary } from '../../shared/schemas';
 
 type ShareEvent = Pick<
@@ -5,6 +6,8 @@ type ShareEvent = Pick<
   | 'eventDate'
   | 'title'
   | 'meetingTime'
+  | 'endTime'
+  | 'status'
   | 'location'
   | 'responseDeadline'
   | 'carpoolEnabled'
@@ -14,6 +17,34 @@ type ShareTotals = Pick<
   Summary,
   'present' | 'absent' | 'unanswered' | 'carpool' | 'lunch'
 >;
+
+type ShareChoices = {
+  menus: readonly Pick<
+    LunchMenu,
+    'menuNumber' | 'enabled' | 'name' | 'priceYen'
+  >[];
+  now: number;
+};
+
+export function eventResponseState(
+  event: Pick<
+    ShareEvent,
+    'status' | 'eventDate' | 'endTime' | 'responseDeadline'
+  >,
+  now: number,
+): 'open' | 'deadline' | 'finished' | 'cancelled' {
+  if (event.status !== 'scheduled') return event.status;
+  const end = Date.parse(
+    `${event.eventDate}T${event.endTime ? `${event.endTime}:00` : '23:59:59'}+09:00`,
+  );
+  if (!Number.isFinite(end) || now >= end) return 'finished';
+  if (
+    event.responseDeadline !== null &&
+    !(now < Date.parse(event.responseDeadline))
+  )
+    return 'deadline';
+  return 'open';
+}
 
 const jst = 'Asia/Tokyo';
 const dateFormat = new Intl.DateTimeFormat('ja-JP', {
@@ -39,6 +70,7 @@ function jstDate(date: Date) {
 export function formatLineShare(
   event: ShareEvent,
   totals: ShareTotals,
+  choices?: ShareChoices,
 ): string {
   const date = jstDate(new Date(`${event.eventDate}T00:00:00+09:00`));
   const header = [`【${date}${event.title}】`];
@@ -64,12 +96,39 @@ export function formatLineShare(
     ]);
   }
   if (event.lunchEnabled && lunch) {
+    const valid =
+      choices && eventResponseState(event, choices.now) === 'open'
+        ? choices.menus.filter(({ enabled }) => enabled)
+        : [];
+    const choiceLabels = valid.map(({ menuNumber, name }) =>
+      name ? `${menuNumber}番（${name}）` : `${menuNumber}番`,
+    );
+    const orderedMenus = lunch.pricing?.menus ?? choices?.menus ?? [];
+    const pendingPrice = [
+      ...new Set([
+        ...valid
+          .filter(({ priceYen }) => priceYen === null)
+          .map(({ menuNumber }) => menuNumber),
+        ...orderedMenus
+          .filter(
+            ({ menuNumber, priceYen }) =>
+              priceYen === null && (lunch.byType[menuNumber - 1] ?? 0) > 0,
+          )
+          .map(({ menuNumber }) => menuNumber),
+      ]),
+    ]
+      .sort((a, b) => a - b)
+      .map((number) => `${number}番`);
     sections.push([
       '■ 弁当注文',
       ...lunch.byType.flatMap((count, index) =>
         count > 0 ? [`${index + 1}番：${count}個`] : [],
       ),
       `合計：${lunch.total}個`,
+      ...(choiceLabels.length
+        ? [`${choiceLabels.join('、')}から選んで回答してください。`]
+        : []),
+      ...(pendingPrice.length ? [`価格未定：${pendingPrice.join('、')}`] : []),
     ]);
   }
   if (event.responseDeadline) {

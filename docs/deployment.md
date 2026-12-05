@@ -32,7 +32,7 @@ node scripts/verify-delivery.mjs production
 
 - `MUSASABI_LIVE_TARGETS` は `staging` と `production` をキーにしたJSONオブジェクトです。各項目に `accountId`、`worker`、`database`、`databaseId`、`lunchImagesBucket`、`namespace` を文字列で、`workersDev` を真偽値で指定します。
 - 両環境に別の Cloudflare アカウント、Worker、D1、弁当画像用R2、レート制限の名前空間を割り当てます。このworkflowのステージングは `workersDev: false`、本番は `workersDev: true` です。本番は通常の `workers.dev` URL を公開し、版別URLは両環境とも無効です。
-- D1 の作成と移行は別の承認済み作業として行います。専用の非公開 Wrangler 設定で対象DBを照合し、復旧点を確認した後、`wrangler d1 migrations apply DB --remote --config <private-config>` を実行します。適用後はマイグレーション台帳と既存データを読み戻します。
+- D1 の作成と移行は別の承認済み作業として行います。専用の非公開 Wrangler 設定で対象DBを照合し、復旧点を確認した後、`wrangler d1 migrations apply DB --remote --config <private-config>` を実行します。適用後はマイグレーション台帳と既存データを読み戻します。 `0011_event_lunch_options.sql` の前後で、既存の回答番号、注文数、価格、画像参照と外部キー整合性を確認します。番号6・7の注文が保存された後は、番号1〜5だけを扱う旧Workerへの切り戻しで注文表示や集計が欠けるため、7枠に対応した版で復旧します。
 - 初期ログインは既存のチームIDを指定し、対象DBを照合できる専用のD1トークンを使います。コマンドは `node scripts/create-team-login.mjs --remote <absolute-target-json> <team-id> <admin|general> <login-name>` です。非公開JSONに `accountId`、`databaseId`、`databaseName` を指定します。パスワードは非エコーの標準入力、トークンは `CLOUDFLARE_API_TOKEN` で渡します。
 - 配信ジョブは選択したD1のID・名前と台帳を成果物と照合し、Workerを配信します。Cloudflare APIを読み戻して、指定バージョンへの100%配信、D1と `LUNCH_IMAGES` のバインディング、APIレート制限の名前空間・上限・期間、`workers.dev` と版別URLの有効状態を確認します。Cloudflare ダッシュボードの Worker の Domains & Routes でカスタムドメインと既存ルートが存在しないこと、Preview URLs が無効であることを独立承認の前に確認します。実HTTPの認証・権限・キャッシュ検証と公開判定は以下の手順で行います。
 

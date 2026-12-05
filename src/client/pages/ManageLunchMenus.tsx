@@ -35,7 +35,9 @@ export function ManageLunchMenus() {
       <LayoutContent padding={4}>
         <VStack gap={4}>
           <Heading level={1}>弁当メニュー管理</Heading>
-          <Text>ここで変更したメニューは、新しい予定に反映されます。</Text>
+          <Text>
+            チーム共通の弁当メニューです。予定ごとの注文メニューは予定の登録・編集画面で設定できます。
+          </Text>
           {menus ? (
             <List aria-label="弁当メニュー" density="balanced">
               {menus.map(({ menuNumber, name, priceYen, enabled }) => (

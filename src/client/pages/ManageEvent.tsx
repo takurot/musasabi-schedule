@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { z } from 'zod';
-import { Layout, LayoutContent, VStack } from '@astryxdesign/core/Layout';
+import {
+  HStack,
+  Layout,
+  LayoutContent,
+  VStack,
+} from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
@@ -18,6 +23,17 @@ import {
   type managedEventInput,
   type recurrenceScope,
 } from '../../shared/event-input';
+import { validScheduleDate } from '../../shared/jst';
+import {
+  defaultLunchMenuNumbers,
+  lunchMenuUpdate,
+  type EventLunchMenuDraft,
+} from '../../shared/lunch-menu';
+import {
+  emptyLunchChoice,
+  EventLunchEditor,
+  type LunchChoice,
+} from '../components/EventLunchEditor';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
 
@@ -34,8 +50,12 @@ const initial: ManagedDraft = {
   status: 'scheduled',
   targetType: 'all',
 };
-const readDraft = (id: string) =>
-  id ? api.managedEvent(id) : Promise.resolve(initial);
+const readDraft = async (id: string) => {
+  if (!id) return { event: initial, menus: null };
+  const event = await api.managedEvent(id);
+  return { event, menus: await api.eventLunchMenus(id) };
+};
+type EditorData = Awaited<ReturnType<typeof readDraft>>;
 const types = {
   practice: '通常練習',
   practice_game: '練習試合',
@@ -68,15 +88,52 @@ const weekdayLabels = [
 
 export function ManageEvent({ id }: { id?: string }) {
   const resource = useResource(id ?? '', readDraft);
+  const query = new URLSearchParams(location.search);
+  const day = query.get(id ? 'day' : 'date');
+  const kind = query.get('kind');
+  const dayContext = day && validScheduleDate(day) ? day : undefined;
+  const dayQuery = new URLSearchParams();
+  if (dayContext) dayQuery.set('day', dayContext);
+  if (dayContext && kind) dayQuery.set('kind', kind);
+  const eventUrl = (id: string) =>
+    `/events/${encodeURIComponent(id)}${dayContext ? `?${dayQuery}` : ''}`;
+  const dayUrl = dayContext
+    ? `/schedule/${dayContext}${kind ? `?${new URLSearchParams({ type: kind })}` : ''}`
+    : '/';
+  const cancelLabel = id
+    ? '回答に戻る'
+    : dayContext
+      ? `${Number(dayContext.slice(5, 7))}月${Number(dayContext.slice(8))}日の予定に戻る`
+      : '月間予定に戻る';
   return (
     <Layout height="fill">
       <LayoutContent padding={4}>
         <VStack gap={4}>
           <Heading level={1}>{id ? '予定編集' : '予定登録'}</Heading>
           {resource.data ? (
-            <Editor key={id ?? 'new'} initialValue={resource.data} id={id} />
+            <Editor
+              key={id ?? 'new'}
+              id={id}
+              initialValue={
+                id || !dayContext
+                  ? resource.data.event
+                  : {
+                      ...resource.data.event,
+                      eventDate: dayContext,
+                    }
+              }
+              initialMenus={resource.data.menus}
+              onSaved={(eventId) => location.assign(eventUrl(eventId))}
+              cancelUrl={id ? eventUrl(id) : dayUrl}
+              cancelLabel={cancelLabel}
+            />
           ) : resource.failed ? (
-            <output role="alert">予定を読み込めませんでした</output>
+            <VStack gap={2}>
+              <output role="alert">
+                予定と弁当の設定を読み込めませんでした
+              </output>
+              <Button label="再試行" onClick={resource.retry} />
+            </VStack>
           ) : (
             <output>読み込み中…</output>
           )}
@@ -89,30 +146,56 @@ export function ManageEvent({ id }: { id?: string }) {
 function Editor({
   id,
   initialValue,
+  initialMenus,
+  onSaved,
+  cancelUrl,
+  cancelLabel,
 }: {
   id?: string;
   initialValue: ManagedDraft;
+  initialMenus: EditorData['menus'];
+  onSaved: (eventId: string) => void;
+  cancelUrl: string;
+  cancelLabel: string;
 }) {
   const { recurrenceId, editBaseline, ...initialDraft } = initialValue;
   const [draft, setDraft] = useState(initialDraft);
+  const [choices, setChoices] = useState<LunchChoice[]>(() =>
+    initialMenus?.menus.length
+      ? initialMenus.menus.map((menu) => ({
+          ...emptyLunchChoice(menu.menuNumber),
+          name: menu.name,
+          price: menu.priceYen?.toString() ?? '',
+          description: menu.description,
+          enabled: menu.enabled,
+          orderedQuantity: menu.orderedQuantity,
+        }))
+      : defaultLunchMenuNumbers.map(emptyLunchChoice),
+  );
+  const canEditLunch =
+    !id || (initialMenus?.editAllowed === true && draft.status === 'scheduled');
   const [frequency, setFrequency] = useState<Frequency | 'none'>('none');
   const [weekdays, setWeekdays] = useState<string[]>([]);
   const [endDate, setEndDate] = useState('');
   const [scope, setScope] = useState<EditScope>('single');
   const bulkEdit = scope !== 'single';
+  const lunchEnabled =
+    canEditLunch && !bulkEdit ? draft.lunchEnabled : initialDraft.lunchEnabled;
   const [filter, setFilter] = useState(() =>
     Array.isArray(initialValue.targetFilter)
       ? initialValue.targetFilter.join(', ')
       : '',
   );
   const [review, setReview] = useState<
-    { confirmation: string; answered: string[] } | 'delete'
+    | { kind: 'targets'; confirmation: string; answered: string[] }
+    | { kind: 'prices'; choices: string[] }
+    | { kind: 'delete' }
   >();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((old) => ({ ...old, [key]: value }));
-  const save = async (confirmation?: string) => {
+  const save = async (confirmation?: string, pricesConfirmed = false) => {
     if (busy) return;
     if (bulkEdit && !editBaseline) {
       setError('予定を再読み込みしてからまとめて編集してください。');
@@ -131,6 +214,45 @@ function Editor({
       }
       recurrence = parsed.data;
     }
+    const eventLunchMenus: EventLunchMenuDraft[] = [];
+    const priceChanges: string[] = [];
+    let menusChanged = !id || !initialDraft.lunchEnabled;
+    if (!bulkEdit && canEditLunch && lunchEnabled) {
+      for (const choice of choices) {
+        const price = choice.price.trim();
+        const parsed = lunchMenuUpdate.safeParse({
+          name: choice.name?.trim() || null,
+          priceYen:
+            price === '' ? null : /^\d+$/.test(price) ? Number(price) : NaN,
+          description: choice.description?.trim() || null,
+          enabled: choice.enabled,
+        });
+        if (!parsed.success) {
+          setError(
+            `弁当の番号${choice.menuNumber}の名称・価格・説明を確認してください。`,
+          );
+          return;
+        }
+        const before = initialMenus?.menus.find(
+          (menu) => menu.menuNumber === choice.menuNumber,
+        );
+        if (
+          !before ||
+          before.name !== parsed.data.name ||
+          before.description !== parsed.data.description ||
+          before.priceYen !== parsed.data.priceYen ||
+          before.enabled !== parsed.data.enabled
+        )
+          menusChanged = true;
+        if (before && before.priceYen !== parsed.data.priceYen)
+          priceChanges.push(`番号${before.menuNumber}`);
+        eventLunchMenus.push({ menuNumber: choice.menuNumber, ...parsed.data });
+      }
+    }
+    if (priceChanges.length && !pricesConfirmed) {
+      setReview({ kind: 'prices', choices: priceChanges });
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -141,6 +263,7 @@ function Editor({
       const result = await api.writeEvent(
         {
           ...draft,
+          lunchEnabled,
           targetType: bulkEdit ? initialDraft.targetType : draft.targetType,
           targetFilter: bulkEdit
             ? initialDraft.targetFilter
@@ -150,12 +273,15 @@ function Editor({
                 ? values.map(Number)
                 : values,
           ...(recurrence && { recurrence }),
-          ...(bulkEdit && { recurrenceScope: scope, editBaseline }),
+          ...(bulkEdit && { recurrenceScope: scope }),
+          ...(editBaseline && { editBaseline }),
+          ...(eventLunchMenus.length > 0 &&
+            menusChanged && { eventLunchMenus }),
           confirmation,
         },
         id,
       );
-      location.assign(`/events/${encodeURIComponent(result.id)}`);
+      onSaved(result.id);
     } catch (cause) {
       if (cause instanceof Rejected && cause.code === 'VERSION_CONFLICT') {
         if (bulkEdit) {
@@ -167,7 +293,7 @@ function Editor({
         const details = z
           .object({ confirmation: z.string(), answered: z.array(z.string()) })
           .safeParse(cause.details);
-        if (details.success) setReview(details.data);
+        if (details.success) setReview({ kind: 'targets', ...details.data });
         else setError(cause.message);
       } else
         setError(
@@ -286,11 +412,20 @@ function Editor({
             value={draft.carpoolEnabled}
             onChange={(value) => update('carpoolEnabled', value)}
           />
-          <CheckboxInput
-            label="弁当を有効にする"
-            value={draft.lunchEnabled}
-            onChange={(value) => update('lunchEnabled', value)}
-          />
+          {bulkEdit ? (
+            <Text type="supporting">
+              弁当を編集する場合は「この予定のみ」を選んでください。
+            </Text>
+          ) : (
+            <EventLunchEditor
+              enabled={lunchEnabled}
+              onEnabledChange={(value) => update('lunchEnabled', value)}
+              choices={choices}
+              onChange={setChoices}
+              readOnly={!canEditLunch}
+              recurring={!id && frequency !== 'none'}
+            />
+          )}
           {bulkEdit ? (
             <Text>
               対象選手は予定ごとに維持されます。変更する場合は「この予定のみ」を選んでください。
@@ -344,20 +479,23 @@ function Editor({
               <option value="cancelled">中止</option>
             </select>
           </label>
-          <Button
-            label="予定を保存"
-            type="submit"
-            variant="primary"
-            size="lg"
-            isLoading={busy}
-          />
+          <HStack gap={2} wrap="wrap" align="center">
+            <Button
+              label="予定を保存"
+              type="submit"
+              variant="primary"
+              size="lg"
+              isLoading={busy}
+            />
+            <Button label={cancelLabel} href={cancelUrl} size="lg" />
+          </HStack>
         </VStack>
       </form>
       {id && (
         <Button
           label={recurrenceId ? 'この予定を削除' : '予定を削除'}
           variant="destructive"
-          onClick={() => setReview('delete')}
+          onClick={() => setReview({ kind: 'delete' })}
         />
       )}
       {error && <output role="alert">{error}</output>}
@@ -367,22 +505,26 @@ function Editor({
           if (!open) setReview(undefined);
         }}
         title={
-          review === 'delete'
+          review?.kind === 'delete'
             ? '予定を削除しますか？'
-            : '回答済みの選手を除外しますか？'
+            : review?.kind === 'prices'
+              ? '価格を変更しますか？'
+              : '回答済みの選手を除外しますか？'
         }
         description={
-          review === 'delete'
+          review?.kind === 'delete'
             ? '回答は保持されますが、予定は一覧と集計から除外されます。'
-            : `回答済み${review?.answered.length ?? 0}件を集計から除外します。保存済みの回答は保持されます。`
+            : review?.kind === 'prices'
+              ? `${review.choices.join('・')}の表示注文数は読み込み時点のものです。読み込み後の注文も変更後の価格設定で集計します。注文済みの番号と個数は保持されます。`
+              : `回答済み${review?.kind === 'targets' ? review.answered.length : 0}件を集計から除外します。保存済みの回答は保持されます。`
         }
         actionLabel="確定する"
         cancelLabel="取り消す"
-        actionVariant="destructive"
+        actionVariant={review?.kind === 'prices' ? 'primary' : 'destructive'}
         onAction={async () => {
           const decision = review;
           setReview(undefined);
-          if (decision === 'delete' && id) {
+          if (decision?.kind === 'delete' && id) {
             try {
               await api.removeEvent(id);
               location.assign('/');
@@ -393,8 +535,15 @@ function Editor({
                   : '削除結果を確認できません。',
               );
             }
-          } else if (decision && decision !== 'delete')
-            await save(decision.confirmation);
+          } else if (
+            decision?.kind === 'prices' ||
+            decision?.kind === 'targets'
+          ) {
+            await save(
+              decision.kind === 'targets' ? decision.confirmation : undefined,
+              true,
+            );
+          }
         }}
       />
     </>
@@ -408,7 +557,7 @@ function MemberPicker({
   filter: string;
   onChange: (value: string) => void;
 }) {
-  const resource = useResource('event-members', api.memberChoices);
+  const resource = useResource('event-members', api.members);
   const selected = new Set(
     filter
       .split(',')
@@ -420,18 +569,20 @@ function MemberPicker({
       <legend>対象の選手</legend>
       <VStack gap={2}>
         {resource.failed && <Text>選手を取得できませんでした。</Text>}
-        {resource.data?.members.map((member) => (
-          <CheckboxInput
-            key={member.id}
-            label={member.name}
-            value={selected.has(member.id)}
-            onChange={(on) => {
-              if (on) selected.add(member.id);
-              else selected.delete(member.id);
-              onChange([...selected].join(','));
-            }}
-          />
-        ))}
+        {resource.data?.members
+          .filter((member) => member.status === 'active')
+          .map((member) => (
+            <CheckboxInput
+              key={member.id}
+              label={`${member.lastName} ${member.firstName}`}
+              value={selected.has(member.id)}
+              onChange={(on) => {
+                if (on) selected.add(member.id);
+                else selected.delete(member.id);
+                onChange([...selected].join(','));
+              }}
+            />
+          ))}
       </VStack>
     </fieldset>
   );

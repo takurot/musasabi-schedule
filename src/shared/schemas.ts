@@ -1,9 +1,13 @@
 import { z } from 'zod';
-import { lunchMenuNumber } from './lunch-menu';
+import {
+  defaultLunchMenuNumbers,
+  lunchMenuNumber,
+  maxLunchMenuNumber,
+} from './lunch-menu';
 
 export const attendance = z.enum(['unanswered', 'present', 'absent']);
 export const carpool = z.enum(['unanswered', 'required', 'not_required']);
-export const lunchType = z.int().min(0).max(5);
+export const lunchType = z.int().min(0).max(maxLunchMenuNumber);
 export const maxLunchQuantity = 10;
 export const lunchQuantity = z.int().min(0).max(maxLunchQuantity);
 export const version = z.int().positive();
@@ -82,8 +86,6 @@ const counts = {
 };
 export const monthlyEvent = eventDetail.extend({
   ...counts,
-  myUnanswered: z.int().nonnegative().optional(),
-  myCarpoolUnanswered: z.int().nonnegative().optional(),
   responseOpen: z.boolean().optional(),
 });
 export type MonthlyEvent = z.infer<typeof monthlyEvent>;
@@ -118,7 +120,10 @@ export const summary = z.object({
   lunch: z
     .object({
       total: z.int(),
-      byType: z.array(z.int()).length(5),
+      byType: z
+        .array(z.int())
+        .min(defaultLunchMenuNumbers.length)
+        .max(maxLunchMenuNumber),
       pricing: z
         .object({
           menus: z
@@ -130,7 +135,8 @@ export const summary = z.object({
                 subtotalYen: z.int().nonnegative().nullable(),
               }),
             )
-            .length(5),
+            .min(defaultLunchMenuNumbers.length)
+            .max(maxLunchMenuNumber),
           totalYen: z.int().nonnegative().nullable(),
         })
         .optional(),

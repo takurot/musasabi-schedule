@@ -107,7 +107,11 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
     beforeSchema,
   ] = beforeRest;
   expect(events).toEqual(
-    beforeEvents.map((row) => ({ ...row, recurrence_id: null })),
+    beforeEvents.map((row) => ({
+      ...row,
+      recurrence_id: null,
+      lunch_menu_custom: 0,
+    })),
   );
   expect(participantRows).toEqual(
     beforeParticipants.map((row) => ({ ...row, lunch_quantity: null })),
@@ -122,7 +126,12 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
   expect(menus).toEqual(beforeMenus.map(withMenuDefaults));
   expect(eventMenus).toEqual(beforeEventMenus.map(withMenuDefaults));
   const unchangedSchema = (rows: Record<string, unknown>[]) =>
-    rows.filter((row) => row.name !== 'members');
+    rows.filter(
+      (row) =>
+        !['members', 'event_participants', 'event_lunch_menus'].includes(
+          String(row.name),
+        ),
+    );
   const afterSchema = unchangedSchema(schema);
   expect(afterSchema).toContainEqual(
     expect.objectContaining({
@@ -133,22 +142,21 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
   const eventSchema = afterSchema.find((row) => row.name === 'events');
   const addedColumn = ', `recurrence_id` text REFERENCES event_recurrences(id)';
   expect(eventSchema?.sql).toContain(addedColumn);
+  const newMenuFlag = ', `lunch_menu_custom` integer DEFAULT false NOT NULL';
+  expect(eventSchema?.sql).toContain(newMenuFlag);
   const menuColumns =
     ', `price_yen` integer, `description` text, `image_key` text, `enabled` integer DEFAULT true NOT NULL';
   const normalizedSchema = afterSchema
     .filter((row) => row.name !== 'events_team_recurrence_date')
     .map((row) => {
       if (row.name === 'events')
-        return { ...row, sql: String(row.sql).replace(addedColumn, '') };
-      if (row.name === 'event_participants') {
-        const quantityColumn = `, \`lunch_quantity\` INTEGER
-  CONSTRAINT participants_lunch_quantity CHECK (
-    lunch_quantity IS NULL OR (typeof(lunch_quantity) = 'integer' AND lunch_quantity BETWEEN 1 AND 10)
-  )`;
-        expect(row.sql).toContain(quantityColumn);
-        return { ...row, sql: String(row.sql).replace(quantityColumn, '') };
-      }
-      if (row.name === 'lunch_menus' || row.name === 'event_lunch_menus') {
+        return {
+          ...row,
+          sql: String(row.sql)
+            .replace(addedColumn, '')
+            .replace(newMenuFlag, ''),
+        };
+      if (row.name === 'lunch_menus') {
         expect(row.sql).toContain(menuColumns);
         return { ...row, sql: String(row.sql).replace(menuColumns, '') };
       }

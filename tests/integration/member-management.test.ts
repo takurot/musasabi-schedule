@@ -222,19 +222,10 @@ it('audits settings changes and exposes only surname and no full furigana for ge
       ]),
     },
   });
-  const children = await call(
-    'GET',
-    '/api/account/member-choices',
-    undefined,
-    'general',
-  );
-  expect(await children.json()).toMatchObject({
-    data: {
-      members: expect.arrayContaining([
-        expect.objectContaining({ id: 'demo-member-01', name: '架空' }),
-      ]),
-    },
-  });
+  expect(
+    (await call('GET', '/api/account/member-choices', undefined, 'general'))
+      .status,
+  ).toBe(404);
   expect(
     (await call('GET', '/api/admin/audit-logs', undefined, 'general')).status,
   ).toBe(403);
@@ -386,7 +377,7 @@ it('bounds CSV writes at 80 rows without a partial apply over the limit', async 
   expect(await count()).toBe(80);
 });
 
-it('counts selected visible child replies and uses the general answer window for either role', async () => {
+it('ignores legacy child selections and uses the general answer window for either role', async () => {
   const deadline = new Date(now).toISOString();
   const participants = env.DB.prepare(
     `UPDATE event_participants SET attendance=?,carpool='unanswered',excluded_at=?
@@ -406,19 +397,17 @@ it('counts selected visible child replies and uses the general answer window for
       role,
     );
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      data: {
-        events: expect.arrayContaining([
-          expect.objectContaining({
-            id: 'demo-event-01',
-            status: 'scheduled',
-            myUnanswered: 1,
-            myCarpoolUnanswered: 1,
-            responseOpen,
-          }),
-        ]),
-      },
+    const listed = await response.json<{
+      data: { events: Array<{ id: string }> };
+    }>();
+    const event = listed.data.events.find(({ id }) => id === 'demo-event-01');
+    expect(event).toMatchObject({
+      status: 'scheduled',
+      responseOpen,
+      present: 2,
     });
+    expect(event).not.toHaveProperty('myUnanswered');
+    expect(event).not.toHaveProperty('myCarpoolUnanswered');
   };
   try {
     await env.DB.batch([

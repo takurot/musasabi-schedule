@@ -162,93 +162,47 @@ it('migrates a legacy order to one and atomically saves, prices and exports mult
     .run();
 });
 
-it('allocates active, eligible passengers once, respects capacity and invalidates old assignments', async () => {
-  const plan = `${base}/carpool-plan`;
-  expect((await api('GET', plan, 'general')).status).toBe(403);
-  expect((await api('POST', plan, 'general')).status).toBe(403);
-  expect((await api('GET', plan, 'foreign')).status).toBe(404);
-  expect((await api('POST', plan, 'foreign')).status).toBe(404);
-  const first = 'demo-member-02';
-  const second = 'demo-member-03';
-  await env.DB.prepare(
-    "UPDATE event_participants SET attendance='present',carpool='required' WHERE event_id=? AND member_id IN (?,?)",
-  )
-    .bind(event, first, second)
-    .run();
-  const driver = await api('POST', `${base}/drivers`, 'admin', {
-    displayName: '架空 運転手',
-    seats: 1,
-  });
-  expect(driver.status).toBe(200);
-  const {
-    data: { id: driverId },
-  } = await driver.json<{ data: { id: string } }>();
-  const created = await api('POST', plan, 'admin');
-  expect(created.status).toBe(200);
-  const expected = {
-    data: {
-      status: 'current',
-      drivers: [{ id: driverId, seats: 1, passengers: [{ id: first }] }],
-      unassigned: [{ id: second }],
-    },
-  };
-  expect(await created.json()).toMatchObject(expected);
-  expect(await (await api('POST', plan, 'admin')).json()).toMatchObject(
-    expected,
-  );
-  expect(await (await api('GET', plan, 'admin')).json()).toMatchObject(
-    expected,
-  );
-  await answer(first, { version: 1, lunchType: 1, lunchQuantity: 2 });
-  expect(await (await api('GET', plan, 'admin')).json()).toMatchObject(
-    expected,
-  );
-  await answer(first, { version: 2, carpool: 'not_required' });
-  const stale = await api('GET', plan, 'admin');
-  expect(await stale.json()).toMatchObject({
-    data: {
-      status: 'stale',
-      drivers: [{ id: driverId, passengers: [] }],
-      unassigned: [{ id: second }],
-    },
-  });
-  await answer(first, { version: 3, carpool: 'required' });
-  expect(await (await api('GET', plan, 'admin')).json()).toMatchObject({
-    data: { status: 'stale' },
-  });
-  await answer(first, { version: 4, carpool: 'not_required' });
-  expect(await (await api('POST', plan, 'admin')).json()).toMatchObject({
-    data: {
-      status: 'current',
-      drivers: [{ id: driverId, passengers: [{ id: second }] }],
-      unassigned: [],
-    },
-  });
-  const extra = await api('POST', `${base}/drivers`, 'admin', {
-    displayName: '架空 追加運転手',
-    seats: 1,
-  });
-  expect(extra.status).toBe(200);
-  const {
-    data: { id: extraId },
-  } = await extra.json<{ data: { id: string } }>();
+it('retires driver and allocation routes while keeping historical records and ride answers', async () => {
+  const historicalInput = '{"historical":true}';
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO event_drivers(id,team_id,event_id,display_name,seats) VALUES('legacy-driver',?,?,?,2)",
+    ).bind(team, event, '架空 運転手'),
+    env.DB.prepare(
+      'INSERT INTO event_carpool_plans(team_id,event_id,input) VALUES(?,?,?)',
+    ).bind(team, event, historicalInput),
+  ]);
+  for (const [method, path] of [
+    ['GET', 'drivers'],
+    ['POST', 'drivers'],
+    ['PATCH', 'drivers/legacy-driver'],
+    ['GET', 'carpool-plan'],
+    ['POST', 'carpool-plan'],
+  ]) {
+    expect((await api(method, `${base}/${path}`, 'admin')).status).toBe(404);
+  }
+
+  const id = 'demo-member-02';
   expect(
-    (
-      await api('PATCH', `${base}/drivers/${extraId}`, 'admin', {
-        version: 1,
-        cancelled: true,
-      })
-    ).status,
-  ).toBe(200);
-  expect(await (await api('GET', plan, 'admin')).json()).toMatchObject({
-    data: { status: 'stale' },
-  });
-  const cancel = await api('PATCH', `${base}/drivers/${driverId}`, 'admin', {
-    version: 1,
-    cancelled: true,
-  });
-  expect(cancel.status).toBe(200);
-  expect(await (await api('GET', plan, 'admin')).json()).toMatchObject({
-    data: { status: 'stale', drivers: [], unassigned: [{ id: second }] },
-  });
+    await answer(id, {
+      version: 1,
+      attendance: 'present',
+      carpool: 'required',
+    }),
+  ).toMatchObject({ data: { attendance: 'present', carpool: 'required' } });
+  expect(
+    await (await api('GET', `${base}/summary`, 'general')).json(),
+  ).toMatchObject({ data: { carpool: { required: 1 } } });
+  expect(
+    await env.DB.prepare(
+      'SELECT input FROM event_carpool_plans WHERE team_id=? AND event_id=?',
+    )
+      .bind(team, event)
+      .first('input'),
+  ).toBe(historicalInput);
+  expect(
+    await env.DB.prepare(
+      "SELECT seats FROM event_drivers WHERE id='legacy-driver'",
+    ).first('seats'),
+  ).toBe(2);
 });

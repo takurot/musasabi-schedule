@@ -31,7 +31,7 @@ export default defineConfig({
     },
     {
       name: 'desktop',
-      testMatch: /(?:auth|product|pwa-update)\.spec\.ts$/,
+      testMatch: /(?:auth|product|pwa-update|event-lunch-editor)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'] },
     },
   ],

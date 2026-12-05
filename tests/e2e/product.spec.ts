@@ -19,52 +19,47 @@ async function login(
   await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
 }
 
-test('TC-026 pins both siblings before filtering the participant list', async ({
+async function openAnswer(page: Page, name: string | RegExp) {
+  await page.getByRole('button', { name, exact: true }).click();
+}
+
+test('TC-026 ignores legacy child filters and preserves the operator', async ({
   page,
 }) => {
-  const event = '/events/demo-event-01';
-  const children = ['架空 選手10', '架空 選手11'];
-  const rows = page
-    .getByRole('heading', { name: '回答一覧', exact: true })
-    .locator('xpath=ancestor::section[1]')
-    .getByRole('listitem');
-  const childName = /架空\s+選手(?:10|11)/;
-  const save = async () => {
-    await page.getByRole('button', { name: '端末設定を保存' }).click();
-    await expect(page.getByText('この端末に保存しました')).toBeVisible();
-  };
-  const pin = page.getByRole('checkbox', { name: '自分の子供を先頭に表示' });
-  const only = page.getByRole('checkbox', { name: '自分の子供だけ表示' });
-  const assertPinned = async () => {
-    await expect(rows).toHaveCount(30);
-    await expect(rows.nth(0)).toHaveText(childName);
-    await expect(rows.nth(1)).toHaveText(childName);
-    await expect(rows.filter({ hasText: childName })).toHaveCount(2);
-  };
-
+  const requested: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url());
+    if (path.pathname.startsWith('/api/'))
+      requested.push(path.pathname + path.search);
+  });
   await login(page, 'general');
-  await page.goto(event);
-  await expect(rows).toHaveCount(30);
-  await expect(rows.nth(0)).not.toHaveText(childName);
-  await expect(rows.nth(1)).not.toHaveText(childName);
-  await page.goto('/account');
-  for (const name of children)
-    await page.getByRole('checkbox', { name, exact: true }).check();
-  await pin.check();
-  await expect(only).not.toBeChecked();
-  await save();
-  await page.goto(event);
-  await assertPinned();
-  await page.reload();
-  await assertPinned();
-
-  await page.goto('/account');
-  await only.check();
-  await save();
-  await page.goto(event);
-  await expect(rows).toHaveCount(2);
-  for (const name of children)
-    await expect(rows.filter({ hasText: name })).toHaveCount(1);
+  await page.evaluate(() => {
+    localStorage.setItem(
+      'musasabi-device:team-musasabi-demo',
+      JSON.stringify({
+        childIds: ['demo-member-10'],
+        pin: true,
+        only: true,
+        operator: '旧操作者',
+      }),
+    );
+  });
+  await page.goto('/events/demo-event-01');
+  const answers = page
+    .locator('section')
+    .filter({
+      has: page.getByRole('heading', { name: '回答一覧', exact: true }),
+    })
+    .last();
+  await expect(answers.getByRole('listitem')).toHaveCount(30);
+  await expect(page.getByText('自分の子供', { exact: false })).toHaveCount(0);
+  await page.getByText('操作者名の設定', { exact: true }).click();
+  await expect(page.getByLabel('操作者名')).toHaveValue('旧操作者');
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: '月間予定' })).toBeVisible();
+  expect(
+    requested.filter((url) => /children=|member-choices/.test(url)),
+  ).toEqual([]);
 });
 
 for (const scheme of ['light', 'dark'] as const) {
@@ -74,9 +69,10 @@ for (const scheme of ['light', 'dark'] as const) {
     const operator = `履歴-${scheme}-${info.project.name}`;
     await page.emulateMedia({ colorScheme: scheme });
     await login(page);
-    await page.goto('/account');
+    await page.goto('/events/demo-event-01');
+    await page.getByText('操作者名の設定', { exact: true }).click();
     await page.getByLabel('操作者名').fill(operator);
-    await page.getByRole('button', { name: '端末設定を保存' }).click();
+    await page.getByRole('button', { name: '操作者名を保存' }).click();
     await expect(page.getByText('この端末に保存しました')).toBeVisible();
     await page.goto('/admin/settings');
     await page.getByRole('button', { name: '表示名設定を保存' }).click();
@@ -233,6 +229,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(rows).toHaveCount(1);
       const row = rows.filter({ hasText: player });
       await expect(row).toHaveCount(1);
+      await openAnswer(general, `${player}の回答を編集`);
       const values = [
         ['出欠', 'present'],
         ['乗合', 'required'],
@@ -254,11 +251,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
             input.selectOption(value),
           ]);
           expect(saved.status()).toBe(200);
-          await expect(row.getByRole('status')).toHaveText('保存済み');
+          await expect(
+            row.getByRole('status').filter({ hasText: /^保存済み$/ }),
+          ).toBeVisible();
         });
       }
       await general.reload();
       await expect(rows).toHaveCount(1);
+      await openAnswer(general, `${player}の回答を編集`);
       for (const [label, value] of values) {
         await expect(
           row.getByRole('combobox', { name: label, exact: true }),
@@ -305,6 +305,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
             },
           });
         });
+        await page.getByRole('button', { name: '出力', exact: true }).click();
         const copy = summary.getByRole('button', {
           name: 'LINE共有用テキストをコピー',
         });
@@ -350,6 +351,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expect(fallback).toHaveJSProperty('selectionEnd', copied!.length);
       });
 
+      await page.keyboard.press('Escape');
       await test.step('TC-019: 管理者が期限を変更し、一般は閲覧・管理者は訂正できる', async () => {
         const expired = new Date(now - day);
         expired.setUTCHours(3, 4, 0, 0);
@@ -362,13 +364,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await general.bringToFront();
         await general.reload();
         await expect(general.getByText(/^回答期限:.*12:04 JST$/)).toBeVisible();
-        for (const [label, value] of values) {
-          const input = row.getByRole('combobox', { name: label, exact: true });
-          await expect(input).toHaveValue(value);
-          await expect(input).toBeDisabled();
-        }
+        await expect(
+          row.getByRole('button', { name: /の回答を編集$/ }),
+        ).toHaveCount(0);
+        await expect(row).toContainText('出席');
 
         await page.bringToFront();
+        await openAnswer(page, `${player}の回答を編集`);
         const correction = page.getByRole('combobox', {
           name: '乗合',
           exact: true,
@@ -394,118 +396,43 @@ for (const colorScheme of ['light', 'dark'] as const) {
           await expect(
             page.getByText('集計を更新中…', { exact: true }),
           ).toBeVisible();
+          await page.getByRole('button', { name: '出力', exact: true }).click();
           await expect(share).toBeDisabled();
         } finally {
           releaseSummary();
         }
-        await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
         await expect(share).toBeEnabled();
+        await page.keyboard.press('Escape');
+        await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
         await expect(
           summary.getByText('必要 0 ／ 不要 1 ／ 未回答 0', { exact: true }),
         ).toBeVisible();
         await general.bringToFront();
         await general.reload();
-        const updated = row.getByRole('combobox', {
-          name: '乗合',
-          exact: true,
-        });
-        await expect(updated).toHaveValue('not_required');
-        await expect(updated).toBeDisabled();
+        await expect(row).toContainText('不要');
+        await expect(
+          row.getByRole('button', { name: /の回答を編集$/ }),
+        ).toHaveCount(0);
       });
 
-      await test.step('ATT-008: 端末の子供絞り込みと全体集計の分離', async () => {
-        const event = '/events/demo-event-01';
-        const own = ['架空 選手10', '架空 選手11'];
-        const excluded = '架空 選手12';
-        const summary = general.locator('#summary');
-        const screen = async () => {
-          const copy = summary.getByRole('button', {
-            name: 'LINE共有用テキストをコピー',
-          });
-          await expect(copy).toBeEnabled();
-          const totals = await summary.locator('dd').allTextContents();
-          expect(totals).toHaveLength(5);
-          await general.evaluate(() => {
-            Object.defineProperty(navigator, 'clipboard', {
-              configurable: true,
-              value: {
-                writeText: async () => {
-                  throw new DOMException(
-                    'Synthetic refusal',
-                    'NotAllowedError',
-                  );
-                },
-              },
-            });
-          });
-          await copy.click();
-          const text = await summary
-            .getByRole('textbox', { name: 'LINE共有用テキスト' })
-            .inputValue();
-          expect(text).toContain('■ 出欠状況');
-          return { totals, text };
-        };
-        const choose = async (selected: boolean, enabled: boolean) => {
-          await general.goto('/account');
-          for (const name of own) {
-            await general
-              .getByRole('checkbox', { name, exact: true })
-              .setChecked(selected);
-          }
-          await general
-            .getByRole('checkbox', { name: '自分の子供だけ表示' })
-            .setChecked(enabled);
-          await general.getByRole('button', { name: '端末設定を保存' }).click();
-          await expect(
-            general.getByText('この端末に保存しました'),
-          ).toBeVisible();
-        };
-
-        await general.goto(event);
+      await test.step('ATT-008: 学年で絞り込んでも全体集計は維持される', async () => {
+        await general.goto('/events/demo-event-01');
         await expect(rows).toHaveCount(30);
-        const baseline = await screen();
-        await choose(true, true);
-        await general.goto(event);
-        await expect(rows).toHaveCount(2);
-        for (const name of own)
-          await expect(rows.filter({ hasText: name })).toHaveCount(1);
-        await expect(rows.filter({ hasText: excluded })).toHaveCount(0);
-        expect(await screen()).toEqual(baseline);
+        const summary = general.locator('#summary');
+        const totals = summary.locator('dd');
+        await expect(totals).toHaveCount(5);
+        const baseline = await totals.allTextContents();
+        await answers.getByText('絞り込み・並び替え', { exact: true }).click();
         await answers
           .getByRole('combobox', { name: '学年で絞り込み' })
           .selectOption('4');
-        await expect(rows).toHaveCount(1);
-        await expect(rows.filter({ hasText: own[0] })).toHaveCount(1);
-        expect(await screen()).toEqual(baseline);
-
-        await general.reload();
-        await expect(rows).toHaveCount(2);
-        await general.getByRole('button', { name: 'ログアウト' }).click();
-        await login(general, 'other');
-        await general.goto('/events/other-event');
-        await expect(rows).toHaveCount(1);
-        await expect(rows.filter({ hasText: '別組 選手' })).toHaveCount(1);
-        await general.goto('/account');
         await expect(
-          general.getByRole('checkbox', { name: '自分の子供だけ表示' }),
-        ).not.toBeChecked();
-        await general.getByRole('button', { name: 'ログアウト' }).click();
-        await login(general, 'general');
-        await general.goto(event);
-        await expect(rows).toHaveCount(2);
-
-        await choose(false, true);
-        await general.goto(event);
-        await expect(rows).toHaveCount(0);
-        await expect(
-          general.getByText('絞り込み結果はありません'),
+          rows.getByRole('heading', { name: /^架空 選手10/ }),
         ).toBeVisible();
-        expect(await screen()).toEqual(baseline);
-        await choose(true, false);
-        await general.goto(event);
-        await expect(rows).toHaveCount(30);
-        await expect(rows.filter({ hasText: excluded })).toHaveCount(1);
-        expect(await screen()).toEqual(baseline);
+        await expect(
+          rows.getByRole('heading', { name: /^架空 選手12/ }),
+        ).toHaveCount(0);
+        expect(await totals.allTextContents()).toEqual(baseline);
       });
     } finally {
       await context.close();
@@ -520,16 +447,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     const fixtureName = `${colorScheme}-${info.project.name}`;
     await login(page);
-    await page.goto('/account');
-    await assertRenderedContrast(
-      page.getByRole('heading', { name: 'この端末の設定' }),
-      'device preferences',
-    );
+    await page.goto('/events/demo-event-01');
+    const operator = page.getByText('操作者名の設定', { exact: true });
+    await assertRenderedContrast(operator, 'operator preference');
+    await operator.click();
     await page.getByLabel('操作者名').fill('佐藤父');
-    await page.getByRole('checkbox', { name: '架空 選手10' }).check();
-    await page.getByRole('checkbox', { name: '架空 選手11' }).check();
-    await page.getByRole('checkbox', { name: '自分の子供だけ表示' }).check();
-    await page.getByRole('button', { name: '端末設定を保存' }).click();
+    await page.getByRole('button', { name: '操作者名を保存' }).click();
     await expect(page.getByText('この端末に保存しました')).toBeVisible();
     await page.goto('/events/demo-event-01');
     await expect(
@@ -537,7 +460,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     ).toHaveCount(1);
     await expect(
       page.getByRole('listitem').filter({ hasText: '架空 選手12' }),
-    ).toHaveCount(0);
+    ).toHaveCount(1);
     await page.goto('/admin/events/new');
     await assertRenderedContrast(
       page.getByRole('heading', { name: '予定登録' }),
@@ -551,6 +474,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const selected = page
       .getByRole('listitem')
       .filter({ hasText: '架空 選手10' });
+    await openAnswer(page, '架空 選手10の回答を編集');
     await selected.getByLabel('出欠').selectOption('present');
     await expect(selected.getByText('保存済み')).toBeVisible();
     const editor = page.getByRole('link', { name: '予定を編集' });
@@ -573,7 +497,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.getByRole('link', { name: '予定を編集' }).click();
     await page.getByLabel('予定状態').selectOption('cancelled');
     await page.getByRole('button', { name: '予定を保存' }).click();
-    await expect(page.getByText('⦸ 中止')).toBeVisible();
+    await expect(page.getByText('中止', { exact: true })).toBeVisible();
     await page.goto('/admin/members');
     await assertRenderedContrast(
       page.getByRole('heading', { name: '選手管理' }),
@@ -638,7 +562,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       ).toBeVisible();
       await page.goto('/admin/settings');
       await assertRenderedContrast(
-        page.getByRole('heading', { name: '管理設定' }),
+        page.getByRole('heading', { name: '設定' }),
         'admin settings',
       );
       await page.getByLabel('現在の管理パスワード').fill('wrong phrase');
@@ -757,7 +681,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     );
     expect(answer.ok()).toBe(true);
 
-    await page.getByRole('link', { name: '集計', exact: true }).click();
+    await page.getByRole('link', { name: '月間集計', exact: true }).click();
     await expect(page).toHaveURL(/\/reports$/);
     await expect(page.getByRole('heading', { name: '月間集計' })).toBeVisible();
     const playerRow = page.getByRole('row').filter({
@@ -798,7 +722,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
-test('F34 registers drivers, allocates a passenger, and invalidates a changed plan', async ({
+test('#65 keeps ride answers with no driver or allocation controls', async ({
   page,
 }, info) => {
   await page.clock.setFixedTime(new Date(e2eNow));
@@ -818,6 +742,7 @@ test('F34 registers drivers, allocates a passenger, and invalidates a changed pl
     data: { id },
   } = (await created.json()) as { data: { id: string } };
   await page.goto(`/events/${id}`);
+  await openAnswer(page, /の回答を編集$/);
   await page
     .getByRole('combobox', { name: '出欠', exact: true })
     .selectOption('present');
@@ -825,41 +750,15 @@ test('F34 registers drivers, allocates a passenger, and invalidates a changed pl
     .getByRole('combobox', { name: '乗合', exact: true })
     .selectOption('required');
   await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
-  const drivers = page.getByRole('region', { name: '運転手と空席数' });
-  const name = `架空 運転手 ${info.project.name}`;
-  await drivers.getByRole('button', { name: '運転手を登録' }).click();
-  await drivers.getByRole('textbox', { name: '運転手の表示名' }).fill(name);
-  await drivers.getByRole('textbox', { name: '空席数' }).fill('4');
-  await drivers.getByRole('button', { name: '保存' }).click();
-  const row = drivers
-    .getByRole('listitem')
-    .filter({ hasText: name })
-    .filter({
-      has: page.getByRole('button', { name: '変更', exact: true }),
-    });
-  await expect(row.getByText('空席 4席')).toBeVisible();
-  await drivers.getByRole('button', { name: '自動で割り当て' }).click();
-  const allocation = drivers.getByRole('list', { name: '車両ごとの割り当て' });
-  await expect(allocation.getByText('架空 選手01')).toBeVisible();
-  await expect(drivers.getByText('未割り当て 0人')).toBeVisible();
-
-  await page.reload();
-  await expect(row.getByText('空席 4席')).toBeVisible();
-  await expect(allocation.getByText('架空 選手01')).toBeVisible();
-  await row.getByRole('button', { name: '変更' }).click();
-  await drivers.getByRole('textbox', { name: '空席数' }).fill('3');
-  await drivers.getByRole('button', { name: '保存' }).click();
-  await expect(row.getByText('空席 3席')).toBeVisible();
-  await expect(allocation).toHaveCount(0);
-  await expect(drivers.getByText('未割り当て 1人')).toBeVisible();
-
-  await row.getByRole('button', { name: '登録を取り消す' }).click();
-  await expect(row).toHaveCount(0);
-  await page.reload();
   await expect(
-    drivers.getByRole('button', { name: '運転手を登録' }),
+    page.getByRole('heading', { name: '運転手と空席数' }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: '自動で割り当て' }),
+  ).toHaveCount(0);
+  await expect(
+    page.locator('#summary').getByText('必要 1 ／ 不要 0 ／ 未回答 0'),
   ).toBeVisible();
-  await expect(row).toHaveCount(0);
 });
 
 test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administrators', async ({
@@ -883,6 +782,13 @@ test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administr
     ],
   ]) {
     await page.goto(url);
+    if (url === eventUrl) {
+      await expect(page.locator('#summary')).toBeFocused();
+      await expect(
+        page.getByRole('heading', { name: '回答一覧' }),
+      ).toBeAttached();
+      await page.getByRole('button', { name: '出力', exact: true }).click();
+    }
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: label, exact: true }).click(),
@@ -908,6 +814,8 @@ test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administr
   await login(page, 'general');
   await page.goto(eventUrl);
   await expect(page.getByRole('heading', { name: '日付別集計' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '回答一覧' })).toBeAttached();
+  await page.getByRole('button', { name: '出力', exact: true }).click();
   await expect(
     page.getByRole('button', { name: '日付別出欠CSV', exact: true }),
   ).toHaveCount(0);
@@ -1000,7 +908,7 @@ test('TC-035 creates a weekly series and edits following events without losing a
   );
 });
 
-test('TC-030 keeps the event lunch price and image until an explicit refresh', async ({
+test('TC-030 preserves the event lunch price and image after the team preset changes', async ({
   page,
 }, info) => {
   const menuName = `架空の弁当 ${info.project.name}`;
@@ -1062,20 +970,25 @@ test('TC-030 keeps the event lunch price and image until an explicit refresh', a
   } = (await created.json()) as { data: { id: string } };
   const path = `/events/${id}`;
   await page.goto(path);
+  await openAnswer(page, /の回答を編集$/);
   const choices = page.getByRole('combobox', { name: '弁当', exact: true });
   const row = choices.locator('xpath=ancestor::li[1]');
   await row
     .getByRole('combobox', { name: '出欠', exact: true })
     .selectOption('present');
   await expect(choices).toBeEnabled();
-  await choices.selectOption({ label: menuName });
-  await expect(row.getByRole('status')).toHaveText('保存済み');
+  await choices.selectOption('5');
+  await expect(
+    row.getByRole('status').filter({ hasText: /^保存済み$/ }),
+  ).toBeVisible();
   const quantity = row.getByRole('combobox', {
     name: '弁当の個数',
     exact: true,
   });
   await quantity.selectOption('3');
-  await expect(row.getByRole('status')).toHaveText('保存済み');
+  await expect(
+    row.getByRole('status').filter({ hasText: /^保存済み$/ }),
+  ).toBeVisible();
   const summary = page.locator('#summary');
   await expect(
     summary.getByText('総額 1,950 円', { exact: true }),
@@ -1101,22 +1014,12 @@ test('TC-030 keeps the event lunch price and image until an explicit refresh', a
       oldImage.evaluate((image: HTMLImageElement) => image.naturalWidth),
     )
     .toBe(1);
-  await page.getByRole('button', { name: '弁当メニューを再取得' }).click();
-  await page.getByRole('button', { name: '反映する', exact: true }).click();
-  await expect(page.getByText('弁当メニューを更新しました')).toBeVisible();
-  await expect(
-    summary.getByText('総額 2,175 円', { exact: true }),
-  ).toBeVisible();
+  await openAnswer(page, /の回答を編集$/);
   await expect(choices).toHaveValue('5');
   await expect(quantity).toHaveValue('3');
-  await expect(quantity.locator('option')).toHaveCount(3);
-  await expect(
-    choices.getByRole('option', { name: `${menuName}（注文停止）` }),
-  ).toBeDisabled();
-  await expect(oldImage).toHaveCount(0);
 });
 
-test('NTF-001 shows team notices and only highlights open child replies', async ({
+test('NTF-001 shows team notices and team-wide attendance counts', async ({
   page,
 }, info) => {
   await page.clock.setFixedTime(new Date(e2eNow));
@@ -1124,12 +1027,6 @@ test('NTF-001 shows team notices and only highlights open child replies', async 
     colorScheme: info.project.name === 'mobile' ? 'dark' : 'light',
   });
   await login(page);
-  await page.goto('/account');
-  for (const member of ['架空 選手01', '架空 選手02']) {
-    await page.getByRole('checkbox', { name: member, exact: true }).check();
-  }
-  await page.getByRole('button', { name: '端末設定を保存' }).click();
-  await expect(page.getByText('この端末に保存しました')).toBeVisible();
   const create = async (title: string, responseDeadline: string) => {
     const response = await page.request.post('/api/events', {
       headers: { Origin: new URL(page.url()).origin },
@@ -1182,24 +1079,19 @@ test('NTF-001 shows team notices and only highlights open child replies', async 
   await assertRenderedContrast(recorded, 'team notification');
   const card = (id: string, title: string) =>
     page
-      .getByRole('link', { name: title, exact: true })
+      .getByRole('list', { name: '予定一覧' })
+      .getByRole('link', { name: title })
       .and(page.locator(`a[href="/events/${id}"]`))
       .locator('xpath=ancestor::li[1]');
-  const activeHint = card(openId, openTitle).getByText(
-    /自分の子供の出欠未回答 1人.*乗合未回答 1人/,
-  );
-  await expect(activeHint).toBeVisible();
-  await assertRenderedContrast(activeHint, 'my children reminder');
-  const ended = card(closedId, closedTitle);
-  await expect(ended).toBeVisible();
-  await expect(ended.getByText(/自分の子供の/)).toHaveCount(0);
+  await expect(card(openId, openTitle)).toBeVisible();
+  await expect(card(closedId, closedTitle)).toBeVisible();
+  await expect(page.getByText(/自分の子供/)).toHaveCount(0);
   await page.getByRole('button', { name: 'カレンダー', exact: true }).click();
-  const day = page
-    .getByRole('list', { name: '月間カレンダー' })
-    .getByRole('link', {
-      name: /^4日 \d+件 自分の子供に未回答あり$/,
-    });
-  await expect(day.getByText('◷ 未回答')).toBeVisible();
+  await expect(
+    page
+      .getByRole('list', { name: '月間カレンダー' })
+      .getByRole('link', { name: /^4日 \d+件$/ }),
+  ).toBeVisible();
   await recorded.focus();
   await expect(recorded).toBeFocused();
   await recorded.press('Enter');
@@ -1313,6 +1205,7 @@ test('PWA registers on the real Worker and stores only immutable static assets',
   const member = page
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: /^架空 選手20/ }) });
+  await member.getByRole('button', { name: /の回答を編集$/ }).click();
   const attendance = member.getByRole('combobox', { name: '出欠' });
   await expect(attendance).toBeEnabled();
   const answerVersion = async () => {

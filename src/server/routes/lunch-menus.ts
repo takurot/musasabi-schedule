@@ -1,6 +1,6 @@
 import {
   lunchMenuNumber,
-  lunchMenuNumbers,
+  defaultLunchMenuNumbers,
   lunchMenuUpdate,
   type LunchMenu,
 } from '../../shared/lunch-menu';
@@ -38,9 +38,13 @@ const snapshot = `SELECT json_object('name',name,'priceYen',price_yen,'descripti
   'enabled',enabled,'imagePresent',image_key IS NOT NULL) FROM lunch_menus WHERE team_id=? AND menu_number=?`;
 const slot = 'team_id=? AND menu_number=?';
 
-function menuNumber(c: Ctx) {
+function menuNumber(c: Ctx, event = false) {
   const input = c.req.param('number') ?? '';
-  if (!/^[1-5]$/.test(input)) return null;
+  if (
+    !/^[1-7]$/.test(input) ||
+    (!event && Number(input) > defaultLunchMenuNumbers.length)
+  )
+    return null;
   const parsed = lunchMenuNumber.safeParse(Number(input));
   return parsed.success ? parsed.data : null;
 }
@@ -72,7 +76,7 @@ export async function readLunchMenus(c: Ctx) {
   )
     .bind(actor.teamId)
     .all<LunchMenuRow>();
-  const menus = lunchMenuNumbers.map((number) =>
+  const menus = defaultLunchMenuNumbers.map((number) =>
     projectLunchMenu(
       number,
       results.find((row) => row.menuNumber === number),
@@ -204,7 +208,7 @@ export async function readLunchMenuImage(c: Ctx) {
   const actor = c.get('principal');
   const eventId = c.req.param('id');
   if (!eventId && actor.role !== 'admin') return failure(c, 'FORBIDDEN');
-  const number = menuNumber(c);
+  const number = menuNumber(c, !!eventId);
   if (number === null) return failure(c, 'INVALID_REQUEST');
   const versions = new URL(c.req.url).searchParams.getAll('v');
   const [version] = versions;
