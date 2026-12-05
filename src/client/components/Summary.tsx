@@ -12,12 +12,14 @@ const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 export function Summary({
   data,
   rows,
+  visibleLunchNumbers,
   stale,
   shareText,
   canExport = false,
 }: {
   data: Data;
   rows: Participant[];
+  visibleLunchNumbers: ReadonlySet<number>;
   stale: boolean;
   shareText?: () => string;
   canExport?: boolean;
@@ -140,10 +142,10 @@ export function Summary({
               <Text>総数 {data.lunch.total}</Text>
               <ul>
                 {data.lunch.byType.map((n, i) => {
+                  if (!visibleLunchNumbers.has(i + 1)) return null;
                   const menu = data.lunch?.pricing?.menus.find(
                     (menu) => menu.menuNumber === i + 1,
                   );
-                  if (i >= 5 && !menu && n === 0) return null;
                   return (
                     <li key={i}>
                       <Text>

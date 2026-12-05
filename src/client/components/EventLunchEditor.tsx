@@ -84,14 +84,12 @@ export function EventLunchEditor({
   choices,
   onChange,
   readOnly,
-  recurring,
 }: {
   enabled: boolean;
   onEnabledChange?: (enabled: boolean) => void;
   choices: LunchChoice[];
   onChange: (choices: LunchChoice[]) => void;
   readOnly: boolean;
-  recurring: boolean;
 }) {
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -134,11 +132,6 @@ export function EventLunchEditor({
             ) : (
               <Text as="p" type="supporting">
                 番号だけで受付を開始できます。メニュー名や価格は後から入力できます。
-              </Text>
-            )}
-            {recurring && (
-              <Text as="p" type="supporting">
-                同時に登録する繰り返し予定に、同じ選択肢を設定します。
               </Text>
             )}
             {choices.map((choice) => {

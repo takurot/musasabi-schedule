@@ -92,7 +92,6 @@ export function EventLunchDialog({
                 setChoices(next);
               }}
               readOnly={!initial.editAllowed || busy}
-              recurring={false}
             />
             {error && <output role="alert">{error}</output>}
             {prices.length ? (

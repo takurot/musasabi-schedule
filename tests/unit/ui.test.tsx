@@ -312,6 +312,116 @@ it('opens all offered quantities and prevents increasing a stopped order while s
   });
 });
 
+it('uses the last confirmed summary for stopped menus and keeps the filter during refresh', async () => {
+  const event = { ...evt, id: 'active-lunch-slots' };
+  let writes = 0;
+  let participant: Participant = {
+    ...row,
+    lunchType: 2,
+    lunchQuantity: 1,
+    lunchOrders: [{ menuNumber: 2, quantity: 1 }],
+  };
+  const another: Participant = {
+    ...row,
+    memberId: 'other',
+    name: '架空 花子',
+    lunchType: 5,
+    lunchQuantity: 1,
+    lunchOrders: [{ menuNumber: 5, quantity: 1 }],
+  };
+  let finish!: (response: Response) => void;
+  const freshSummary = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') {
+      writes++;
+      const patch = JSON.parse(String(init.body)) as AnswerPatch;
+      expect(patch.lunchOrders).toEqual([]);
+      participant = {
+        ...participant,
+        ...patch,
+        lunchType: 0,
+        lunchQuantity: 0,
+        version: participant.version + 1,
+      };
+      return ok({ ...participant, eventId: event.id });
+    }
+    if (path.endsWith('/participants'))
+      return ok({
+        eventId: event.id,
+        eventDate: event.eventDate,
+        title: event.title,
+        participants: [participant, another],
+      });
+    if (path.endsWith('/summary'))
+      return writes
+        ? freshSummary
+        : ok({ ...summary, lunch: { total: 1, byType: [0, 1, 0, 0, 0] } });
+    if (path.endsWith('/lunch-menus'))
+      return ok({
+        menus: defaultLunchMenuNumbers.map((menuNumber) => ({
+          menuNumber,
+          name: null,
+          priceYen: null,
+          description: null,
+          enabled: menuNumber === 1 || menuNumber === 3,
+          imageUrl: null,
+          orderedQuantity: menuNumber === 5 ? 9 : 0,
+        })),
+        refreshAllowed: false,
+        editAllowed: true,
+      });
+    return ok(event);
+  });
+  const menuText = () =>
+    host.querySelector('[aria-labelledby="lunch-title"]')?.textContent;
+  const summaryText = () => host.querySelector('#summary')?.textContent;
+  const filter = () => select('弁当で絞り込み');
+  const filterOptions = () =>
+    [...filter().options].map((option) => option.value);
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await mount('/events/active-lunch-slots');
+    expect(filterOptions()).toEqual(['all', 'ordered', '0', '1', '2', '3']);
+    expect(menuText()).toContain('2番');
+    expect(menuText()).toContain('注文停止');
+    expect(menuText()).not.toContain('4番');
+    expect(menuText()).not.toContain('5番');
+    expect(summaryText()).toContain('種類 2: 1 個');
+    expect(summaryText()).not.toContain('種類 4');
+    expect(summaryText()).not.toContain('種類 5');
+
+    await pick(filter(), '2');
+    await click(/^架空 太郎の弁当を編集/);
+    await pick(select('2番の個数'), '0');
+    expect(writes).toBe(1);
+    expect(host.textContent).toContain('集計を更新中');
+    expect(filterOptions()).toEqual(['all', 'ordered', '0', '1', '2', '3']);
+    expect(filter().value).toBe('2');
+    expect(menuText()).toContain('2番');
+    expect(summaryText()).toContain('種類 2: 1 個');
+    await click('閉じる');
+    expect(filter().value).toBe('2');
+    expect(
+      fetcher.mock.calls.filter(([url]) => url.endsWith('/lunch-menus')),
+    ).toHaveLength(1);
+  } finally {
+    await act(async () => {
+      finish(ok({ ...summary, lunch: { total: 1, byType: [0, 0, 0, 1, 0] } }));
+      await settle();
+    });
+  }
+  expect(summaryText()).toContain('種類 4: 1 個');
+  expect(menuText()).toContain('4番');
+  expect(menuText()).not.toContain('2番');
+  expect(summaryText()).not.toContain('種類 2');
+  expect(summaryText()).not.toContain('種類 5');
+  expect(filterOptions()).toEqual(['all', 'ordered', '0', '1', '3', '4']);
+  expect(filter().value).toBe('all');
+  expect(host.querySelectorAll('[data-answer-row]')).toHaveLength(2);
+});
+
 it.each([false, true])(
   'preserves filtered recovery and restores focus with a closed editor: %s',
   async (collapsed) => {

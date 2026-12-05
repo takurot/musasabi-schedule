@@ -200,8 +200,11 @@ function Editor({
   const [endDate, setEndDate] = useState('');
   const [scope, setScope] = useState<EditScope>('single');
   const bulkEdit = scope !== 'single';
-  const lunchEnabled =
-    canEditLunch && !bulkEdit ? draft.lunchEnabled : initialDraft.lunchEnabled;
+  const lunchEnabled = id
+    ? canEditLunch && !bulkEdit
+      ? draft.lunchEnabled
+      : initialDraft.lunchEnabled
+    : choices.some((choice) => choice.enabled);
   const initialFilter = Array.isArray(initialValue.targetFilter)
     ? initialValue.targetFilter.join(', ')
     : '';
@@ -510,7 +513,31 @@ function Editor({
             value={draft.carpoolEnabled}
             onChange={(value) => update('carpoolEnabled', value)}
           />
-          {bulkEdit ? (
+          {!id ? (
+            <CheckboxList
+              label="弁当の受付番号"
+              density="compact"
+              value={choices
+                .filter((choice) => choice.enabled)
+                .map((choice) => String(choice.menuNumber))}
+              onChange={(selected) =>
+                setChoices((current) =>
+                  current.map((choice) => ({
+                    ...choice,
+                    enabled: selected.includes(String(choice.menuNumber)),
+                  })),
+                )
+              }
+            >
+              {choices.map(({ menuNumber }) => (
+                <CheckboxListItem
+                  key={menuNumber}
+                  label={`#${menuNumber}`}
+                  value={String(menuNumber)}
+                />
+              ))}
+            </CheckboxList>
+          ) : bulkEdit ? (
             <Text type="supporting">
               弁当を編集する場合は「この予定のみ」を選んでください。
             </Text>
@@ -521,7 +548,6 @@ function Editor({
               choices={choices}
               onChange={setChoices}
               readOnly={!canEditLunch}
-              recurring={!id && frequency !== 'none'}
             />
           )}
           {bulkEdit ? (

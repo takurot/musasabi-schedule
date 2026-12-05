@@ -264,7 +264,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(page.getByLabel('回答期限')).toHaveCount(0);
     await expect(page.getByLabel('終了時刻')).toHaveCount(0);
     await page.getByRole('checkbox', { name: '乗合を有効にする' }).check();
-    await page.getByRole('checkbox', { name: '弁当を有効にする' }).check();
+    for (const number of [1, 3, 4, 5])
+      await page
+        .getByRole('checkbox', { name: `#${number}`, exact: true })
+        .uncheck();
+    await expect(
+      page.getByRole('checkbox', { name: '#2', exact: true }),
+    ).toBeChecked();
     await page
       .getByRole('combobox', { name: '対象', exact: true })
       .selectOption('members');
@@ -314,6 +320,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await test.step(`${field}を保存`, async () => {
           const form =
             field === '弁当' ? await openLunchAnswer(general, row) : row;
+          if (field === '弁当')
+            await expect(form.getByRole('combobox')).toHaveCount(1);
           const input = form.getByRole('combobox', {
             name: field === '弁当' ? name : `${player}の${name}`,
             exact: true,
@@ -929,6 +937,10 @@ test('TC-035 creates a weekly series and edits following events without losing a
   await login(page);
   await page.goto('/admin/events/new');
   await page.getByLabel('予定名').fill(title);
+  for (const number of [2, 4, 5])
+    await page
+      .getByRole('checkbox', { name: `#${number}`, exact: true })
+      .uncheck();
   await page.getByLabel('開催日').fill('2026-12-05');
   await page.getByRole('radio', { name: '毎週', exact: true }).click();
   await page.getByRole('checkbox', { name: '土曜日' }).click();
@@ -955,6 +967,24 @@ test('TC-035 creates a weekly series and edits following events without losing a
     '2026-12-19',
   ]);
   expect(new Set(series.map((event) => event.id)).size).toBe(3);
+  for (const event of series) {
+    const response = await page.request.get(
+      `/api/events/${event.id}/lunch-menus`,
+    );
+    expect(response.status()).toBe(200);
+    const { data } = (await response.json()) as {
+      data: { menus: { menuNumber: number; enabled: boolean }[] };
+    };
+    expect(
+      data.menus.map(({ menuNumber, enabled }) => [menuNumber, enabled]),
+    ).toEqual([
+      [1, true],
+      [2, false],
+      [3, true],
+      [4, false],
+      [5, false],
+    ]);
+  }
   const [first, selected, last] = series;
   const participantPath = `/api/events/${selected.id}/participants`;
   const before = await page.request.get(participantPath);
