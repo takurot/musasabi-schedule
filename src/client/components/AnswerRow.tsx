@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -17,12 +24,7 @@ import { selectClass } from './AnswerFilters';
 
 const label = { present: '出席', absent: '欠席', unanswered: '未回答' };
 const ride = { required: '必要', not_required: '不要', unanswered: '未回答' };
-const fields = {
-  attendance: '出欠',
-  carpool: '乗合',
-  lunch: '弁当',
-  remarks: '備考',
-};
+const fields = { lunch: '弁当', remarks: '備考' };
 export type AnswerField = keyof typeof fields;
 const messages = {
   idle: '',
@@ -193,6 +195,7 @@ export function AnswerRow({
   online,
   editing,
   onEdit,
+  onFocusChange,
   onDone,
   onDismiss,
   reload,
@@ -203,11 +206,16 @@ export function AnswerRow({
   online: boolean;
   editing?: AnswerField;
   onEdit: (field: AnswerField) => void;
-  onDone: (button: HTMLButtonElement | null) => void;
-  onDismiss: (button: HTMLButtonElement | null) => void;
+  onFocusChange: (focused: boolean) => void;
+  onDone: (target: Pick<HTMLElement, 'focus'> | null) => void;
+  onDismiss: (target: Pick<HTMLElement, 'focus'> | null) => void;
   reload: () => Promise<void>;
 }) {
   const row = queue.draft;
+  const rowElement = useRef<HTMLLIElement>(null);
+  const attendanceInput = useRef<HTMLSelectElement>(null);
+  const carpoolInput = useRef<HTMLSelectElement>(null);
+  const waitingForDismissFocus = useRef<SaveQueue['failedField']>(undefined);
   const editorId = useId();
   const triggers = useRef<
     Partial<Record<AnswerField, HTMLButtonElement | null>>
@@ -229,6 +237,22 @@ export function AnswerRow({
     );
     (first ?? panel.current)?.focus();
   }, [editing]);
+
+  useLayoutEffect(() => {
+    const field = waitingForDismissFocus.current;
+    if (queue.state !== 'idle' || !field) return;
+    waitingForDismissFocus.current = undefined;
+    const active = document.activeElement;
+    if (active !== document.body && !rowElement.current?.contains(active))
+      return;
+    const target =
+      field === 'attendance'
+        ? attendanceInput.current
+        : field === 'carpool'
+          ? carpoolInput.current
+          : triggers.current[field];
+    onDismiss(target && !target.disabled ? target : rowElement.current);
+  }, [queue.state, onDismiss]);
 
   function respond(value: AnswerValues['attendance']) {
     if (
@@ -258,6 +282,60 @@ export function AnswerRow({
   }
   function closeEditor() {
     onDone(editing ? (triggers.current[editing] ?? null) : null);
+  }
+  function inlineChoice(
+    item: 'attendance' | 'carpool',
+    options: Record<string, string>,
+    value: string,
+    onChange: (value: string) => void,
+  ) {
+    const isAttendance = item === 'attendance';
+    const name = isAttendance ? '出欠' : '乗合';
+    const available = isAttendance || present;
+    const heading = (
+      <Text as="span" type="supporting" color="secondary">
+        {name}
+      </Text>
+    );
+    const reason = !available && (
+      <Text as="span" type="supporting" color="secondary">
+        出席時のみ
+      </Text>
+    );
+    if (!row.editable)
+      return (
+        <section className="grid min-w-0 content-start gap-1 border-s border-border ps-2">
+          {heading}
+          <Text color={available ? 'primary' : 'secondary'}>
+            {available ? options[value] : '—'}
+          </Text>
+          {reason}
+        </section>
+      );
+    return (
+      <label className="grid min-w-0 content-start gap-1">
+        {heading}
+        <select
+          ref={isAttendance ? attendanceInput : carpoolInput}
+          className={`${selectClass} w-full`}
+          aria-label={`${row.name}の${name}`}
+          disabled={disabled || !available}
+          value={available ? value : ''}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {available ? (
+            Object.entries(options).map(([key, text]) => (
+              <option key={key} value={key}>
+                {text}
+              </option>
+            ))
+          ) : (
+            <option value="">—</option>
+          )}
+        </select>
+        {reason}
+      </label>
+    );
   }
   function field(
     item: AnswerField,
@@ -319,7 +397,17 @@ export function AnswerRow({
     );
   }
   return (
-    <li className="px-2 py-1">
+    <li
+      ref={rowElement}
+      data-answer-row={row.memberId}
+      tabIndex={-1}
+      className="bg-surface px-2 py-1 first:rounded-t-lg last:rounded-b-lg even:bg-body"
+      onFocus={() => onFocusChange(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          onFocusChange(false);
+      }}
+    >
       <VStack gap={2}>
         <Heading level={3} className="min-w-0 break-words text-base">
           {row.name}（{row.grade}年）
@@ -327,13 +415,12 @@ export function AnswerRow({
         <section
           className={`grid grid-cols-2 items-stretch gap-2 ${event.carpoolEnabled && event.lunchEnabled ? 'sm:grid-cols-3' : ''}`}
         >
-          {field('attendance', label[row.attendance], label[row.attendance])}
+          {inlineChoice('attendance', label, next ?? row.attendance, (value) =>
+            respond(attendance.parse(value)),
+          )}
           {event.carpoolEnabled &&
-            field(
-              'carpool',
-              present ? ride[row.carpool] : '—',
-              ride[row.carpool],
-              present,
+            inlineChoice('carpool', ride, row.carpool, (value) =>
+              queue.enqueue({ carpool: carpool.parse(value) }),
             )}
           {event.lunchEnabled &&
             field(
@@ -365,46 +452,6 @@ export function AnswerRow({
             }}
           >
             <VStack gap={2}>
-              {editing === 'attendance' && (
-                <label className="grid gap-1">
-                  出欠
-                  <select
-                    className={selectClass}
-                    disabled={disabled}
-                    value={next ?? row.attendance}
-                    onChange={(event) =>
-                      respond(attendance.parse(event.target.value))
-                    }
-                  >
-                    {Object.entries(label).map(([key, name]) => (
-                      <option key={key} value={key}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {editing === 'carpool' && (
-                <label className="grid gap-1">
-                  乗合
-                  <select
-                    className={selectClass}
-                    disabled={disabled || !present}
-                    value={row.carpool}
-                    onChange={(event) =>
-                      queue.enqueue({
-                        carpool: carpool.parse(event.target.value),
-                      })
-                    }
-                  >
-                    {Object.entries(ride).map(([key, name]) => (
-                      <option key={key} value={key}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
               {editing === 'lunch' && (
                 <LunchOrderInput
                   orders={orders}
@@ -436,8 +483,11 @@ export function AnswerRow({
             <Button
               label="確認を閉じる"
               onClick={() => {
+                waitingForDismissFocus.current =
+                  queue.failedField ?? editing ?? 'attendance';
+                if (rowElement.current?.contains(document.activeElement))
+                  rowElement.current.focus();
                 queue.dismiss();
-                onDismiss(triggers.current[editing ?? 'attendance'] ?? null);
               }}
             />
           ) : (
@@ -454,7 +504,7 @@ export function AnswerRow({
           className="m-auto max-w-sm rounded-lg border border-border bg-surface p-4 text-primary"
           onClose={() => {
             setNext(undefined);
-            panel.current?.querySelector('select')?.focus();
+            attendanceInput.current?.focus();
           }}
         >
           <VStack gap={3}>

@@ -176,7 +176,8 @@ it('groups and follows each of 100 monthly rows without dropping same-time entri
     ...openEvent,
     id: `day-${index}`,
     eventDate: index < 50 ? '2026-12-11' : '2026-12-12',
-    startTime: index === 0 ? null : '09:00',
+    meetingTime: index < 2 ? '08:30' : null,
+    startTime: index === 1 || index === 3 ? null : '09:00',
   }));
   fetchWithFeed(() => success({ entries: [] }), events);
   await render();
@@ -189,7 +190,12 @@ it('groups and follows each of 100 monthly rows without dropping same-time entri
   expect(rows.map((entry) => entry.getAttribute('href'))).toEqual(
     events.map((event) => `/events/${event.id}`),
   );
-  expect(rows[0].textContent).toContain('時刻未定');
+  expect(rows[0].textContent).toContain('集合 08:30');
+  expect(rows[0].textContent).not.toContain('09:00');
+  expect(rows[1].textContent).toContain('集合 08:30');
+  expect(rows[2].textContent).toContain('集合未定');
+  expect(rows[2].textContent).not.toContain('09:00');
+  expect(rows[3].textContent).toContain('集合未定');
 });
 
 it('focuses the date heading and keeps the selected kind in daily navigation', async () => {
@@ -197,7 +203,7 @@ it('focuses the date heading and keeps the selected kind in daily navigation', a
   fetchWithFeed(
     () => success({ entries: [] }),
     [
-      openEvent,
+      { ...openEvent, meetingTime: '08:30', startTime: '09:00' },
       closedEvent,
       { ...priorEvent, eventType: 'other' },
       { ...priorEvent, id: 'next-day', eventDate: '2026-12-12' },
@@ -208,10 +214,12 @@ it('focuses the date heading and keeps the selected kind in daily navigation', a
   expect(headline?.textContent).toBe('12月11日（金）の予定');
   expect(document.activeElement).toBe(headline);
   const back = [...host.querySelectorAll('a')].find(
-    (entry) => entry.textContent === '月間予定に戻る',
+    (entry) => entry.textContent?.trim() === 'ホームに戻る',
   );
   expect(back?.getAttribute('href')).toBe('/?month=2026-12&type=practice');
   const rows = [...host.querySelectorAll('a[href^="/events/"]')];
+  expect(rows[0].textContent).toContain('09:00');
+  expect(rows[0].textContent).not.toContain('08:30');
   expect(rows.map((entry) => entry.getAttribute('href'))).toEqual([
     '/events/open?day=2026-12-11&kind=practice',
     '/events/closed?day=2026-12-11&kind=practice',

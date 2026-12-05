@@ -12,6 +12,7 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { currentMonth, moveMonth, validMonth } from '../../shared/jst';
 import type { MonthlyEvent } from '../../shared/schemas';
 import { api } from '../api/client';
+import { HomeLink } from '../components/HomeLink';
 import { useResource } from '../hooks/useResource';
 import { ScheduleRegistration } from './ManageEvent';
 
@@ -54,7 +55,13 @@ function EventRows({
               className={`grid min-w-0 content-center grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 p-2 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-start ${links}`}
               href={eventPath(event.id, day, kind)}
             >
-              <Text color="secondary">{event.startTime ?? '時刻未定'}</Text>
+              <Text color="secondary" className="whitespace-nowrap">
+                {day
+                  ? (event.startTime ?? '時刻未定')
+                  : event.meetingTime
+                    ? `集合 ${event.meetingTime}`
+                    : '集合未定'}
+              </Text>
               <VStack gap={1} className="min-w-0">
                 <Text
                   weight="semibold"
@@ -275,12 +282,7 @@ export function Dashboard({
             />
           )}
           {date ? (
-            <a
-              href={monthPath}
-              className="flex min-h-tap items-center rounded-lg text-accent focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              月間予定に戻る
-            </a>
+            <HomeLink href={monthPath} />
           ) : (
             <HStack gap={2} vAlign="center" wrap="wrap">
               <HStack
