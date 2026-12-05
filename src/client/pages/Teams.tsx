@@ -155,11 +155,7 @@ export function TeamMemberships({
     const restoreFocus = () => {
       if (!restoreRosterFocus.current) return;
       restoreRosterFocus.current = false;
-      if (
-        document.activeElement === document.body ||
-        dialog.contains(document.activeElement)
-      )
-        rosterHeading.current?.focus({ preventScroll: true });
+      rosterHeading.current?.focus({ preventScroll: true });
     };
     dialog.addEventListener('close', restoreFocus);
     return () => dialog.removeEventListener('close', restoreFocus);
