@@ -36,3 +36,7 @@ export const isAttending = (status: (typeof attendanceOptions)[number]) =>
   status === 'present' || status === 'late' || status === 'early';
 export const isRideRequested = (status: (typeof carpoolOptions)[number]) =>
   status !== 'unanswered' && status !== 'not_required';
+
+// Apply this display default only when the participant is eligible for a ride.
+export const rideWithDefault = (status: (typeof carpoolOptions)[number]) =>
+  status === 'unanswered' ? 'not_required' : status;

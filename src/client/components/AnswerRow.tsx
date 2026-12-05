@@ -9,6 +9,7 @@ import {
   carpoolLabels,
   isAttending,
   isRideRequested,
+  rideWithDefault,
 } from '../../shared/answer-options';
 import {
   answerLunchOrders,
@@ -23,7 +24,6 @@ import type { SaveQueue } from '../hooks/saveQueue';
 import { selectClass } from './AnswerFilters';
 
 const attendanceOptions = { ...attendanceLabels, unanswered: '' };
-const carpoolOptions = { ...carpoolLabels, unanswered: '' };
 const messages = {
   idle: '',
   saving: '保存中…',
@@ -233,7 +233,7 @@ export function AnswerRow({
       });
       return;
     }
-    if (attending && (row.carpool !== 'unanswered' || orders.length > 0)) {
+    if (attending && (isRideRequested(row.carpool) || orders.length > 0)) {
       setNext(value);
       dialog.current?.showModal();
     } else {
@@ -354,24 +354,25 @@ export function AnswerRow({
           aria-label={`${row.name}の${name}`}
           aria-describedby={legacyRide ? legacyRideHintId : undefined}
           disabled={disabled || !available}
-          value={!available ? '' : legacyRide ? 'unanswered' : value}
+          value={!available || legacyRide ? '' : value}
           onChange={(event) => onChange(event.target.value)}
         >
+          {legacyRide && (
+            <option value="" disabled>
+              区分を選択
+            </option>
+          )}
           {available ? (
             Object.entries(options)
-              .filter(([key]) => key !== 'required')
+              .filter(
+                ([key]) =>
+                  key !== 'required' && (isAttendance || key !== 'unanswered'),
+              )
               .map(([key, text]) => (
                 <option
                   key={key}
                   value={key}
-                  disabled={!isAttendance && key === 'unanswered'}
-                  aria-label={
-                    key === 'unanswered'
-                      ? legacyRide
-                        ? '新しい乗合を選択'
-                        : '未回答'
-                      : undefined
-                  }
+                  aria-label={key === 'unanswered' ? '未回答' : undefined}
                 >
                   {text}
                 </option>
@@ -506,8 +507,11 @@ export function AnswerRow({
             (value) => respond(attendance.parse(value)),
           )}
           {event.carpoolEnabled &&
-            inlineChoice('carpool', carpoolOptions, row.carpool, (value) =>
-              queue.enqueue({ carpool: carpool.parse(value) }),
+            inlineChoice(
+              'carpool',
+              carpoolLabels,
+              rideWithDefault(row.carpool),
+              (value) => queue.enqueue({ carpool: carpool.parse(value) }),
             )}
           {event.lunchEnabled && lunchField()}
         </section>

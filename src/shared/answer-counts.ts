@@ -12,7 +12,6 @@ export const carpoolBreakdownKeys = [
   'round_trip',
   'required',
   'not_required',
-  'unanswered',
 ] as const;
 
 // API totals include the detailed responses in present and required.
@@ -52,7 +51,6 @@ export function carpoolBreakdown({
     return: returnOnly,
     round_trip: roundTrip,
     required: required - outbound - returnOnly - roundTrip,
-    not_required: notRequired,
-    unanswered,
+    not_required: notRequired + unanswered,
   };
 }

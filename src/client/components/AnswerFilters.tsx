@@ -17,7 +17,6 @@ const options: Record<keyof Filters, readonly (readonly [string, string])[]> = {
     ...Object.entries(carpoolLabels).filter(
       ([id]) => id !== 'unanswered' && id !== 'required',
     ),
-    ['unanswered', '参加者の乗合未回答'],
   ],
   lunch: [
     ['all', 'すべて'],

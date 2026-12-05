@@ -14,6 +14,7 @@ import {
   attendanceLabels,
   carpoolLabels,
   isAttending,
+  rideWithDefault,
 } from '../../shared/answer-options';
 import type { Participant } from '../../shared/schemas';
 
@@ -72,9 +73,7 @@ export function AttendanceList({
                     const pending = isUnconfirmed(memberId);
                     const ride =
                       carpoolEnabled && isAttending(attendance)
-                        ? carpool === 'unanswered'
-                          ? ''
-                          : carpoolLabels[carpool]
+                        ? carpoolLabels[rideWithDefault(carpool)]
                         : '—';
                     return (
                       <TableRow

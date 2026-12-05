@@ -668,7 +668,7 @@ it('restores focus to the recovered inline ride control instead of attendance', 
       .map((option) => option.textContent),
   ).toEqual(['行きのみ', '帰りのみ', '往復', '不要']);
   expect(ride.querySelector('option[value="required"]')).toBeNull();
-  expect(ride.value).toBe('unanswered');
+  expect(ride.selectedOptions[0]?.textContent).toBe('区分を選択');
   expect(host.textContent).toContain('現在の回答：必要（区分未指定）');
   expect(
     select('乗合で絞り込み').querySelector('option[value="required"]'),
@@ -677,7 +677,7 @@ it('restores focus to the recovered inline ride control instead of attendance', 
   await pick(select('乗合'), 'not_required');
   expect(select('乗合').disabled).toBe(true);
   await click('最新値を再取得');
-  expect(select('乗合').value).toBe('unanswered');
+  expect(select('乗合').value).toBe('not_required');
   const confirmation = [...host.querySelectorAll('button')].find(
     (button) => button.textContent === '確認を閉じる',
   )!;

@@ -69,7 +69,7 @@ it('MVP-FILTER combines filters and pins only recovery rows without changing dat
   const filters = {
     ...initialFilters,
     attendance: 'present',
-    carpool: 'unanswered',
+    carpool: 'not_required',
     grade: '2',
   };
   expect(visibleRows(rows, filters, true, true, () => false)).toEqual([
@@ -112,7 +112,7 @@ it('MVP-FILTER sorts Japanese readings and treats unset labels in a stable order
   expect(ids({ lunch: '0' })).toEqual(['a']);
   expect(ids({ lunch: '5' })).toEqual(['e']);
   expect(ids({ carpool: 'required' })).toEqual([]);
-  expect(ids({ carpool: 'unanswered' })).toEqual(['d', 'a', 'e']);
+  expect(ids({ carpool: 'not_required' })).toEqual(['d', 'a', 'e']);
 });
 
 it('filters all positive lunch numbers and preserves the default server order', () => {

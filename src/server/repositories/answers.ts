@@ -1,4 +1,5 @@
 import { defaultLunchMenuNumbers } from '../../shared/lunch-menu';
+import { isAttending } from '../../shared/answer-options';
 import {
   lunchOrders,
   type AnswerPatch,
@@ -11,15 +12,20 @@ import {
   type Principal,
 } from '../security/session';
 import { mergeAnswer } from '../services/answer';
-import { attendanceValue, carpoolValue } from './answer-options';
+import {
+  attendanceValue,
+  carpoolValue,
+  carpoolWithDefault,
+  effectiveCarpoolValue,
+} from './answer-options';
 import {
   lunchCount,
   lunchOrderJson,
   lunchQuantityForMenu,
 } from './lunch-count';
 
-const columns = (prefix = '') =>
-  `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${attendanceValue(prefix)} AS attendance,${carpoolValue(prefix)} AS carpool,${prefix}lunch_type AS lunchType,${lunchCount(prefix)} AS lunchQuantity,${lunchOrderJson(prefix)} AS lunchOrdersJson,${prefix}remarks,${prefix}version,${prefix}updated_at AS updatedAt`;
+const columns = (prefix = '', carpool = carpoolValue(prefix)) =>
+  `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${attendanceValue(prefix)} AS attendance,${carpool} AS carpool,${prefix}lunch_type AS lunchType,${lunchCount(prefix)} AS lunchQuantity,${lunchOrderJson(prefix)} AS lunchOrdersJson,${prefix}remarks,${prefix}version,${prefix}updated_at AS updatedAt`;
 const source = `FROM event_participants p JOIN events e ON e.team_id=p.team_id AND e.id=p.event_id
   WHERE p.team_id=? AND p.event_id=? AND p.member_id=? AND p.excluded_at IS NULL AND e.deleted_at IS NULL`;
 const candidateNumber = "(candidate.value->>'$.menuNumber')";
@@ -100,6 +106,9 @@ export async function saveAnswer(
     carpool === 'outbound' || carpool === 'return' || carpool === 'round_trip'
       ? carpool
       : null;
+  const defaultRide = Number(
+    attendance !== null && isAttending(attendance) && carpool === 'unanswered',
+  );
   const keepLunch =
     patch.lunchOrders === undefined &&
     patch.lunchType === undefined &&
@@ -109,7 +118,7 @@ export async function saveAnswer(
     db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
     db
       .prepare(
-        `SELECT ${columns('p.')},e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
+        `SELECT ${columns('p.', effectiveCarpoolValue('p.', 'e.carpool_enabled'))},e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
       ${answerDenial('?', '?')} AS denial, ${lunchOffered} AS lunchOffered ${source}`,
       )
       .bind(principal.role, now, orderJson, ...target),
@@ -118,7 +127,7 @@ export async function saveAnswer(
         `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
       SELECT ?,p.team_id,?,?,'update','answer',json_array(p.event_id,p.member_id),
        json_object('attendance',${attendanceValue('p.')},'carpool',${carpoolValue('p.')},'lunchType',p.lunch_type,'lunchQuantity',${lunchCount()},'lunchOrders',json(${lunchOrderJson()}),'remarks',p.remarks,'version',p.version),
-       json_object('attendance',?,'carpool',?,'lunchType',?,'lunchQuantity',?,'lunchOrders',json(?),'remarks',?,'version',p.version+1),?
+       json_object('attendance',?,'carpool',${carpoolWithDefault('?', '?=1 AND e.carpool_enabled=1')},'lunchType',?,'lunchQuantity',?,'lunchOrders',json(?),'remarks',?,'version',p.version+1),?
       ${source} AND ${currentSession} AND (${answerDenial('?', '?')}) IS NULL
       AND p.version=? AND p.version<? AND p.version=? AND ? IS NOT NULL
       AND (e.carpool_enabled=1 OR ?='unanswered' OR ?=1) AND (e.lunch_enabled=1 OR ?=0 OR ?=1) AND ${lunchOffered}`,
@@ -128,6 +137,7 @@ export async function saveAnswer(
         principal.loginId,
         principal.loginName,
         attendance,
+        defaultRide,
         carpool,
         lunchType,
         lunchQuantity,
@@ -150,13 +160,16 @@ export async function saveAnswer(
       ),
     db
       .prepare(
-        `UPDATE event_participants SET attendance=?,attendance_detail=?,carpool=?,carpool_detail=?,lunch_type=?,lunch_quantity=NULLIF(?,0),lunch_orders=?,remarks=?,version=version+1,updated_at=?,updated_by_role=?,updated_by_name=?
+        `UPDATE event_participants SET attendance=?,attendance_detail=?,
+        carpool=${carpoolWithDefault('?', '?=1 AND EXISTS (SELECT 1 FROM events e WHERE e.team_id=event_participants.team_id AND e.id=event_participants.event_id AND e.carpool_enabled=1)')},
+        carpool_detail=?,lunch_type=?,lunch_quantity=NULLIF(?,0),lunch_orders=?,remarks=?,version=version+1,updated_at=?,updated_by_role=?,updated_by_name=?
       WHERE team_id=? AND event_id=? AND member_id=? AND changes()=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)
       RETURNING ${columns()}`,
       )
       .bind(
         attendanceDetail ? 'present' : attendance,
         attendanceDetail,
+        defaultRide,
         carpoolDetail ? 'required' : carpool,
         carpoolDetail,
         lunchType,

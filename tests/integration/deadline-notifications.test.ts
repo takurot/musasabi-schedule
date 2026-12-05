@@ -159,7 +159,6 @@ it('dispatches a real Workers scheduled controller only for the notification tri
   );
   expect((await s.notices()).map(({ kind }) => kind)).toEqual([
     'attendance_due',
-    'carpool_due',
   ]);
 });
 
@@ -178,7 +177,6 @@ it('deduplicates exact-time reminders and closing notices across overlapping tic
   await scanDeadlineNotifications(db, deadline - 1);
   expect((await s.notices()).map(({ kind }) => kind)).toEqual([
     'attendance_due',
-    'carpool_due',
   ]);
   await scanDeadlineNotifications(db, deadline);
   await scanDeadlineNotifications(db, deadline + 15 * 60_000);
@@ -192,7 +190,6 @@ it('deduplicates exact-time reminders and closing notices across overlapping tic
     ]),
   ).toEqual([
     [id, 'attendance_due', deadline, deadline - day],
-    [id, 'carpool_due', deadline, deadline - day],
     [id, 'deadline_reached', deadline, deadline],
     [id, 'lunch_confirmed', deadline, deadline],
   ]);
@@ -222,7 +219,6 @@ it('catches up using the earliest deadline or JST event end, and ignores old, in
     ['catchup-b-no-lunch', 'deadline_reached', end],
     ['catchup-g-no-ride', 'attendance_due', end + day],
     ['catchup-h-default-end', 'attendance_due', defaultEnd],
-    ['catchup-h-default-end', 'carpool_due', defaultEnd],
   ]);
 });
 
@@ -254,7 +250,7 @@ it('requires a team session, scopes closed notifications to admins and drops rem
     attendees: false,
   });
   await foreign.event('another-team');
-  // Late arrival still needs a ride answer. The early departure has already answered.
+  // An existing reminder no longer applies when an omitted ride defaults to no ride.
   await db.batch([
     db
       .prepare(
@@ -263,9 +259,9 @@ it('requires a team session, scopes closed notifications to admins and drops rem
       .bind(id),
     db
       .prepare(
-        "UPDATE event_participants SET attendance='present',attendance_detail='early',carpool='required',carpool_detail='return' WHERE event_id=? AND member_id='feed-absent'",
+        "INSERT INTO event_notifications(team_id,event_id,kind,source_key,created_at,deadline_at) VALUES ('feed',?,'carpool_due',?,?,?)",
       )
-      .bind(id),
+      .bind(id, String(end), now, end),
   ]);
   await scanDeadlineNotifications(db, now);
   expect((await s.feed(now)).status).toBe(401);
@@ -275,18 +271,11 @@ it('requires a team session, scopes closed notifications to admins and drops rem
     general
       .filter(({ eventId }) => eventId === id)
       .map(({ kind, count }) => [kind, count]),
-  ).toEqual([
-    ['attendance_due', 1],
-    ['carpool_due', 1],
-  ]);
+  ).toEqual([['attendance_due', 1]]);
   expect(
     admin.filter(({ count }) => count === null).map(({ kind }) => kind),
   ).toEqual(['deadline_reached', 'lunch_confirmed']);
-  expect(
-    general.every(({ kind }) =>
-      ['attendance_due', 'carpool_due'].includes(kind),
-    ),
-  ).toBe(true);
+  expect(general.every(({ kind }) => kind === 'attendance_due')).toBe(true);
   expect(admin.every(({ eventId }) => eventId.startsWith('feed-'))).toBe(true);
   expect(Object.keys(general[0]).sort()).toEqual([
     'count',
@@ -316,10 +305,7 @@ it('requires a team session, scopes closed notifications to admins and drops rem
       eventId,
       kind,
     ]),
-  ).toEqual([
-    [id, 'carpool_due'],
-    [disabled, 'attendance_due'],
-  ]);
+  ).toEqual([[disabled, 'attendance_due']]);
   expect(await entries(await s.feed(end, 'general'))).toEqual([]);
 });
 
@@ -348,19 +334,16 @@ it('keeps actionable reminders ahead of newer activity and caps the feed at 30 w
   const result = await entries(await s.feed(now, 'general'));
   expect(result).toHaveLength(30);
   expect(
-    result.slice(0, 2).map(({ eventId, kind }) => [eventId, kind]),
-  ).toEqual([
-    [active, 'attendance_due'],
-    [active, 'carpool_due'],
-  ]);
+    result.slice(0, 1).map(({ eventId, kind }) => [eventId, kind]),
+  ).toEqual([[active, 'attendance_due']]);
   expect(
     result
-      .slice(2)
+      .slice(1)
       .every(
         ({ eventId, kind }) =>
           eventId === historical && kind === 'event_created',
       ),
   ).toBe(true);
-  expect(result.at(-1)?.createdAt).toBe(new Date(now - 1027).toISOString());
+  expect(result.at(-1)?.createdAt).toBe(new Date(now - 1028).toISOString());
   expect(await entries(await s.feed(now + 7 * day, 'general'))).toEqual([]);
 });
