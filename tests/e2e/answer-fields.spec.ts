@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { assertRenderedContrast } from './contrast';
 import type { AnswerPatch } from '../../src/shared/schemas';
+import { defaultLunchMenuNumbers } from '../../src/shared/lunch-menu';
 
 async function openFixture(page: Page, title: string, memberIds: string[]) {
   await page.goto('/login');
@@ -19,6 +20,13 @@ async function openFixture(page: Page, title: string, memberIds: string[]) {
       targetType: 'members',
       targetFilter: memberIds,
       lunchEnabled: true,
+      eventLunchMenus: defaultLunchMenuNumbers.map((menuNumber) => ({
+        menuNumber,
+        enabled: true,
+        name: null,
+        priceYen: null,
+        description: null,
+      })),
       carpoolEnabled: true,
     },
   });
