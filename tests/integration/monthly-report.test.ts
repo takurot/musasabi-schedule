@@ -110,6 +110,16 @@ beforeAll(async () => {
         )
         .bind(...participant),
     ),
+    db
+      .prepare(
+        "UPDATE event_participants SET attendance_detail='late' WHERE team_id=? AND event_id='past' AND member_id='one'",
+      )
+      .bind(team),
+    db
+      .prepare(
+        "UPDATE event_participants SET attendance_detail='early' WHERE team_id=? AND event_id='fallback' AND member_id='one'",
+      )
+      .bind(team),
   ]);
 });
 
@@ -129,6 +139,8 @@ it('counts eligible D1 assignments and limits the rate to answers on ended JST e
           grade: 3,
           total: 4,
           present: 2,
+          late: 1,
+          early: 1,
           absent: 1,
           unanswered: 1,
           attendanceRate: 0.5,
@@ -139,6 +151,8 @@ it('counts eligible D1 assignments and limits the rate to answers on ended JST e
           grade: 3,
           total: 1,
           present: 0,
+          late: 0,
+          early: 0,
           absent: 1,
           unanswered: 0,
           attendanceRate: 0,
@@ -149,6 +163,8 @@ it('counts eligible D1 assignments and limits the rate to answers on ended JST e
           grade: 4,
           total: 1,
           present: 1,
+          late: 0,
+          early: 0,
           absent: 0,
           unanswered: 0,
           attendanceRate: null,
@@ -171,6 +187,8 @@ it('counts eligible D1 assignments and limits the rate to answers on ended JST e
             grade: 3,
             total: 4,
             present: 2,
+            late: 1,
+            early: 1,
             absent: 1,
             unanswered: 1,
             attendanceRate,

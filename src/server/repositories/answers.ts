@@ -11,6 +11,7 @@ import {
   type Principal,
 } from '../security/session';
 import { mergeAnswer } from '../services/answer';
+import { attendanceValue, carpoolValue } from './answer-options';
 import {
   lunchCount,
   lunchOrderJson,
@@ -18,7 +19,7 @@ import {
 } from './lunch-count';
 
 const columns = (prefix = '') =>
-  `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${prefix}attendance,${prefix}carpool,${prefix}lunch_type AS lunchType,${lunchCount(prefix)} AS lunchQuantity,${lunchOrderJson(prefix)} AS lunchOrdersJson,${prefix}remarks,${prefix}version,${prefix}updated_at AS updatedAt`;
+  `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${attendanceValue(prefix)} AS attendance,${carpoolValue(prefix)} AS carpool,${prefix}lunch_type AS lunchType,${lunchCount(prefix)} AS lunchQuantity,${lunchOrderJson(prefix)} AS lunchOrdersJson,${prefix}remarks,${prefix}version,${prefix}updated_at AS updatedAt`;
 const source = `FROM event_participants p JOIN events e ON e.team_id=p.team_id AND e.id=p.event_id
   WHERE p.team_id=? AND p.event_id=? AND p.member_id=? AND p.excluded_at IS NULL AND e.deleted_at IS NULL`;
 const candidateNumber = "(candidate.value->>'$.menuNumber')";
@@ -93,6 +94,12 @@ export async function saveAnswer(
     remarks: null,
   };
   const orderJson = JSON.stringify(orders);
+  const attendanceDetail =
+    attendance === 'late' || attendance === 'early' ? attendance : null;
+  const carpoolDetail =
+    carpool === 'outbound' || carpool === 'return' || carpool === 'round_trip'
+      ? carpool
+      : null;
   const keepLunch =
     patch.lunchOrders === undefined &&
     patch.lunchType === undefined &&
@@ -110,7 +117,7 @@ export async function saveAnswer(
       .prepare(
         `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
       SELECT ?,p.team_id,?,?,'update','answer',json_array(p.event_id,p.member_id),
-       json_object('attendance',p.attendance,'carpool',p.carpool,'lunchType',p.lunch_type,'lunchQuantity',${lunchCount()},'lunchOrders',json(${lunchOrderJson()}),'remarks',p.remarks,'version',p.version),
+       json_object('attendance',${attendanceValue('p.')},'carpool',${carpoolValue('p.')},'lunchType',p.lunch_type,'lunchQuantity',${lunchCount()},'lunchOrders',json(${lunchOrderJson()}),'remarks',p.remarks,'version',p.version),
        json_object('attendance',?,'carpool',?,'lunchType',?,'lunchQuantity',?,'lunchOrders',json(?),'remarks',?,'version',p.version+1),?
       ${source} AND ${currentSession} AND (${answerDenial('?', '?')}) IS NULL
       AND p.version=? AND p.version<? AND p.version=? AND ? IS NOT NULL
@@ -143,13 +150,15 @@ export async function saveAnswer(
       ),
     db
       .prepare(
-        `UPDATE event_participants SET attendance=?,carpool=?,lunch_type=?,lunch_quantity=NULLIF(?,0),lunch_orders=?,remarks=?,version=version+1,updated_at=?,updated_by_role=?,updated_by_name=?
+        `UPDATE event_participants SET attendance=?,attendance_detail=?,carpool=?,carpool_detail=?,lunch_type=?,lunch_quantity=NULLIF(?,0),lunch_orders=?,remarks=?,version=version+1,updated_at=?,updated_by_role=?,updated_by_name=?
       WHERE team_id=? AND event_id=? AND member_id=? AND changes()=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)
       RETURNING ${columns()}`,
       )
       .bind(
-        attendance,
-        carpool,
+        attendanceDetail ? 'present' : attendance,
+        attendanceDetail,
+        carpoolDetail ? 'required' : carpool,
+        carpoolDetail,
         lunchType,
         lunchQuantity,
         orders.length > 1 ? orderJson : null,

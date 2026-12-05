@@ -5,6 +5,12 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import {
+  attendanceLabels,
+  carpoolLabels,
+  isAttending,
+  isRideRequested,
+} from '../../shared/answer-options';
+import {
   answerLunchOrders,
   attendance,
   carpool,
@@ -16,8 +22,8 @@ import type { AnswerValues, EventDetail } from '../../shared/schemas';
 import type { SaveQueue } from '../hooks/saveQueue';
 import { selectClass } from './AnswerFilters';
 
-const label = { present: '出席', absent: '欠席', unanswered: '未回答' };
-const ride = { required: '必要', not_required: '不要', unanswered: '未回答' };
+const attendanceOptions = { ...attendanceLabels, unanswered: '' };
+const carpoolOptions = { ...carpoolLabels, unanswered: '' };
 const messages = {
   idle: '',
   saving: '保存中…',
@@ -180,7 +186,7 @@ export function AnswerRow({
   const [refreshFailed, setRefreshFailed] = useState(false);
 
   const disabled = !online || queue.blocked || !row.editable;
-  const present = row.attendance === 'present';
+  const attending = isAttending(row.attendance);
   const orders = answerLunchOrders(row);
   const remarks = row.remarks ?? '';
   const [remarksDraft, setRemarksDraft] = useState(remarks);
@@ -215,15 +221,20 @@ export function AnswerRow({
   }, [editing, queue.state, onDismiss]);
 
   function respond(value: AnswerValues['attendance']) {
-    if (
-      value !== 'present' &&
-      present &&
-      (row.carpool !== 'unanswered' || orders.length > 0)
-    ) {
+    if (isAttending(value)) {
+      queue.enqueue({
+        attendance: value,
+        ...(value === 'present' &&
+        isAttending(row.attendance) &&
+        row.attendance !== 'present'
+          ? { attendanceDetail: null }
+          : {}),
+      });
+      return;
+    }
+    if (attending && (row.carpool !== 'unanswered' || orders.length > 0)) {
       setNext(value);
       dialog.current?.showModal();
-    } else if (value === 'present') {
-      queue.enqueue({ attendance: value });
     } else {
       queue.enqueue({ attendance: value, lunchOrders: [] });
     }
@@ -266,7 +277,7 @@ export function AnswerRow({
       : oldQuantity;
     if (
       disabled ||
-      !present ||
+      !attending ||
       !Number.isInteger(quantity) ||
       quantity < 0 ||
       quantity > maximum ||
@@ -290,11 +301,16 @@ export function AnswerRow({
   ) {
     const isAttendance = item === 'attendance';
     const name = isAttendance ? '出欠' : '乗合';
-    const available = isAttendance || present;
+    const available = isAttendance || attending;
     let background = '';
     if (available) {
-      if (value === 'present' || value === 'required')
+      if (
+        value === 'present' ||
+        (!isAttendance && isRideRequested(carpool.parse(value)))
+      )
         background = 'bg-schedule-success-surface!';
+      else if (value === 'late' || value === 'early')
+        background = 'bg-schedule-warning/15!';
       else if (value === 'absent') background = 'bg-schedule-danger-surface!';
       else if (value === 'not_required') background = 'bg-muted!';
     }
@@ -333,11 +349,21 @@ export function AnswerRow({
           onChange={(event) => onChange(event.target.value)}
         >
           {available ? (
-            Object.entries(options).map(([key, text]) => (
-              <option key={key} value={key}>
-                {text}
-              </option>
-            ))
+            Object.entries(options)
+              .filter(([key]) => key !== 'required' || value === key)
+              .map(([key, text]) => (
+                <option
+                  key={key}
+                  value={key}
+                  disabled={
+                    key === 'required' ||
+                    (!isAttendance && key === 'unanswered')
+                  }
+                  aria-label={key === 'unanswered' ? '未回答' : undefined}
+                >
+                  {text}
+                </option>
+              ))
           ) : (
             <option value="">—</option>
           )}
@@ -347,8 +373,8 @@ export function AnswerRow({
     );
   }
   function lunchField() {
-    const available = present && !!menus;
-    const showOrder = present && orders.length > 0;
+    const available = attending && !!menus;
+    const showOrder = attending && orders.length > 0;
     const orderLabel = orders
       .map(({ menuNumber, quantity }) => `${menuNumber}番 ${quantity}個`)
       .join('、');
@@ -373,7 +399,7 @@ export function AnswerRow({
           </Text>
           {!available && (
             <Text as="span" type="supporting" color="secondary">
-              {present ? '選択肢の取得待ち' : '出席時のみ'}
+              {attending ? '選択肢の取得待ち' : '出席時のみ'}
             </Text>
           )}
         </section>
@@ -461,11 +487,14 @@ export function AnswerRow({
         <section
           className={`grid grid-cols-2 gap-x-2 gap-y-1 ${event.carpoolEnabled && event.lunchEnabled ? 'sm:grid-cols-3' : ''}`}
         >
-          {inlineChoice('attendance', label, next ?? row.attendance, (value) =>
-            respond(attendance.parse(value)),
+          {inlineChoice(
+            'attendance',
+            attendanceOptions,
+            next ?? row.attendance,
+            (value) => respond(attendance.parse(value)),
           )}
           {event.carpoolEnabled &&
-            inlineChoice('carpool', ride, row.carpool, (value) =>
+            inlineChoice('carpool', carpoolOptions, row.carpool, (value) =>
               queue.enqueue({ carpool: carpool.parse(value) }),
             )}
           {event.lunchEnabled && lunchField()}
@@ -537,7 +566,7 @@ export function AnswerRow({
                 <LunchOrderInput
                   orders={orders}
                   menus={menus ?? []}
-                  disabled={disabled || !present || !menus}
+                  disabled={disabled || !attending || !menus}
                   onChange={changeLunch}
                 />
               </section>
@@ -570,7 +599,7 @@ export function AnswerRow({
         >
           <VStack gap={3}>
             <Heading level={2}>回答の変更を確認</Heading>
-            <p>出席から変更すると、乗合と弁当の値は初期値に戻ります。</p>
+            <p>欠席または未回答に変更すると、乗合と弁当は初期値に戻ります。</p>
             <HStack gap={2} wrap="wrap">
               <Button label="取消" onClick={() => dialog.current?.close()} />
               <Button

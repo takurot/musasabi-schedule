@@ -10,20 +10,29 @@ import {
   TableRow,
 } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
+import {
+  attendanceLabels,
+  carpoolLabels,
+  isAttending,
+} from '../../shared/answer-options';
 import type { Participant } from '../../shared/schemas';
 
-const attendanceLabel = {
-  present: '出席',
-  absent: '欠席',
-  unanswered: '未回答',
-};
+const attendanceSurface = {
+  unanswered: undefined,
+  present: 'bg-schedule-success-surface',
+  late: 'bg-schedule-warning/15',
+  early: 'bg-schedule-warning/15',
+  absent: 'bg-schedule-danger-surface',
+} satisfies Record<Participant['attendance'], string | undefined>;
 
 export function AttendanceList({
   rows,
+  carpoolEnabled,
   isUnconfirmed,
   onClose,
 }: {
   rows: Participant[];
+  carpoolEnabled: boolean;
   isUnconfirmed: (memberId: string) => boolean;
   onClose: () => void;
 }) {
@@ -47,26 +56,51 @@ export function AttendanceList({
             tabIndex={0}
             className="min-h-0 max-h-64 overflow-y-auto overscroll-contain rounded-lg focus-visible:outline-2 focus-visible:outline-accent md:max-h-96"
           >
-            <Table density="compact">
+            <Table density="compact" className="w-full table-fixed">
               <TableHeader>
                 <TableRow>
-                  <TableHeaderCell>選手名</TableHeaderCell>
-                  <TableHeaderCell>出欠</TableHeaderCell>
+                  <TableHeaderCell className="w-1/4">選手名</TableHeaderCell>
+                  <TableHeaderCell className="w-1/6">出欠</TableHeaderCell>
+                  <TableHeaderCell className="w-1/5">乗合</TableHeaderCell>
+                  <TableHeaderCell>備考</TableHeaderCell>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map(({ memberId, name, attendance }) => (
-                  <TableRow
-                    key={memberId}
-                    className={attendance === 'absent' ? 'bg-muted' : undefined}
-                  >
-                    <TableCell>{name}</TableCell>
-                    <TableCell>
-                      {attendanceLabel[attendance]}
-                      {isUnconfirmed(memberId) && '（確定済み）'}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {rows.map(
+                  ({ memberId, name, attendance, carpool, remarks }) => {
+                    const unanswered = attendance === 'unanswered';
+                    const pending = isUnconfirmed(memberId);
+                    const ride =
+                      carpoolEnabled && isAttending(attendance)
+                        ? carpool === 'unanswered'
+                          ? ''
+                          : carpoolLabels[carpool]
+                        : '—';
+                    return (
+                      <TableRow
+                        key={memberId}
+                        className={attendanceSurface[attendance]}
+                      >
+                        <TableCell className="wrap-anywhere">{name}</TableCell>
+                        <TableCell
+                          className="wrap-anywhere"
+                          aria-label={
+                            unanswered && pending
+                              ? '未回答（確定済み）'
+                              : undefined
+                          }
+                        >
+                          {unanswered ? '' : attendanceLabels[attendance]}
+                          {!unanswered && pending && '（確定済み）'}
+                        </TableCell>
+                        <TableCell className="wrap-anywhere">{ride}</TableCell>
+                        <TableCell className="whitespace-pre-wrap wrap-anywhere">
+                          {remarks}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  },
+                )}
               </TableBody>
             </Table>
           </section>

@@ -13,12 +13,12 @@ import {
 } from '../../shared/lunch-menu';
 import { memberRecord } from '../../shared/member-input';
 import {
-  confirmedAnswer,
+  confirmedAnswerFromWire,
   eventDetail,
   failedEnvelope,
   monthlyEvents,
   monthlyReport,
-  participantList,
+  participantListFromWire,
   successEnvelope,
   summary,
 } from '../../shared/schemas';
@@ -348,12 +348,12 @@ export const api = {
     ),
   event: (id: string) => request(eventPath(id), eventDetail),
   participants: (id: string) =>
-    request(`${eventPath(id)}/participants`, participantList),
+    request(`${eventPath(id)}/participants`, participantListFromWire),
   summary: (id: string) => request(`${eventPath(id)}/summary`, summary),
   save: (id: string, memberId: string, patch: AnswerPatch) =>
     request(
       `${eventPath(id)}/participants/${encodeURIComponent(memberId)}`,
-      confirmedAnswer,
+      confirmedAnswerFromWire,
       { method: 'PATCH', body: patch },
     ),
 };

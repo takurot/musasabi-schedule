@@ -10,6 +10,7 @@ import {
   text,
   unique,
 } from 'drizzle-orm/sqlite-core';
+import { attendanceDetails, carpoolDetails } from '../../shared/answer-options';
 import { notificationKinds } from '../../shared/notifications';
 
 const timestamp = (name: string) =>
@@ -234,7 +235,9 @@ export const eventParticipants = sqliteTable(
     attendance: text({ enum: attendanceValues })
       .notNull()
       .default('unanswered'),
+    attendanceDetail: text('attendance_detail', { enum: attendanceDetails }),
     carpool: text({ enum: carpoolValues }).notNull().default('unanswered'),
+    carpoolDetail: text('carpool_detail', { enum: carpoolDetails }),
     lunchType: integer('lunch_type').notNull().default(0),
     lunchQuantity: integer('lunch_quantity'),
     lunchOrders: text('lunch_orders'),
@@ -264,8 +267,16 @@ export const eventParticipants = sqliteTable(
       sql`${t.attendance} IN ('unanswered','present','absent')`,
     ),
     check(
+      'participants_attendance_detail',
+      sql`${t.attendanceDetail} IS NULL OR (${t.attendance} = 'present' AND ${t.attendanceDetail} IN ('late','early'))`,
+    ),
+    check(
       'participants_carpool_check',
       sql`${t.carpool} IN ('unanswered','required','not_required')`,
+    ),
+    check(
+      'participants_carpool_detail',
+      sql`${t.carpoolDetail} IS NULL OR (${t.carpool} = 'required' AND ${t.carpoolDetail} IN ('outbound','return','round_trip'))`,
     ),
     check(
       'participants_lunch_check',

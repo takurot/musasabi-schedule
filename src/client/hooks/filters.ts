@@ -1,3 +1,4 @@
+import { isAttending } from '../../shared/answer-options';
 import { answerLunchOrders } from '../../shared/schemas';
 import type { Participant } from '../../shared/schemas';
 export const initialFilters = {
@@ -8,7 +9,7 @@ export const initialFilters = {
   sort: 'displayOrder',
 };
 export type Filters = typeof initialFilters;
-const order = { unanswered: 0, present: 1, absent: 2 };
+const order = { unanswered: 0, present: 1, late: 2, early: 3, absent: 4 };
 const collator = new Intl.Collator('ja');
 const byName = (a: Participant, b: Participant) => {
   if (a.furigana === null && b.furigana !== null) return 1;
@@ -22,7 +23,7 @@ const byGrade = (a: Participant, b: Participant) =>
   a.grade - b.grade || byName(a, b);
 function matchLunch(row: Participant, filter: string) {
   if (filter === 'all') return true;
-  if (row.attendance !== 'present') return false;
+  if (!isAttending(row.attendance)) return false;
   const orders = answerLunchOrders(row);
   if (filter === 'ordered') return orders.length > 0;
   if (filter === '0') return orders.length === 0;
@@ -42,7 +43,7 @@ export function visibleRows(
         ((f.attendance === 'all' || r.attendance === f.attendance) &&
           (!carpool ||
             f.carpool === 'all' ||
-            (r.attendance === 'present' && r.carpool === f.carpool)) &&
+            (isAttending(r.attendance) && r.carpool === f.carpool)) &&
           (!lunch || matchLunch(r, f.lunch)) &&
           (f.grade === 'all' || r.grade === Number(f.grade))),
     )

@@ -1,5 +1,12 @@
 import type { LunchMenu } from '../../shared/lunch-menu';
 import type { EventDetail, Summary } from '../../shared/schemas';
+import {
+  attendanceBreakdown,
+  attendanceBreakdownKeys,
+  carpoolBreakdown,
+  carpoolBreakdownKeys,
+} from '../../shared/answer-counts';
+import { attendanceLabels, carpoolLabels } from '../../shared/answer-options';
 
 type ShareEvent = Pick<
   EventDetail,
@@ -15,7 +22,7 @@ type ShareEvent = Pick<
 >;
 type ShareTotals = Pick<
   Summary,
-  'present' | 'absent' | 'unanswered' | 'carpool' | 'lunch'
+  'present' | 'late' | 'early' | 'absent' | 'unanswered' | 'carpool' | 'lunch'
 >;
 
 type ShareChoices = {
@@ -77,22 +84,24 @@ export function formatLineShare(
   if (event.meetingTime)
     header.push(`集合時間：${event.meetingTime.replace(/^0(?=\d:)/, '')}`);
   if (event.location) header.push(`集合場所：${event.location}`);
+  const attendance = attendanceBreakdown(totals);
   const sections = [
     header,
     [
       '■ 出欠状況',
-      `出席：${totals.present}名`,
-      `欠席：${totals.absent}名`,
-      `未回答：${totals.unanswered}名`,
+      ...attendanceBreakdownKeys.map(
+        (key) => `${attendanceLabels[key]}：${attendance[key]}名`,
+      ),
     ],
   ];
   const { carpool, lunch } = totals;
   if (event.carpoolEnabled && carpool) {
+    const rides = carpoolBreakdown(carpool);
     sections.push([
       '■ 車の乗合',
-      `必要：${carpool.required}名`,
-      `不要：${carpool.notRequired}名`,
-      `未回答：${carpool.unanswered}名`,
+      ...carpoolBreakdownKeys.map(
+        (key) => `${carpoolLabels[key]}：${rides[key]}名`,
+      ),
     ]);
   }
   if (event.lunchEnabled && lunch) {

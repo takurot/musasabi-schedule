@@ -254,6 +254,19 @@ it('requires a team session, scopes closed notifications to admins and drops rem
     attendees: false,
   });
   await foreign.event('another-team');
+  // Late arrival still needs a ride answer. The early departure has already answered.
+  await db.batch([
+    db
+      .prepare(
+        "UPDATE event_participants SET attendance_detail='late' WHERE event_id=? AND member_id='feed-present'",
+      )
+      .bind(id),
+    db
+      .prepare(
+        "UPDATE event_participants SET attendance='present',attendance_detail='early',carpool='required',carpool_detail='return' WHERE event_id=? AND member_id='feed-absent'",
+      )
+      .bind(id),
+  ]);
   await scanDeadlineNotifications(db, now);
   expect((await s.feed(now)).status).toBe(401);
   const admin = await entries(await s.feed(now, 'admin'));

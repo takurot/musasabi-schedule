@@ -16,6 +16,8 @@ import {
   TableRow,
 } from '@astryxdesign/core/Table';
 import { Heading, Text } from '@astryxdesign/core/Text';
+import { attendanceBreakdown } from '../../shared/answer-counts';
+import { attendanceLabels } from '../../shared/answer-options';
 import { currentMonth, moveMonth } from '../../shared/jst';
 import { api } from '../api/client';
 import { CsvExport } from '../components/CsvExport';
@@ -24,19 +26,26 @@ import { useResource } from '../hooks/useResource';
 const attendanceColumns = [
   {
     key: 'present',
-    label: '出席',
     icon: 'success',
     color: 'text-schedule-success',
   },
   {
+    key: 'late',
+    icon: 'warning',
+    color: 'text-schedule-warning',
+  },
+  {
+    key: 'early',
+    icon: 'warning',
+    color: 'text-schedule-warning',
+  },
+  {
     key: 'absent',
-    label: '欠席',
     icon: 'error',
     color: 'text-schedule-danger',
   },
   {
     key: 'unanswered',
-    label: '未回答',
     icon: 'warning',
     color: 'text-schedule-warning',
   },
@@ -73,7 +82,7 @@ export function MonthlyReport({ canExport = false }: { canExport?: boolean }) {
             </HStack>
             {canExport && <CsvExport key={month} month={month} />}
             <Text as="p" color="secondary">
-              出欠は参加予定の回答です。出席率は終了した予定の出席・欠席回答から計算します。
+              出欠は参加予定の回答です。終了した予定の出席率には遅刻・早退も出席として含めます。
             </Text>
           </VStack>
           {failed ? (
@@ -97,40 +106,41 @@ export function MonthlyReport({ canExport = false }: { canExport?: boolean }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.members.map((member) => (
-                  <TableRow key={member.memberId}>
-                    <TableCell>
-                      <p className="break-all">{member.name}</p>
-                      <Text as="p" type="supporting" color="secondary">
-                        {member.grade}年
-                      </Text>
-                      <Text as="p" type="supporting" color="secondary">
-                        対象予定 {member.total}件
-                      </Text>
-                    </TableCell>
-                    <TableCell>
-                      <VStack gap={1}>
-                        {attendanceColumns.map(
-                          ({ key, label, icon, color }) => (
+                {data.members.map((member) => {
+                  const counts = attendanceBreakdown(member);
+                  return (
+                    <TableRow key={member.memberId}>
+                      <TableCell>
+                        <p className="break-all">{member.name}</p>
+                        <Text as="p" type="supporting" color="secondary">
+                          {member.grade}年
+                        </Text>
+                        <Text as="p" type="supporting" color="secondary">
+                          対象予定 {member.total}件
+                        </Text>
+                      </TableCell>
+                      <TableCell>
+                        <VStack gap={1}>
+                          {attendanceColumns.map(({ key, icon, color }) => (
                             <HStack key={key} gap={1} vAlign="center">
                               <Icon icon={icon} className={color} size="xsm" />
                               <Text type="inherit">
-                                {label} {member[key]}
+                                {attendanceLabels[key]} {counts[key]}
                               </Text>
                             </HStack>
-                          ),
-                        )}
-                      </VStack>
-                    </TableCell>
-                    <TableCell>
-                      <p className="text-center font-kpi font-bold tabular-nums">
-                        {member.attendanceRate === null
-                          ? '―'
-                          : `${Math.round(member.attendanceRate * 100)}%`}
-                      </p>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                          ))}
+                        </VStack>
+                      </TableCell>
+                      <TableCell>
+                        <p className="text-center font-kpi font-bold tabular-nums">
+                          {member.attendanceRate === null
+                            ? '―'
+                            : `${Math.round(member.attendanceRate * 100)}%`}
+                        </p>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           )}

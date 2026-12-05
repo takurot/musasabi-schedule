@@ -313,7 +313,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(row).toHaveCount(1);
       const values = [
         ['出欠', '出欠', 'present'],
-        ['乗合', '乗合', 'required'],
+        ['乗合', '乗合', 'round_trip'],
         ['弁当', '2番の個数', '1'],
       ] as const;
       for (const [field, name, value] of values) {
@@ -375,7 +375,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expect(term.locator('..').locator('dd')).toHaveText(value);
       }
       await expect(
-        summary.getByText('必要 1 ／ 不要 0 ／ 未回答 0', { exact: true }),
+        summary.getByText(
+          '行きのみ 0 ／ 帰りのみ 0 ／ 往復 1 ／ 必要（区分未指定） 0 ／ 不要 0 ／ 未回答 0',
+          { exact: true },
+        ),
       ).toBeVisible();
       await expect(
         summary.getByRole('listitem').filter({ hasText: player }),
@@ -413,8 +416,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
           .locator('body')
           .getAttribute('data-line-copy');
         expect(copied).toContain(`）${title}】`);
-        expect(copied).toContain('出席：1名\n欠席：0名\n未回答：0名');
-        expect(copied).toContain('必要：1名\n不要：0名\n未回答：0名');
+        expect(copied).toContain(
+          '出席：1名\n遅刻：0名\n早退：0名\n欠席：0名\n未回答：0名',
+        );
+        expect(copied).toContain(
+          '往復：1名\n必要（区分未指定）：0名\n不要：0名\n未回答：0名',
+        );
         expect(copied).toContain('2番：1個\n合計：1個');
         expect(copied).not.toContain(player);
 
@@ -513,7 +520,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await page.keyboard.press('Escape');
         await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
         await expect(
-          summary.getByText('必要 0 ／ 不要 1 ／ 未回答 0', { exact: true }),
+          summary.getByText(
+            '行きのみ 0 ／ 帰りのみ 0 ／ 往復 0 ／ 必要（区分未指定） 0 ／ 不要 1 ／ 未回答 0',
+            { exact: true },
+          ),
         ).toBeVisible();
         await general.bringToFront();
         await general.reload();
@@ -848,7 +858,7 @@ test('#65 keeps ride answers with no driver or allocation controls', async ({
   await page.getByRole('combobox', { name: /の出欠$/ }).selectOption('present');
   await page
     .getByRole('combobox', { name: /の乗合$/ })
-    .selectOption('required');
+    .selectOption('outbound');
   await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
   await expect(
     page.getByRole('heading', { name: '運転手と空席数' }),
@@ -857,7 +867,11 @@ test('#65 keeps ride answers with no driver or allocation controls', async ({
     page.getByRole('button', { name: '自動で割り当て' }),
   ).toHaveCount(0);
   await expect(
-    page.locator('#summary').getByText('必要 1 ／ 不要 0 ／ 未回答 0'),
+    page
+      .locator('#summary')
+      .getByText(
+        '行きのみ 1 ／ 帰りのみ 0 ／ 往復 0 ／ 必要（区分未指定） 0 ／ 不要 0 ／ 未回答 0',
+      ),
   ).toBeVisible();
 });
 
@@ -878,7 +892,7 @@ test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administr
       '/reports',
       '月間集計CSV',
       'monthly-2026-12-summary.csv',
-      '選手名,学年,対象予定数,出席,欠席,未回答,出席率',
+      '選手名,学年,対象予定数,出席,欠席,未回答,出席率,遅刻,早退',
     ],
   ]) {
     await page.goto(url);

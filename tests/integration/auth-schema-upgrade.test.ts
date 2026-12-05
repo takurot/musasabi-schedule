@@ -118,6 +118,8 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
   expect(participantRows).toEqual(
     beforeParticipants.map((row) => ({
       ...row,
+      attendance_detail: null,
+      carpool_detail: null,
       lunch_quantity: null,
       lunch_orders: null,
       remarks: null,

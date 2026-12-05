@@ -454,6 +454,7 @@ function Editor({
           {showAttendance && (
             <AttendanceList
               rows={confirmed}
+              carpoolEnabled={event.carpoolEnabled}
               isUnconfirmed={(memberId) => {
                 const state = queues.get(memberId)?.state;
                 return (

@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import { type AppEnv, type Ctx, success, failure } from './security/http';
 import { authenticate, cookieValue, tokenFrom } from './security/session';
 import {
+  answerForWire,
   answerPatch,
   confirmedAnswer,
   patchStructure,
@@ -240,18 +241,22 @@ function createApp({
       ),
     ),
   );
-  events.get('/:id/participants', async (c) =>
-    respond(
+  events.get('/:id/participants', async (c) => {
+    const data = await getParticipants(
+      c.env.DB,
+      c.get('principal').teamId,
+      c.req.param('id'),
+      now(),
+      c.get('principal').role,
+    );
+    return respond(
       c,
-      await getParticipants(
-        c.env.DB,
-        c.get('principal').teamId,
-        c.req.param('id'),
-        now(),
-        c.get('principal').role,
-      ),
-    ),
-  );
+      data && {
+        ...data,
+        participants: data.participants.map(answerForWire),
+      },
+    );
+  });
   events.get('/:id/export', reportExport(now, 'event'));
   events.get('/:id/summary', async (c) =>
     respond(
@@ -288,12 +293,14 @@ function createApp({
       const token = tokenFrom(c.req.raw);
       if (token && !c.get('principal').accountId)
         c.header('Set-Cookie', cookieValue(token));
-      return success(c, confirmedAnswer.parse(outcome.saved));
+      return success(c, answerForWire(confirmedAnswer.parse(outcome.saved)));
     }
     return failure(
       c,
       outcome.code,
-      outcome.latest ? confirmedAnswer.parse(outcome.latest) : null,
+      outcome.latest
+        ? answerForWire(confirmedAnswer.parse(outcome.latest))
+        : null,
     );
   });
   app.route('/api/events', events);
