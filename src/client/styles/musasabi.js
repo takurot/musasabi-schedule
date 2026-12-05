@@ -31,8 +31,6 @@ export const musasabiTheme = {
   localTokens: {
     "--musasabi-success": "light-dark(#1B7F34, #32D74B)",
     "--musasabi-success-surface": "light-dark(#E6F5E9, #15351E)",
-    "--musasabi-order-surface": "#FFFFFF",
-    "--musasabi-order-text": "#14161A",
     "--musasabi-danger": "light-dark(#C62828, #FF453A)",
     "--musasabi-danger-surface": "light-dark(#FDECEA, #3A1C1C)",
     "--musasabi-warning": "light-dark(#8A5A00, #FFD60A)",
@@ -42,8 +40,6 @@ export const musasabiTheme = {
   __localTokenOwners: {
     "--musasabi-success": "musasabi",
     "--musasabi-success-surface": "musasabi",
-    "--musasabi-order-surface": "musasabi",
-    "--musasabi-order-text": "musasabi",
     "--musasabi-danger": "musasabi",
     "--musasabi-danger-surface": "musasabi",
     "--musasabi-warning": "musasabi",

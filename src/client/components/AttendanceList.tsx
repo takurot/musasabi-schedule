@@ -1,7 +1,14 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
-import { Table, type TableColumn } from '@astryxdesign/core/Table';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
+} from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import type { Participant } from '../../shared/schemas';
 
@@ -10,12 +17,6 @@ const attendanceLabel = {
   absent: '欠席',
   unanswered: '未回答',
 };
-
-type AttendanceDisplay = { memberId: string; name: string; attendance: string };
-const columns: TableColumn<AttendanceDisplay>[] = [
-  { key: 'name', header: '選手名' },
-  { key: 'attendance', header: '出欠' },
-];
 
 export function AttendanceList({
   rows,
@@ -46,18 +47,28 @@ export function AttendanceList({
             tabIndex={0}
             className="min-h-0 max-h-64 overflow-y-auto overscroll-contain rounded-lg focus-visible:outline-2 focus-visible:outline-accent md:max-h-96"
           >
-            <Table
-              data={rows.map(({ memberId, name, attendance }) => ({
-                memberId,
-                name,
-                attendance:
-                  attendanceLabel[attendance] +
-                  (isUnconfirmed(memberId) ? '（確定済み）' : ''),
-              }))}
-              idKey="memberId"
-              columns={columns}
-              density="compact"
-            />
+            <Table density="compact">
+              <TableHeader>
+                <TableRow>
+                  <TableHeaderCell>選手名</TableHeaderCell>
+                  <TableHeaderCell>出欠</TableHeaderCell>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map(({ memberId, name, attendance }) => (
+                  <TableRow
+                    key={memberId}
+                    className={attendance === 'absent' ? 'bg-muted' : undefined}
+                  >
+                    <TableCell>{name}</TableCell>
+                    <TableCell>
+                      {attendanceLabel[attendance]}
+                      {isUnconfirmed(memberId) && '（確定済み）'}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </section>
         )}
         <HStack gap={2} align="end" className="shrink-0">

@@ -95,6 +95,30 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await filter.selectOption('present');
   await remarks.fill('架空の未保存の備考');
   await expect(lunch).toHaveCSS('background-color', gray);
+  const controlBounds = async () =>
+    Promise.all(
+      [attendanceInput, carpool, lunch].map((control) =>
+        control.evaluate((element) => {
+          const { top, height } = element.getBoundingClientRect();
+          return { top, height };
+        }),
+      ),
+    );
+  const expectAlignedControls = async () => {
+    const [attendance, ride, meal] = await controlBounds();
+    expect(attendance.height).toBeGreaterThanOrEqual(44);
+    expect(ride).toEqual(attendance);
+    if (info.project.name === 'desktop') expect(meal).toEqual(attendance);
+    else {
+      expect(meal.top).toBeGreaterThan(attendance.top);
+      expect(meal.height).toBeGreaterThanOrEqual(44);
+    }
+  };
+  await expectAlignedControls();
+  if (info.project.name === 'mobile') {
+    const [attendance, , meal] = await controlBounds();
+    expect(meal.height).toBe(attendance.height);
+  }
 
   const endpoint = `**/api${new URL(page.url()).pathname}/participants/demo-member-01`;
   const patches: AnswerPatch[] = [];
@@ -165,7 +189,22 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
 
   await page.reload();
   await expect(lunch).toHaveText(/1番 1個・3番 1個（計2個）/);
-  await expect(lunch).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(lunch).toHaveCSS('background-color', green);
+  await expectAlignedControls();
+  const { button, parts } = await lunch.evaluate((element) => ({
+    button: element.getBoundingClientRect().toJSON(),
+    parts: Array.from(
+      element.querySelectorAll('span.whitespace-nowrap'),
+      (part) => part.getBoundingClientRect().toJSON(),
+    ),
+  }));
+  expect(parts).toHaveLength(3);
+  for (const part of parts) {
+    expect(part.left).toBeGreaterThanOrEqual(button.left);
+    expect(part.right).toBeLessThanOrEqual(button.right);
+    expect(part.top).toBeGreaterThanOrEqual(button.top);
+    expect(part.bottom).toBeLessThanOrEqual(button.bottom);
+  }
   await assertRenderedContrast(
     lunch.getByText('1番 1個', { exact: true }),
     'ordered lunch',
@@ -290,6 +329,9 @@ test('reads all attendance in a scrollable dialog without changing answers or fi
 }, info) => {
   const width = info.project.name === 'mobile' ? 320 : 1280;
   await page.setViewportSize({ width, height: 744 });
+  const dark = info.project.name === 'desktop';
+  await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+  const gray = dark ? 'rgb(37, 37, 37)' : 'rgb(238, 240, 244)';
   const memberIds = Array.from(
     { length: 30 },
     (_, index) => 'demo-member-' + String(index + 1).padStart(2, '0'),
@@ -301,10 +343,15 @@ test('reads all attendance in a scrollable dialog without changing answers or fi
   const confirmed = rows.first().getByRole('combobox', { name: /の出欠$/ });
   await confirmed.selectOption('present');
   await expect(rows.first().getByText('保存済み')).toBeVisible();
+  await rows
+    .nth(1)
+    .getByRole('combobox', { name: /の出欠$/ })
+    .selectOption('absent');
+  await expect(rows.nth(1).getByText('保存済み')).toBeVisible();
   const filter = page.getByRole('combobox', { name: '出欠で絞り込み' });
   await filter.focus();
   await filter.selectOption('unanswered');
-  await expect(rows).toHaveCount(29);
+  await expect(rows).toHaveCount(28);
   await page.getByText('絞り込み・並び替え', { exact: true }).click();
   const sort = page.getByRole('combobox', { name: '並び順' });
   await sort.selectOption('name');
@@ -330,9 +377,14 @@ test('reads all attendance in a scrollable dialog without changing answers or fi
   expect(await entries.getByRole('cell').allTextContents()).toEqual(
     serverOrder.flatMap((name, index) => [
       name.replace(/（\d年）$/, ''),
-      index === 0 ? '出席' : '未回答',
+      ['出席', '欠席'][index] ?? '未回答',
     ]),
   );
+  await expect(entries.nth(1)).toHaveCSS('background-color', gray);
+  await expect(entries.first()).not.toHaveCSS('background-color', gray);
+  await expect(entries.nth(2)).not.toHaveCSS('background-color', gray);
+  for (const cell of await entries.nth(1).getByRole('cell').all())
+    await assertRenderedContrast(cell, 'absent attendance list cell');
   await expect(dialog.getByRole('combobox')).toHaveCount(0);
   await expect(dialog.getByRole('textbox')).toHaveCount(0);
   const close = dialog.getByRole('button', { name: '閉じる', exact: true });

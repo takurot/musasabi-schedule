@@ -33,8 +33,6 @@ export const musasabiTheme = defineTheme({
   localTokens: {
     '--musasabi-success': palette.success,
     '--musasabi-success-surface': palette.successSurface,
-    '--musasabi-order-surface': palette.surface[0],
-    '--musasabi-order-text': palette.text[0],
     '--musasabi-danger': palette.danger,
     '--musasabi-danger-surface': palette.dangerSurface,
     '--musasabi-warning': palette.warning,
