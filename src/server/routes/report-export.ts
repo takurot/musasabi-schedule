@@ -53,9 +53,9 @@ async function eventRows(
         row.name,
         row.grade,
         attendanceLabels[row.attendance],
-        report.carpoolEnabled
+        report.carpoolEnabled && isAttending(row.attendance)
           ? carpoolLabels[row.carpool]
-          : carpoolLabels.unanswered,
+          : '—',
         orders.length > 1
           ? orders
               .map(

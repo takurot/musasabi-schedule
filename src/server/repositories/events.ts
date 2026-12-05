@@ -13,7 +13,11 @@ import {
 } from '../../shared/lunch-menu';
 import { answerDenial, eventEnd } from '../security/answer-policy';
 import type { Role } from '../security/session';
-import { attendanceValue, carpoolValue } from './answer-options';
+import {
+  attendanceValue,
+  carpoolValue,
+  effectiveCarpoolValue,
+} from './answer-options';
 import {
   lunchCount,
   lunchOrderJson,
@@ -41,8 +45,10 @@ const countAttendance = [
 const summaryFields = [
   count('p.member_id IS NOT NULL', 'total'),
   countAttendance,
-  ...['required', 'not_required', 'unanswered'].map((a, i) =>
-    count(`p.attendance='present' AND p.carpool='${a}'`, `carpool${i}`),
+  count(`p.attendance='present' AND p.carpool='required'`, 'carpoolRequired'),
+  count(
+    `p.attendance='present' AND ${effectiveCarpoolValue('p.', 'e.carpool_enabled')}='not_required'`,
+    'carpoolNotRequired',
   ),
   count(
     `${carpoolValue('p.')}='outbound' AND p.attendance='present'`,
@@ -137,7 +143,7 @@ export async function getParticipants(
     .prepare(
       `SELECT p.member_id AS id, ${memberName} AS name,
      CASE WHEN s.member_name_display='last_name' AND ?='general' THEN NULL ELSE m.furigana END AS visibleFurigana,m.furigana,m.grade,m.display_order AS displayOrder,
-    ${attendanceValue('p.')} AS attendance,${carpoolValue('p.')} AS carpool,p.lunch_type AS lunchType,${lunchCount()} AS lunchQuantity,
+    ${attendanceValue('p.')} AS attendance,${effectiveCarpoolValue('p.', 'e.carpool_enabled')} AS carpool,p.lunch_type AS lunchType,${lunchCount()} AS lunchQuantity,
     ${lunchOrderJson()} AS lunchOrdersJson,p.remarks,p.version,p.updated_at AS updatedAt, (${answerDenial('?', '?')}) IS NULL AS canEdit
     FROM events e JOIN event_participants p ON ${visibleParticipants}
     JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
@@ -205,9 +211,8 @@ export async function getSummary(
         early: number;
         absent: number;
         unanswered: number;
-        carpool0: number;
-        carpool1: number;
-        carpool2: number;
+        carpoolRequired: number;
+        carpoolNotRequired: number;
         carpoolOutbound: number;
         carpoolReturn: number;
         carpoolRoundTrip: number;
@@ -263,9 +268,9 @@ export async function getSummary(
     attendanceRate: total ? present / total : null,
     carpool: row.carpoolEnabled
       ? {
-          required: row.carpool0,
-          notRequired: row.carpool1,
-          unanswered: row.carpool2,
+          required: row.carpoolRequired,
+          notRequired: row.carpoolNotRequired,
+          unanswered: 0,
           outbound: row.carpoolOutbound,
           returnOnly: row.carpoolReturn,
           roundTrip: row.carpoolRoundTrip,
@@ -297,7 +302,7 @@ export async function getEventAttendanceExport(
   const { results } = await db
     .prepare(
       `SELECT e.event_date AS date,e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
-        m.last_name || ' ' || m.first_name AS name,m.grade,${attendanceValue('p.')} AS attendance,${carpoolValue('p.')} AS carpool,${lunchOrderJson()} AS lunchOrdersJson
+        m.last_name || ' ' || m.first_name AS name,m.grade,${attendanceValue('p.')} AS attendance,${effectiveCarpoolValue('p.', 'e.carpool_enabled')} AS carpool,${lunchOrderJson()} AS lunchOrdersJson
       FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
       LEFT JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
       WHERE ${visible} AND e.id=? ORDER BY p.member_id`,

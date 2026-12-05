@@ -157,6 +157,97 @@ it('TC-008–012/024 MVP-ZERO lists editable rows and SQL sums including zero-pe
   });
 });
 
+it('defaults confirmed riders to no ride without rewriting legacy blanks on read', async () => {
+  const rawRide = (member: string) =>
+    env.DB.prepare(
+      "SELECT carpool FROM event_participants WHERE event_id='demo-event-01' AND member_id=?",
+    )
+      .bind(member)
+      .first('carpool');
+  await env.DB.prepare(
+    "UPDATE event_participants SET attendance='present' WHERE event_id='demo-event-01' AND member_id='demo-member-01'",
+  ).run();
+
+  expect(await read(`${event}/participants`)).toMatchObject({
+    data: {
+      participants: expect.arrayContaining(
+        [
+          {
+            memberId: 'demo-member-01',
+            attendance: 'present',
+            carpool: 'not_required',
+          },
+          {
+            memberId: 'demo-member-02',
+            attendance: 'unanswered',
+            carpool: 'unanswered',
+          },
+        ].map((item) => expect.objectContaining(item)),
+      ),
+    },
+  });
+  expect(await rawRide('demo-member-01')).toBe('unanswered');
+  expect(await read(`${event}/summary`)).toMatchObject({
+    data: { carpool: { required: 0, notRequired: 1, unanswered: 0 } },
+  });
+  expect(
+    await (await patch({ version: 2, attendance: 'late' })).json(),
+  ).toMatchObject({
+    error: { code: 'VERSION_CONFLICT', details: { carpool: 'not_required' } },
+  });
+  expect(
+    await (await patch({ version: 1, attendance: 'late' })).json(),
+  ).toMatchObject({
+    data: {
+      attendance: 'present',
+      attendanceDetail: 'late',
+      carpool: 'not_required',
+    },
+  });
+  expect(await rawRide('demo-member-01')).toBe('not_required');
+  expect(
+    await env.DB.prepare(
+      "SELECT json_extract(before_json,'$.carpool') AS before, json_extract(after_json,'$.carpool') AS after FROM audit_logs WHERE entity_id=json_array('demo-event-01','demo-member-01')",
+    ).first(),
+  ).toEqual({ before: 'unanswered', after: 'not_required' });
+
+  const second = `${event}/participants/demo-member-02`;
+  expect(
+    await (await patch({ version: 1, attendance: 'early' }, second)).json(),
+  ).toMatchObject({
+    data: {
+      attendance: 'present',
+      attendanceDetail: 'early',
+      carpool: 'not_required',
+    },
+  });
+  expect(await rawRide('demo-member-02')).toBe('not_required');
+  expect(
+    await (await patch({ version: 2, carpool: 'unanswered' }, second)).json(),
+  ).toMatchObject({
+    data: { carpool: 'not_required', version: 3 },
+  });
+
+  await env.DB.prepare(
+    "UPDATE events SET carpool_enabled=0 WHERE id='demo-event-01'",
+  ).run();
+  const third = `${event}/participants/demo-member-03`;
+  expect(
+    (
+      await patch(
+        { version: 1, attendance: 'present', carpool: 'outbound' },
+        third,
+      )
+    ).status,
+  ).toBe(422);
+  expect(
+    await (await patch({ version: 1, attendance: 'present' }, third)).json(),
+  ).toMatchObject({
+    data: { attendance: 'present', carpool: 'unanswered' },
+  });
+  expect(await rawRide('demo-member-03')).toBe('unanswered');
+});
+
 it('TC-013/017/028/031 serializes competing PATCHes, returns the winner, and resets dependent fields', async () => {
   const results = await Promise.all([
     patch({

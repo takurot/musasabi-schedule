@@ -376,7 +376,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       }
       await expect(
         summary.getByText(
-          '行きのみ 0 ／ 帰りのみ 0 ／ 往復 1 ／ 必要（区分未指定） 0 ／ 不要 0 ／ 未回答 0',
+          '行きのみ 0 ／ 帰りのみ 0 ／ 往復 1 ／ 必要（区分未指定） 0 ／ 不要 0',
           { exact: true },
         ),
       ).toBeVisible();
@@ -420,7 +420,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
           '出席：1名\n遅刻：0名\n早退：0名\n欠席：0名\n未回答：0名',
         );
         expect(copied).toContain(
-          '往復：1名\n必要（区分未指定）：0名\n不要：0名\n未回答：0名',
+          '往復：1名\n必要（区分未指定）：0名\n不要：0名',
         );
         expect(copied).toContain('2番：1個\n合計：1個');
         expect(copied).not.toContain(player);
@@ -521,7 +521,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
         await expect(
           summary.getByText(
-            '行きのみ 0 ／ 帰りのみ 0 ／ 往復 0 ／ 必要（区分未指定） 0 ／ 不要 1 ／ 未回答 0',
+            '行きのみ 0 ／ 帰りのみ 0 ／ 往復 0 ／ 必要（区分未指定） 0 ／ 不要 1',
             { exact: true },
           ),
         ).toBeVisible();
@@ -879,7 +879,7 @@ test('#65 keeps ride answers with no driver or allocation controls', async ({
     page
       .locator('#summary')
       .getByText(
-        '行きのみ 1 ／ 帰りのみ 0 ／ 往復 0 ／ 必要（区分未指定） 0 ／ 不要 0 ／ 未回答 0',
+        '行きのみ 1 ／ 帰りのみ 0 ／ 往復 0 ／ 必要（区分未指定） 0 ／ 不要 0',
       ),
   ).toBeVisible();
 });

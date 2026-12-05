@@ -121,7 +121,7 @@ it('TC-022 downloads all six CSVs and records only the target and selection in t
   expect(attendance).toEqual([
     '選手名,学年,出欠,乗合,弁当',
     '架空 選手一,3,出席,必要（区分未指定）,2',
-    '架空 選手二,4,欠席,未回答,不要',
+    '架空 選手二,4,欠席,—,不要',
   ]);
   expect(await csv(daily('carpool'), 'event-2026-12-09-carpool.csv')).toEqual([
     '選手名,学年,乗合',
@@ -185,7 +185,7 @@ it('exports defaults for disabled options while retaining stored answers and can
       daily('attendance', 'disabled'),
       'event-2026-11-29-attendance.csv',
     ),
-  ).toEqual(['選手名,学年,出欠,乗合,弁当', '架空 選手一,3,出席,未回答,不要']);
+  ).toEqual(['選手名,学年,出欠,乗合,弁当', '架空 選手一,3,出席,—,不要']);
   expect(
     await csv(daily('attendance', 'empty'), 'event-2026-11-29-attendance.csv'),
   ).toEqual(['選手名,学年,出欠,乗合,弁当']);
@@ -216,7 +216,7 @@ it('exports defaults for disabled options while retaining stored answers and can
   ).toEqual({ carpool: 'required', lunch_type: 2 });
 });
 
-it('reports partial attendance, ride directions, and lunch together', async () => {
+it('reports partial attendance, ride directions, the no-ride default, and lunch together', async () => {
   await db.batch([
     db.prepare(`INSERT INTO events(id,team_id,event_date,title,event_type,status,carpool_enabled,lunch_enabled)
       VALUES ('details','demo','2026-11-28','回答区分の集計','practice','scheduled',1,1)`),
@@ -224,7 +224,7 @@ it('reports partial attendance, ride directions, and lunch together', async () =
       VALUES ('demo','details','m1','present','late','required','outbound',2),
         ('demo','details','m2','present','early','required','return',0),
         ('demo','details','m3','present',NULL,'required','round_trip',0),
-        ('demo','details','m4','present',NULL,'required',NULL,0)`),
+        ('demo','details','m4','present',NULL,'unanswered',NULL,0)`),
   ]);
 
   const summary = await request('events/details/summary');
@@ -240,11 +240,11 @@ it('reports partial attendance, ride directions, and lunch together', async () =
       attendanceRate: 1,
       responseRate: 1,
       carpool: {
-        required: 4,
+        required: 3,
         outbound: 1,
         returnOnly: 1,
         roundTrip: 1,
-        notRequired: 0,
+        notRequired: 1,
         unanswered: 0,
       },
       lunch: { total: 1 },
@@ -260,7 +260,7 @@ it('reports partial attendance, ride directions, and lunch together', async () =
     '架空 選手一,3,遅刻,行きのみ,2',
     '架空 選手二,4,早退,帰りのみ,不要',
     '架空 選手三,5,出席,往復,不要',
-    '除外 選手,6,出席,必要（区分未指定）,不要',
+    '除外 選手,6,出席,不要,不要',
   ]);
   expect(
     await csv(daily('carpool', 'details'), 'event-2026-11-28-carpool.csv'),
@@ -269,7 +269,6 @@ it('reports partial attendance, ride directions, and lunch together', async () =
     '架空 選手一,3,行きのみ',
     '架空 選手二,4,帰りのみ',
     '架空 選手三,5,往復',
-    '除外 選手,6,必要（区分未指定）',
   ]);
   expect(
     await csv(

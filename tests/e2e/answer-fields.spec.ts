@@ -85,16 +85,11 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await expect(row.getByText('保存済み')).toBeVisible();
   await expect(attendanceInput).toHaveCSS('background-color', green);
   await assertRenderedContrast(attendanceInput, 'green attendance');
-  await expect(carpool).toHaveValue('unanswered');
-  const ridePlaceholder = carpool.locator('option:checked');
-  await expect(ridePlaceholder).toHaveText('');
-  await expect(ridePlaceholder).toBeDisabled();
+  await expect(carpool).toHaveValue('not_required');
   expect(
     await carpool.locator('option:not(:disabled)').allTextContents(),
   ).toEqual(['行きのみ', '帰りのみ', '往復', '不要']);
-  await expect(carpool).not.toHaveCSS('background-color', gray);
-  await carpool.selectOption('not_required');
-  await expect(row.getByText('保存済み')).toBeVisible();
+  await expect(carpool.locator('option')).toHaveCount(4);
   await expect(carpool).toHaveCSS('background-color', gray);
   await carpool.selectOption('round_trip');
   await expect(row.getByText('保存済み')).toBeVisible();
@@ -384,11 +379,23 @@ test('reads all attendance in a scrollable dialog without changing answers or fi
     .fill(savedRemarks);
   await rows.first().getByRole('button', { name: '備考を保存' }).click();
   await expect(rows.first().getByText('保存済み')).toBeVisible();
+  const withoutRide = rows.nth(1);
+  const changingAttendance = withoutRide.getByRole('combobox', {
+    name: /の出欠$/,
+  });
+  await changingAttendance.selectOption('late');
+  await expect(withoutRide.getByText('保存済み')).toBeVisible();
+  await expect(
+    withoutRide.getByRole('combobox', { name: /の乗合$/ }),
+  ).toHaveValue('not_required');
   for (const [index, value] of ['absent', 'late', 'early'].entries()) {
     const row = rows.nth(index + 1);
     await row.getByRole('combobox', { name: /の出欠$/ }).selectOption(value);
     await expect(row.getByText('保存済み')).toBeVisible();
   }
+  await expect(
+    page.getByRole('dialog', { name: '回答の変更を確認' }),
+  ).toHaveCount(0);
   const filter = page.getByRole('combobox', { name: '出欠で絞り込み' });
   await filter.focus();
   await filter.selectOption('unanswered');
@@ -437,7 +444,7 @@ test('reads all attendance in a scrollable dialog without changing answers or fi
     serverOrder.flatMap((name, index) => [
       name.replace(/（\d年）$/, ''),
       ['出席', '欠席', '遅刻', '早退'][index] ?? '',
-      index === 0 ? '帰りのみ' : index === 2 || index === 3 ? '' : '—',
+      index === 0 ? '帰りのみ' : index === 2 || index === 3 ? '不要' : '—',
       index === 0 ? savedRemarks : '',
     ]),
   );

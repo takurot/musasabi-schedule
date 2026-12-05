@@ -1,4 +1,4 @@
-import { isAttending } from '../../shared/answer-options';
+import { isAttending, rideWithDefault } from '../../shared/answer-options';
 import { answerLunchOrders } from '../../shared/schemas';
 import type { Participant } from '../../shared/schemas';
 export const initialFilters = {
@@ -43,7 +43,8 @@ export function visibleRows(
         ((f.attendance === 'all' || r.attendance === f.attendance) &&
           (!carpool ||
             f.carpool === 'all' ||
-            (isAttending(r.attendance) && r.carpool === f.carpool)) &&
+            (isAttending(r.attendance) &&
+              rideWithDefault(r.carpool) === f.carpool)) &&
           (!lunch || matchLunch(r, f.lunch)) &&
           (f.grade === 'all' || r.grade === Number(f.grade))),
     )
