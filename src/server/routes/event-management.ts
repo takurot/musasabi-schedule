@@ -10,7 +10,6 @@ import {
   occurrenceDates,
   shiftDeadline,
 } from '../../shared/recurrence';
-import { operatorName } from '../security/answer-policy';
 import { eventMenuSnapshot, saveEventLunchMenus } from './event-lunch-menus';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, digest, sessionBindings } from '../security/session';
@@ -32,9 +31,7 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
   const parsed = createEventInput.safeParse(
     await c.req.json().catch(() => null),
   );
-  const names = operatorName(c.req.header('X-Operator-Name'));
-  if (!parsed.success || names === undefined)
-    return failure(c, 'INVALID_REQUEST');
+  if (!parsed.success) return failure(c, 'INVALID_REQUEST');
   const { recurrence, ...event } = parsed.data;
   if (event.eventLunchMenus && !event.lunchEnabled)
     return failure(c, 'VALIDATION_ERROR');
@@ -77,7 +74,7 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
         recurrence,
         occurrences,
         target: target.data,
-        name: names ?? '（未設定）',
+        name: actor.loginName,
         receipt: pending,
         now: clock(),
       }),
@@ -110,7 +107,7 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
           auditId,
           team,
           actor.loginId,
-          names ?? '（未設定）',
+          actor.loginName,
           id,
           at,
           operationKey,
@@ -380,8 +377,7 @@ export const deleteEvent = (clock: () => number) => async (c: Ctx) => {
   const actor = c.get('principal');
   const id = c.req.param('id');
   const db = c.env.DB;
-  const names = operatorName(c.req.header('X-Operator-Name'));
-  if (names === undefined || !id) return failure(c, 'INVALID_REQUEST');
+  if (!id) return failure(c, 'INVALID_REQUEST');
   const now = clock(),
     at = new Date(now).toISOString(),
     receipt = crypto.randomUUID();
@@ -405,7 +401,7 @@ export const deleteEvent = (clock: () => number) => async (c: Ctx) => {
       .bind(
         receipt,
         actor.loginId,
-        names ?? '（未設定）',
+        actor.loginName,
         at,
         at,
         actor.teamId,
@@ -436,13 +432,23 @@ export async function eventEditData(c: Ctx) {
     id = c.req.param('id');
   const includeRecurrence = c.req.query('includeRecurrence') === '1';
   const recurrenceField = includeRecurrence
-    ? ', (SELECT r.id FROM event_recurrences r WHERE r.team_id=e.team_id AND r.id=e.recurrence_id) AS recurrenceId'
+    ? `, (SELECT r.id FROM event_recurrences r WHERE r.team_id=e.team_id AND r.id=e.recurrence_id) AS recurrenceId,
+       (SELECT json_group_array(json_array(event_date,response_deadline)) FROM (
+         SELECT event_date,response_deadline FROM events occurrence
+         WHERE occurrence.team_id=e.team_id AND occurrence.recurrence_id=e.recurrence_id
+         AND occurrence.deleted_at IS NULL AND occurrence.response_deadline IS NOT NULL
+         ORDER BY event_date,response_deadline LIMIT 100)) AS recurrenceDeadlines`
     : '';
   const row = await c.env.DB.prepare(
     `SELECT ${rowJSON} AS json, e.updated_at AS updatedAt${recurrenceField} FROM events e WHERE team_id=? AND id=? AND deleted_at IS NULL`,
   )
     .bind(actor.teamId, id)
-    .first<{ json: string; updatedAt: string; recurrenceId?: string | null }>();
+    .first<{
+      json: string;
+      updatedAt: string;
+      recurrenceId?: string | null;
+      recurrenceDeadlines?: string;
+    }>();
   if (!row) return failure(c, 'NOT_FOUND');
   if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   const {
@@ -464,6 +470,14 @@ export async function eventEditData(c: Ctx) {
   const editBaseline = await recurrenceEditBaseline(row.json, row.updatedAt);
   return success(
     c,
-    managedEventInput.parse({ ...input, recurrenceId, editBaseline }),
+    managedEventInput.parse({
+      ...input,
+      recurrenceId,
+      editBaseline,
+      ...(recurrenceId &&
+        row.recurrenceDeadlines && {
+          recurrenceDeadlines: JSON.parse(row.recurrenceDeadlines),
+        }),
+    }),
   );
 }

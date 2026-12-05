@@ -10,6 +10,12 @@ import { Heading, Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { DateInput } from '@astryxdesign/core/DateInput';
+import { TimeInput } from '@astryxdesign/core/TimeInput';
+import {
+  createISOTimeString,
+  type ISODateString,
+} from '@astryxdesign/core/utils';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import {
@@ -24,18 +30,15 @@ import {
   type recurrenceScope,
 } from '../../shared/event-input';
 import { validScheduleDate } from '../../shared/jst';
+import { dayDifference, previewDeadlines } from '../../shared/recurrence';
 import {
-  defaultLunchMenuNumbers,
-  lunchMenuUpdate,
-  type EventLunchMenuDraft,
-} from '../../shared/lunch-menu';
-import {
-  emptyLunchChoice,
   EventLunchEditor,
-  type LunchChoice,
+  lunchChoices,
+  prepareLunchChoices,
 } from '../components/EventLunchEditor';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
+import { ScheduleFormDialog } from '../components/ScheduleFormDialog';
 
 type Draft = z.infer<typeof eventInput>;
 type ManagedDraft = z.infer<typeof managedEventInput>;
@@ -70,32 +73,14 @@ const fields = {
   eventDate: '開催日（YYYY-MM-DD）',
   meetingTime: '集合時刻（HH:mm）',
   startTime: '開始時刻（HH:mm）',
-  endTime: '終了時刻（HH:mm）',
   location: '場所',
   mapUrl: '地図のURL',
   opponent: '対戦相手',
-  responseDeadline: '回答期限（日本時間）',
 } as const;
-const deadlineExample = '2026-12-04 18:00';
 function displayDeadline(utc: string | null | undefined) {
   if (!utc) return '';
   const jst = new Date(Date.parse(utc) + 9 * 60 * 60 * 1000);
   return jst.toISOString().slice(0, 16).replace('T', ' ');
-}
-
-function deadlineForSave(
-  input: string | null | undefined,
-  original: string | null | undefined,
-) {
-  const value = input?.trim();
-  if (!value) return null;
-  if (value === displayDeadline(original)) return original;
-  if (eventInput.shape.responseDeadline.safeParse(value).success) return value;
-  const match = /^(\d{4}-\d{2}-\d{2})[ T]([01]\d|2[0-3]):([0-5]\d)$/.exec(
-    value,
-  );
-  if (!match || !validScheduleDate(match[1])) return undefined;
-  return new Date(`${match[1]}T${match[2]}:${match[3]}:00+09:00`).toISOString();
 }
 
 const weekdayLabels = [
@@ -165,6 +150,26 @@ export function ManageEvent({ id }: { id?: string }) {
   );
 }
 
+export function ScheduleRegistration({
+  date,
+  onSaved,
+  dismiss,
+}: {
+  date?: string;
+  onSaved: (id: string) => void;
+  dismiss: (pendingDate?: string) => void;
+}) {
+  return (
+    <Editor
+      initialValue={date ? { ...initial, eventDate: date } : initial}
+      initialMenus={null}
+      onSaved={onSaved}
+      dismiss={dismiss}
+      cancelLabel="キャンセル"
+    />
+  );
+}
+
 function Editor({
   id,
   initialValue,
@@ -172,31 +177,21 @@ function Editor({
   onSaved,
   cancelUrl,
   cancelLabel,
+  dismiss,
 }: {
   id?: string;
   initialValue: ManagedDraft;
   initialMenus: EditorData['menus'];
   onSaved: (eventId: string) => void;
-  cancelUrl: string;
+  cancelUrl?: string;
   cancelLabel: string;
+  dismiss?: (pendingDate?: string) => void;
 }) {
-  const { recurrenceId, editBaseline, ...initialDraft } = initialValue;
-  const [draft, setDraft] = useState<Draft>({
-    ...initialDraft,
-    responseDeadline: displayDeadline(initialDraft.responseDeadline),
-  });
-  const [choices, setChoices] = useState<LunchChoice[]>(() =>
-    initialMenus?.menus.length
-      ? initialMenus.menus.map((menu) => ({
-          ...emptyLunchChoice(menu.menuNumber),
-          name: menu.name,
-          price: menu.priceYen?.toString() ?? '',
-          description: menu.description,
-          enabled: menu.enabled,
-          orderedQuantity: menu.orderedQuantity,
-        }))
-      : defaultLunchMenuNumbers.map(emptyLunchChoice),
-  );
+  const { recurrenceId, editBaseline, recurrenceDeadlines, ...initialDraft } =
+    initialValue;
+  const [draft, setDraft] = useState<Draft>(initialDraft);
+  const [initialChoices] = useState(() => lunchChoices(initialMenus?.menus));
+  const [choices, setChoices] = useState(initialChoices);
   const canEditLunch =
     !id || (initialMenus?.editAllowed === true && draft.status === 'scheduled');
   const [frequency, setFrequency] = useState<Frequency | 'none'>('none');
@@ -218,10 +213,26 @@ function Editor({
   >();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uncertainDate, setUncertainDate] = useState<string>();
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((old) => ({ ...old, [key]: value }));
+  const delta =
+    id && validScheduleDate(draft.eventDate)
+      ? dayDifference(draft.eventDate, initialDraft.eventDate)
+      : 0;
+  const initialDeadlines: [string, string][] = initialDraft.responseDeadline
+    ? [[initialDraft.eventDate, initialDraft.responseDeadline]]
+    : [];
+  const affectedDeadlines = bulkEdit
+    ? (recurrenceDeadlines ?? initialDeadlines).filter(
+        ([date]) => scope === 'all' || date >= initialDraft.eventDate,
+      )
+    : initialDeadlines;
+  const deadlinePreview = delta
+    ? previewDeadlines(affectedDeadlines, delta)
+    : undefined;
   const save = async (confirmation?: string, pricesConfirmed = false) => {
-    if (busy) return;
+    if (busy || uncertainDate) return;
     if (bulkEdit && !editBaseline) {
       setError('予定を再読み込みしてからまとめて編集してください。');
       return;
@@ -239,49 +250,18 @@ function Editor({
       }
       recurrence = parsed.data;
     }
-    const eventLunchMenus: EventLunchMenuDraft[] = [];
-    const priceChanges: string[] = [];
-    let menusChanged = !id || !initialDraft.lunchEnabled;
-    if (!bulkEdit && canEditLunch && lunchEnabled) {
-      for (const choice of choices) {
-        const price = choice.price.trim();
-        const parsed = lunchMenuUpdate.safeParse({
-          name: choice.name?.trim() || null,
-          priceYen:
-            price === '' ? null : /^\d+$/.test(price) ? Number(price) : NaN,
-          description: choice.description?.trim() || null,
-          enabled: choice.enabled,
-        });
-        if (!parsed.success) {
-          setError(
-            `弁当の番号${choice.menuNumber}の名称・価格・説明を確認してください。`,
-          );
-          return;
-        }
-        const before = initialMenus?.menus.find(
-          (menu) => menu.menuNumber === choice.menuNumber,
-        );
-        if (
-          !before ||
-          before.name !== parsed.data.name ||
-          before.description !== parsed.data.description ||
-          before.priceYen !== parsed.data.priceYen ||
-          before.enabled !== parsed.data.enabled
-        )
-          menusChanged = true;
-        if (before && before.priceYen !== parsed.data.priceYen)
-          priceChanges.push(`番号${before.menuNumber}`);
-        eventLunchMenus.push({ menuNumber: choice.menuNumber, ...parsed.data });
-      }
+    const prepared =
+      !bulkEdit && canEditLunch && lunchEnabled
+        ? prepareLunchChoices(choices, initialMenus?.menus)
+        : { menus: [], priceChanges: [], changed: false };
+    if (prepared.error !== undefined) {
+      setError(prepared.error);
+      return;
     }
-    const responseDeadline = deadlineForSave(
-      draft.responseDeadline,
-      initialDraft.responseDeadline,
-    );
-    if (responseDeadline === undefined) {
-      setError(
-        `回答期限は日本時間で入力してください（例 ${deadlineExample}）。`,
-      );
+    const { menus: eventLunchMenus, priceChanges } = prepared;
+    const menusChanged = prepared.changed || !id || !initialDraft.lunchEnabled;
+    if (deadlinePreview === null) {
+      setError('変更後の回答期限が入力可能な範囲を超えています。');
       return;
     }
     const values = filter
@@ -290,7 +270,6 @@ function Editor({
       .filter(Boolean);
     const validated = eventInput.safeParse({
       ...draft,
-      responseDeadline,
       lunchEnabled,
       targetType: bulkEdit ? initialDraft.targetType : draft.targetType,
       targetFilter: bulkEdit
@@ -313,7 +292,7 @@ function Editor({
             : '入力内容';
       setError(
         key === 'endTime' && issue.code === 'custom'
-          ? '終了時刻は開始時刻より後にしてください。'
+          ? `開始時刻は保存済みの終了時刻（${draft.endTime}）より前にしてください。`
           : key === 'mapUrl'
             ? '地図のURLは http:// または https:// で始まる400文字以内のURLを入力してください。'
             : `${label}を確認してください。`,
@@ -328,9 +307,17 @@ function Editor({
     setBusy(true);
     setError('');
     try {
+      const {
+        endTime: _end,
+        responseDeadline: _deadline,
+        ...input
+      } = validated.data;
+      void _end;
+      void _deadline;
       const result = await api.writeEvent(
         {
-          ...validated.data,
+          ...input,
+          ...(deadlinePreview && { deadlinePreview }),
           ...(recurrence && { recurrence }),
           ...(bulkEdit && { recurrenceScope: scope }),
           ...(editBaseline && { editBaseline }),
@@ -340,6 +327,8 @@ function Editor({
       );
       onSaved(result.id);
     } catch (cause) {
+      if (!id && !(cause instanceof Rejected))
+        setUncertainDate(draft.eventDate);
       if (cause instanceof Rejected && cause.code === 'VERSION_CONFLICT') {
         if (bulkEdit) {
           setError(
@@ -356,13 +345,15 @@ function Editor({
         setError(
           cause instanceof Rejected
             ? cause.message
-            : '保存結果を確認できません。予定を再取得してください。',
+            : id
+              ? '保存結果を確認できません。予定を再取得してください。'
+              : '保存結果を確認できません。この画面を閉じて予定一覧で登録状況を確認してください。',
         );
     } finally {
       setBusy(false);
     }
   };
-  return (
+  const content = (cancel?: () => void) => (
     <>
       <form
         onSubmit={(event) => {
@@ -370,7 +361,8 @@ function Editor({
           void save();
         }}
       >
-        <VStack gap={4}>
+        <fieldset disabled={busy} className="grid min-w-0 gap-4">
+          <legend className="sr-only">予定の入力項目</legend>
           {recurrenceId && (
             <RadioList
               label="編集範囲"
@@ -384,24 +376,50 @@ function Editor({
           )}
           {Object.entries(fields).map(([field, label]) => {
             const key = field as keyof typeof fields;
+            if (key === 'eventDate') {
+              return (
+                <DateInput
+                  key={key}
+                  label="開催日"
+                  value={
+                    validScheduleDate(draft.eventDate)
+                      ? (draft.eventDate as ISODateString)
+                      : undefined
+                  }
+                  onChange={(value) => update('eventDate', value ?? '')}
+                  presentation="native"
+                  isRequired
+                  size="lg"
+                />
+              );
+            }
+            if (key === 'meetingTime') {
+              return (
+                <TimeInput
+                  key={key}
+                  label="集合時刻"
+                  value={
+                    createISOTimeString(draft.meetingTime ?? '') ?? undefined
+                  }
+                  onChange={(value) =>
+                    update('meetingTime', value?.slice(0, 5) ?? null)
+                  }
+                  presentation="native"
+                  hourFormat="24h"
+                  hasClear
+                  size="lg"
+                />
+              );
+            }
             return (
               <TextInput
                 key={key}
                 label={label}
-                description={
-                  key === 'responseDeadline'
-                    ? `YYYY-MM-DD HH:mm（例 ${deadlineExample}）。未設定なら空欄のまま保存できます。`
-                    : undefined
-                }
                 value={draft[key] ?? ''}
                 onChange={(value) =>
-                  update(
-                    key,
-                    value ||
-                      (key === 'title' || key === 'eventDate' ? '' : null),
-                  )
+                  update(key, value || (key === 'title' ? '' : null))
                 }
-                isRequired={key === 'title' || key === 'eventDate'}
+                isRequired={key === 'title'}
                 size="lg"
               />
             );
@@ -541,6 +559,18 @@ function Editor({
               <option value="cancelled">中止</option>
             </select>
           </label>
+          {deadlinePreview && deadlinePreview.length > 0 && (
+            <section aria-label="変更後の回答期限">
+              <Text>変更後の回答期限（日本時間）</Text>
+              <ul>
+                {deadlinePreview.map(([date, deadline], index) => (
+                  <li key={`${date}-${index}`}>
+                    {date}の予定 · {displayDeadline(deadline)}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <HStack gap={2} wrap="wrap" align="center">
             <Button
               label="予定を保存"
@@ -548,10 +578,20 @@ function Editor({
               variant="primary"
               size="lg"
               isLoading={busy}
+              isDisabled={!!uncertainDate}
             />
-            <Button label={cancelLabel} href={cancelUrl} size="lg" />
+            {cancel ? (
+              <Button
+                label={cancelLabel}
+                onClick={cancel}
+                size="lg"
+                isDisabled={busy}
+              />
+            ) : (
+              <Button label={cancelLabel} href={cancelUrl} size="lg" />
+            )}
           </HStack>
-        </VStack>
+        </fieldset>
       </form>
       {id && (
         <Button
@@ -609,6 +649,25 @@ function Editor({
         }}
       />
     </>
+  );
+  return dismiss ? (
+    <ScheduleFormDialog
+      title="予定登録"
+      dismiss={() => dismiss(uncertainDate)}
+      busy={busy}
+      dirty={
+        JSON.stringify(draft) !== JSON.stringify(initialDraft) ||
+        JSON.stringify(choices) !== JSON.stringify(initialChoices) ||
+        frequency !== 'none' ||
+        weekdays.length > 0 ||
+        !!endDate ||
+        !!filter
+      }
+    >
+      {content}
+    </ScheduleFormDialog>
+  ) : (
+    content()
   );
 }
 

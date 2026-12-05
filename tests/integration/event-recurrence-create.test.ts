@@ -152,6 +152,11 @@ it('creates independent occurrences with roster and lunch snapshots, anchored de
     data: {
       ...baseline.data,
       recurrenceId,
+      recurrenceDeadlines: [
+        ['2026-12-05', '2026-12-04T12:00:00.000Z'],
+        ['2026-12-12', '2026-12-11T12:00:00.000Z'],
+        ['2026-12-19', '2026-12-18T12:00:00.000Z'],
+      ],
       editBaseline: expect.stringMatching(/^[a-f0-9]{64}$/),
     },
   });

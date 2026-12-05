@@ -1,7 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { assertRenderedContrast } from './contrast';
 import { e2eNow } from './clock';
-import { devices, expect, test, type Page } from '@playwright/test';
+import {
+  devices,
+  expect,
+  test,
+  type Page,
+  type Locator,
+} from '@playwright/test';
 
 async function login(
   page: Page,
@@ -16,14 +22,18 @@ async function login(
   await page.getByLabel('ログイン名').fill(`e2e-${role}`);
   await page.getByLabel(/^パスワード/).fill(password);
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'メニュー', exact: true }),
+  ).toBeVisible();
 }
 
-async function openAnswer(page: Page, name: string | RegExp) {
-  await page.getByRole('button', { name, exact: true }).click();
+async function openAnswer(scope: Page | Locator, field = '出欠') {
+  await scope
+    .getByRole('button', { name: new RegExp(`の${field}を編集`) })
+    .click();
 }
 
-test('TC-026 ignores legacy child filters and preserves the operator', async ({
+test('TC-026 ignores legacy child filters and the old operator setting', async ({
   page,
 }) => {
   const requested: string[] = [];
@@ -53,8 +63,9 @@ test('TC-026 ignores legacy child filters and preserves the operator', async ({
     .last();
   await expect(answers.getByRole('listitem')).toHaveCount(30);
   await expect(page.getByText('自分の子供', { exact: false })).toHaveCount(0);
-  await page.getByText('操作者名の設定', { exact: true }).click();
-  await expect(page.getByLabel('操作者名')).toHaveValue('旧操作者');
+  await expect(page.getByText('操作者名の設定', { exact: true })).toHaveCount(
+    0,
+  );
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '月間予定' })).toBeVisible();
   expect(
@@ -65,15 +76,10 @@ test('TC-026 ignores legacy child filters and preserves the operator', async ({
 for (const scheme of ['light', 'dark'] as const) {
   test(`SCR-011 ${scheme}: filter and page through team audit history`, async ({
     page,
-  }, info) => {
-    const operator = `履歴-${scheme}-${info.project.name}`;
+  }) => {
+    const operator = 'e2e-admin';
     await page.emulateMedia({ colorScheme: scheme });
     await login(page);
-    await page.goto('/events/demo-event-01');
-    await page.getByText('操作者名の設定', { exact: true }).click();
-    await page.getByLabel('操作者名').fill(operator);
-    await page.getByRole('button', { name: '操作者名を保存' }).click();
-    await expect(page.getByText('この端末に保存しました')).toBeVisible();
     await page.goto('/admin/settings');
     await page.getByRole('button', { name: '表示名設定を保存' }).click();
     await expect(page.getByText('表示名設定を保存しました')).toBeVisible();
@@ -85,7 +91,7 @@ for (const scheme of ['light', 'dark'] as const) {
       const response = await page.request.patch('/api/admin/settings', {
         headers: {
           Origin: new URL(page.url()).origin,
-          'X-Operator-Name': encodeURIComponent(operator),
+          'X-Operator-Name': '%0A',
         },
         data: { memberNameDisplay: currentChoice },
       });
@@ -124,10 +130,20 @@ for (const scheme of ['light', 'dark'] as const) {
       page.getByText(operator, { exact: true }).first(),
       'audit result',
     );
+    const historyRows = page.getByRole('region', { name: '操作履歴一覧' });
+    await historyRows.focus();
+    await historyRows.press('End');
+    await expect
+      .poll(() => historyRows.evaluate((region) => region.scrollTop))
+      .toBeGreaterThan(0);
     await next.press('Enter');
     await expect(page.getByText('2ページ', { exact: true })).toBeVisible();
-    await expect(page.getByText(operator, { exact: true })).toHaveCount(1);
-    await expect(next).toBeDisabled();
+    await expect(
+      historyRows.getByText(operator, { exact: true }).first(),
+    ).toBeVisible();
+    await expect
+      .poll(() => historyRows.evaluate((region) => region.scrollTop))
+      .toBe(0);
     await previous.press('Enter');
     await expect(page.getByText(operator, { exact: true })).toHaveCount(25);
     await operatorInput.fill('一致なし');
@@ -143,7 +159,8 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(
       page.getByText(operator, { exact: true }).first(),
     ).toBeVisible();
-    await page.getByRole('button', { name: 'ログアウト' }).click();
+    await page.getByRole('button', { name: 'メニュー', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'ログアウト' }).click();
     const auditGets: string[] = [];
     page.on('request', (r) => {
       if (new URL(r.url()).pathname === '/api/admin/audit-logs')
@@ -177,28 +194,76 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await login(page);
     await page.goto('/admin/members');
-    await page.getByRole('button', { name: '選手を登録', exact: true }).click();
-    await page.getByRole('textbox', { name: /^姓(?:\s|$)/ }).fill('架空');
-    await page.getByRole('textbox', { name: /^名(?:\s|$)/ }).fill(firstName);
-    await page.getByLabel('学年', { exact: true }).fill('3');
-    await page.getByRole('button', { name: '選手情報を保存' }).click();
-    await expect(
-      page.getByRole('button', { name: `${player}を編集`, exact: true }),
-    ).toBeVisible();
+    const register = page.getByRole('button', {
+      name: '選手を登録',
+      exact: true,
+    });
+    await register.click();
+    const memberForm = page.getByRole('dialog', {
+      name: '選手登録',
+      exact: true,
+    });
+    await memberForm.getByRole('textbox', { name: /^姓(?:\s|$)/ }).fill('架空');
+    await memberForm
+      .getByRole('textbox', { name: /^名(?:\s|$)/ })
+      .fill(firstName);
+    await memberForm.getByLabel('学年', { exact: true }).fill('3');
+    await memberForm.getByRole('button', { name: '選手情報を保存' }).click();
+    await expect(memberForm).toHaveCount(0);
+    await expect(register).toBeFocused();
+    const search = page.getByRole('textbox', { name: '選手名で検索' });
+    await search.fill(firstName);
+    const editMember = page.getByRole('button', {
+      name: `${player}を編集`,
+      exact: true,
+    });
+    await editMember.click();
+    const memberEdit = page.getByRole('dialog', {
+      name: '選手編集',
+      exact: true,
+    });
+    const firstNameField = memberEdit.getByRole('textbox', {
+      name: /^名(?:\s|$)/,
+    });
+    await firstNameField.fill('架空の未保存の名');
+    const addFuture = memberEdit.getByRole('button', {
+      name: '今後の予定に追加',
+    });
+    await addFuture.click();
+    const confirmFuture = page.getByRole('alertdialog', {
+      name: '今後の予定に追加しますか？',
+    });
+    const cancelFuture = confirmFuture.getByRole('button', {
+      name: '取り消す',
+      exact: true,
+    });
+    await expect(cancelFuture).toBeFocused();
+    await cancelFuture.click();
+    await expect(confirmFuture).toHaveCount(0);
+    await expect(firstNameField).toHaveValue('架空の未保存の名');
+    await page.keyboard.press('Escape');
+    const confirmDiscard = page.getByRole('alertdialog', {
+      name: '変更を破棄しますか？',
+    });
+    await confirmDiscard.getByRole('button', { name: '編集を続ける' }).click();
+    await expect(firstNameField).toHaveValue('架空の未保存の名');
+    await memberEdit.getByRole('button', { name: '編集を取り消す' }).click();
+    await confirmDiscard
+      .getByRole('button', { name: '変更を破棄する' })
+      .click();
+    await expect(memberEdit).toHaveCount(0);
+    await expect(editMember).toBeFocused();
+    await expect(search).toHaveValue(firstName);
 
     await page.goto('/admin/events/new');
     await page.getByLabel('予定名').fill(title);
     await page
       .getByLabel('開催日')
       .fill(new Date(now + 7 * day).toISOString().slice(0, 10));
-    await page.getByLabel('回答期限').fill('2026-12-04 00:30');
+    await page.getByLabel('集合時刻', { exact: true }).fill('08:30');
     await page.getByLabel('開始時刻').fill('09:00');
-    await page.getByLabel('終了時刻').fill('09:00');
-    await page.getByRole('button', { name: '予定を保存' }).click();
-    await expect(
-      page.getByText('終了時刻は開始時刻より後にしてください。'),
-    ).toBeVisible();
-    await page.getByLabel('終了時刻').fill('11:00');
+    await expect(page.getByLabel('回答期限')).toHaveCount(0);
+    await expect(page.getByLabel('終了時刻')).toHaveCount(0);
     await page.getByRole('checkbox', { name: '乗合を有効にする' }).check();
     await page.getByRole('checkbox', { name: '弁当を有効にする' }).check();
     await page
@@ -212,9 +277,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
     expect(eventPath).toMatch(/^\/events\/[^/]+$/);
     const savedEvent = await page.request.get(`/api${eventPath}`);
     expect(savedEvent.ok()).toBe(true);
-    expect((await savedEvent.json()).data.responseDeadline).toBe(
-      '2026-12-03T15:30:00.000Z',
-    );
+    expect((await savedEvent.json()).data).toMatchObject({
+      responseDeadline: null,
+      endTime: null,
+      meetingTime: '08:30',
+    });
 
     const context = await browser.newContext({
       ...devices[
@@ -239,15 +306,19 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(rows).toHaveCount(1);
       const row = rows.filter({ hasText: player });
       await expect(row).toHaveCount(1);
-      await openAnswer(general, `${player}の回答を編集`);
       const values = [
-        ['出欠', 'present'],
-        ['乗合', 'required'],
-        ['弁当', '2'],
+        ['出欠', '出欠', 'present'],
+        ['乗合', '乗合', 'required'],
+        ['弁当', '2番の個数', '1'],
       ] as const;
-      for (const [label, value] of values) {
-        await test.step(`${label}を保存`, async () => {
-          const input = row.getByRole('combobox', { name: label, exact: true });
+      for (const [field, name, value] of values) {
+        await test.step(`${field}を保存`, async () => {
+          await openAnswer(row, field);
+          if (field === '弁当')
+            await row
+              .getByRole('combobox', { name: '弁当の種類を追加' })
+              .selectOption('2');
+          const input = row.getByRole('combobox', { name, exact: true });
           await expect(input).toBeEnabled();
           const [saved] = await Promise.all([
             general.waitForResponse(
@@ -268,10 +339,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
       }
       await general.reload();
       await expect(rows).toHaveCount(1);
-      await openAnswer(general, `${player}の回答を編集`);
-      for (const [label, value] of values) {
+      for (const [field, name, value] of values) {
+        await openAnswer(row, field);
         await expect(
-          row.getByRole('combobox', { name: label, exact: true }),
+          row.getByRole('combobox', { name, exact: true }),
         ).toHaveValue(value);
       }
 
@@ -365,9 +436,27 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await test.step('TC-019: 管理者が期限を変更し、一般は閲覧・管理者は訂正できる', async () => {
         const expired = new Date(now - day);
         expired.setUTCHours(3, 4, 0, 0);
-        await page.getByRole('link', { name: '予定を編集' }).click();
-        await page.getByLabel('回答期限').fill(expired.toISOString());
-        await page.getByRole('button', { name: '予定を保存' }).click();
+        const legacyDeadline = await page.request.patch(`/api${eventPath}`, {
+          headers: { Origin: new URL(page.url()).origin },
+          data: {
+            title,
+            eventType: 'practice',
+            eventDate: new Date(now + 7 * day).toISOString().slice(0, 10),
+            meetingTime: '08:30',
+            startTime: '09:00',
+            responseDeadline: expired.toISOString(),
+            targetType: 'members',
+            targetFilter: [
+              (
+                await (
+                  await page.request.get(`/api${eventPath}/participants`)
+                ).json()
+              ).data.participants[0].memberId,
+            ],
+          },
+        });
+        expect(legacyDeadline.ok()).toBeTruthy();
+        await page.reload();
         await expect(heading).toBeVisible();
         await expect(page.getByText(/^回答期限:.*12:04 JST$/)).toBeVisible();
 
@@ -375,12 +464,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await general.reload();
         await expect(general.getByText(/^回答期限:.*12:04 JST$/)).toBeVisible();
         await expect(
-          row.getByRole('button', { name: /の回答を編集$/ }),
+          row.getByRole('button', { name: /の出欠を編集/ }),
         ).toHaveCount(0);
         await expect(row).toContainText('出席');
 
         await page.bringToFront();
-        await openAnswer(page, `${player}の回答を編集`);
+        await openAnswer(page, '乗合');
         const correction = page.getByRole('combobox', {
           name: '乗合',
           exact: true,
@@ -421,7 +510,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await general.reload();
         await expect(row).toContainText('不要');
         await expect(
-          row.getByRole('button', { name: /の回答を編集$/ }),
+          row.getByRole('button', { name: /の出欠を編集/ }),
         ).toHaveCount(0);
       });
 
@@ -458,13 +547,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const fixtureName = `${colorScheme}-${info.project.name}`;
     await login(page);
     await page.goto('/events/demo-event-01');
-    const operator = page.getByText('操作者名の設定', { exact: true });
-    await assertRenderedContrast(operator, 'operator preference');
-    await operator.click();
-    await page.getByLabel('操作者名').fill('佐藤父');
-    await page.getByRole('button', { name: '操作者名を保存' }).click();
-    await expect(page.getByText('この端末に保存しました')).toBeVisible();
-    await page.goto('/events/demo-event-01');
     await expect(
       page.getByRole('listitem').filter({ hasText: '架空 選手10' }),
     ).toHaveCount(1);
@@ -484,8 +566,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const selected = page
       .getByRole('listitem')
       .filter({ hasText: '架空 選手10' });
-    await openAnswer(page, '架空 選手10の回答を編集');
-    await selected.getByLabel('出欠').selectOption('present');
+    await openAnswer(selected);
+    await selected
+      .getByRole('combobox', { name: '出欠', exact: true })
+      .selectOption('present');
     await expect(selected.getByText('保存済み')).toBeVisible();
     const editor = page.getByRole('link', { name: '予定を編集' });
     if (info.project.name === 'desktop') {
@@ -530,7 +614,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     ).toBeVisible();
     await page.goto('/admin/settings');
     await expect(page.getByRole('list', { name: '操作履歴' })).toContainText(
-      '佐藤父',
+      'e2e-admin',
     );
     expect(
       await page.evaluate(
@@ -691,7 +775,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
     );
     expect(answer.ok()).toBe(true);
 
-    await page.getByRole('link', { name: '月間集計', exact: true }).click();
+    await page.getByRole('button', { name: 'メニュー', exact: true }).click();
+    await page.getByRole('menuitem', { name: '月間集計', exact: true }).click();
     await expect(page).toHaveURL(/\/reports$/);
     await expect(page.getByRole('heading', { name: '月間集計' })).toBeVisible();
     const playerRow = page.getByRole('row').filter({
@@ -752,10 +837,11 @@ test('#65 keeps ride answers with no driver or allocation controls', async ({
     data: { id },
   } = (await created.json()) as { data: { id: string } };
   await page.goto(`/events/${id}`);
-  await openAnswer(page, /の回答を編集$/);
+  await openAnswer(page);
   await page
     .getByRole('combobox', { name: '出欠', exact: true })
     .selectOption('present');
+  await openAnswer(page, '乗合');
   await page
     .getByRole('combobox', { name: '乗合', exact: true })
     .selectOption('required');
@@ -820,7 +906,8 @@ test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administr
     'CSVをダウンロードできませんでした',
   );
   await page.unrouteAll();
-  await page.getByRole('button', { name: 'ログアウト' }).click();
+  await page.getByRole('button', { name: 'メニュー', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'ログアウト' }).click();
   await login(page, 'general');
   await page.goto(eventUrl);
   await expect(page.getByRole('heading', { name: '日付別集計' })).toBeVisible();
@@ -965,24 +1052,23 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
   } = (await created.json()) as { data: { id: string } };
   const path = `/events/${id}`;
   await page.goto(path);
-  await openAnswer(page, /の回答を編集$/);
-  const choices = page.getByRole('combobox', { name: '弁当', exact: true });
-  const row = choices.locator('xpath=ancestor::li[1]');
-  await row
-    .getByRole('combobox', { name: '出欠', exact: true })
-    .selectOption('present');
+  await openAnswer(page);
+  const attendance = page.getByRole('combobox', { name: '出欠', exact: true });
+  await attendance.selectOption('present');
+  const participant = page
+    .getByRole('heading', { name: /^架空 選手01/ })
+    .locator('xpath=ancestor::li[1]');
+  await openAnswer(participant, '弁当');
+  const choices = participant.getByRole('combobox', {
+    name: '弁当の種類を追加',
+  });
   await expect(choices).toBeEnabled();
   await choices.selectOption('5');
-  await expect(
-    row.getByRole('status').filter({ hasText: /^保存済み$/ }),
-  ).toBeVisible();
-  const quantity = row.getByRole('combobox', {
-    name: '弁当の個数',
-    exact: true,
-  });
+  const quantity = participant.getByRole('combobox', { name: '5番の個数' });
+  await expect(quantity).toHaveValue('0');
   await quantity.selectOption('3');
   await expect(
-    row.getByRole('status').filter({ hasText: /^保存済み$/ }),
+    participant.getByRole('status').filter({ hasText: /^保存済み$/ }),
   ).toBeVisible();
   const summary = page.locator('#summary');
   await expect(
@@ -1009,12 +1095,11 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
       oldImage.evaluate((image: HTMLImageElement) => image.naturalWidth),
     )
     .toBe(1);
-  await openAnswer(page, /の回答を編集$/);
-  await expect(choices).toHaveValue('5');
+  await openAnswer(participant, '弁当');
   await expect(quantity).toHaveValue('3');
 });
 
-test('NTF-001 shows team notices and team-wide attendance counts', async ({
+test('NTF-001 retains the notification API without requesting it from schedules', async ({
   page,
 }, info) => {
   await page.clock.setFixedTime(new Date(e2eNow));
@@ -1050,8 +1135,15 @@ test('NTF-001 shows team notices and team-wide attendance counts', async ({
     },
   );
   expect(ride.status()).toBe(200);
+  const notificationRequests: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/notifications')
+      notificationRequests.push(request.url());
+  });
   await page.goto('/');
-  const notices = page.getByRole('region', { name: 'チームの通知' });
+  await expect(page.getByRole('region', { name: 'チームの通知' })).toHaveCount(
+    0,
+  );
   const feed = await page.request.get('/api/notifications');
   expect(feed.status()).toBe(200);
   const { data } = (await feed.json()) as {
@@ -1064,14 +1156,6 @@ test('NTF-001 shows team notices and team-wide attendance counts', async ({
   const entry =
     registrations.find(({ eventId }) => eventId === openId) ?? registrations[0];
   expect(entry).toBeDefined();
-  const path = `/events/${entry.eventId}`;
-  const recorded = notices
-    .getByRole('link', {
-      name: `＋ 予定を登録しました · ${entry.title}`,
-    })
-    .and(notices.locator(`a[href="${path}"]`));
-  await expect(recorded).toHaveAttribute('href', path);
-  await assertRenderedContrast(recorded, 'team notification');
   const card = (id: string, title: string) =>
     page
       .getByRole('list', { name: '予定一覧' })
@@ -1087,12 +1171,17 @@ test('NTF-001 shows team notices and team-wide attendance counts', async ({
       .getByRole('list', { name: '月間カレンダー' })
       .getByRole('link', { name: /^4日 \d+件$/ }),
   ).toBeVisible();
-  await recorded.focus();
-  await expect(recorded).toBeFocused();
-  await recorded.press('Enter');
+  await page.getByRole('button', { name: '一覧', exact: true }).click();
+  const openLink = card(openId, openTitle).getByRole('link');
+  await expect(openLink).toHaveAttribute('href', `/events/${openId}`);
+  await assertRenderedContrast(openLink, 'schedule link');
+  await openLink.focus();
+  await expect(openLink).toBeFocused();
+  await openLink.press('Enter');
   await expect(
-    page.getByRole('heading', { name: entry.title, exact: true }),
+    page.getByRole('heading', { name: openTitle, exact: true }),
   ).toBeVisible();
+  expect(notificationRequests).toEqual([]);
 });
 
 test('PWA registers on the real Worker and stores only immutable static assets', async ({
@@ -1200,7 +1289,7 @@ test('PWA registers on the real Worker and stores only immutable static assets',
   const member = page
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: /^架空 選手20/ }) });
-  await member.getByRole('button', { name: /の回答を編集$/ }).click();
+  await openAnswer(member);
   const attendance = member.getByRole('combobox', { name: '出欠' });
   await expect(attendance).toBeEnabled();
   const answerVersion = async () => {
@@ -1225,10 +1314,15 @@ test('PWA registers on the real Worker and stores only immutable static assets',
       page.getByText('⦸ オフラインです。変更できません。'),
     ).toBeVisible();
     await expect(attendance).toBeDisabled();
-    for (const name of ['乗合', '弁当'])
+    for (const name of ['乗合', '弁当']) {
+      const trigger = member.getByRole('button', {
+        name: new RegExp(`の${name}を編集`),
+      });
+      if (await trigger.count()) await expect(trigger).toBeDisabled();
       await expect(
         member.getByRole('combobox', { name, exact: true }),
-      ).toBeDisabled();
+      ).toHaveCount(0);
+    }
     expect(
       await page.evaluate(() =>
         fetch('/api/me').then(

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
   Layout,
@@ -11,6 +11,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { memberRecord, type MemberInput } from '../../shared/member-input';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
@@ -40,17 +41,46 @@ export function ManageMembers() {
   const list = useResource('members', api.members);
   const [member, setMember] = useState<Member | 'new'>();
   const [query, setQuery] = useState('');
-  const [bulk, setBulk] = useState<{
-    path: string;
-    confirmation: string;
-    count: number;
-    changes?: { memberId: string; from: number; to: number }[];
-  }>();
+  const [recovering, setRecovering] = useState(false);
+  const awaitingRecovery = recovering && !list.data;
+  const [previousMembers, setPreviousMembers] = useState<Member[]>([]);
+  const search = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLElement>(null);
+  const savedOpener = useRef<HTMLElement>(null);
+  const [bulk, setBulk] =
+    useState<Awaited<ReturnType<typeof api.previewBulk>>>();
   const [message, setMessage] = useState('');
-  const reviewBulk = async (path: string) => {
+  const gradePath = '/members/advance-grades';
+  const refresh = () => {
+    if (list.data) setPreviousMembers(list.data.members);
+    list.retry();
+  };
+  useEffect(() => {
+    if (list.data) setRecovering(false);
+    if (
+      awaitingRecovery ||
+      (!list.data && !list.failed) ||
+      !savedOpener.current
+    )
+      return;
+    if (document.activeElement === document.body) {
+      const target = savedOpener.current.isConnected
+        ? savedOpener.current
+        : search.current;
+      target?.focus({ preventScroll: true });
+    }
+    savedOpener.current = null;
+  }, [awaitingRecovery, list.data, list.failed]);
+  const openEditor = (next: Member | 'new', trigger: HTMLElement) => {
+    if (awaitingRecovery) return;
+    trigger.focus({ preventScroll: true });
+    opener.current = trigger;
+    setMember(next);
+  };
+  const reviewGrades = async () => {
     try {
       setMessage('');
-      setBulk({ path, ...(await api.previewBulk(path)) });
+      setBulk(await api.previewBulk(gradePath));
     } catch (cause) {
       setMessage(describe(cause));
     }
@@ -65,19 +95,30 @@ export function ManageMembers() {
               <Button
                 label="選手を登録"
                 variant="primary"
-                onClick={() => setMember('new')}
+                isDisabled={awaitingRecovery}
+                onClick={(event) => openEditor('new', event.currentTarget)}
               />
-              <Button
-                label="学年一括更新"
-                clickAction={() => reviewBulk('/members/advance-grades')}
-              />
+              <Button label="学年一括更新" clickAction={reviewGrades} />
             </HStack>
-            <TextInput label="選手名で検索" value={query} onChange={setQuery} />
+            <TextInput
+              ref={search}
+              label="選手名で検索"
+              value={query}
+              onChange={setQuery}
+            />
             {list.failed && (
-              <output role="alert">一覧を取得できませんでした</output>
+              <VStack gap={2}>
+                <output role="alert">一覧を取得できませんでした</output>
+                {awaitingRecovery && (
+                  <Button label="選手一覧を再取得" onClick={refresh} />
+                )}
+              </VStack>
+            )}
+            {awaitingRecovery && !list.failed && (
+              <output role="status">選手一覧を再取得しています…</output>
             )}
             <ul aria-label="選手一覧" className="grid gap-2">
-              {list.data?.members
+              {(list.failed ? [] : (list.data?.members ?? previousMembers))
                 .filter((row) =>
                   `${row.lastName} ${row.firstName} ${row.furigana ?? ''}`.includes(
                     query,
@@ -93,7 +134,10 @@ export function ManageMembers() {
                       <Button
                         label={`${row.lastName} ${row.firstName}を編集`}
                         size="sm"
-                        onClick={() => setMember(row)}
+                        isDisabled={awaitingRecovery}
+                        onClick={(event) =>
+                          openEditor(row, event.currentTarget)
+                        }
                       />
                     </HStack>
                   </li>
@@ -104,39 +148,33 @@ export function ManageMembers() {
             <MemberEditor
               key={member === 'new' ? 'new' : member.id}
               member={member}
-              finish={() => {
-                list.retry();
+              finish={(uncertain = false) => {
+                setRecovering(uncertain);
+                savedOpener.current = opener.current;
+                refresh();
                 setMember(undefined);
               }}
               cancel={() => setMember(undefined)}
-              onFuture={reviewBulk}
+              refresh={refresh}
             />
           )}
-          <ImportMembers refresh={list.retry} />
+          <ImportMembers refresh={refresh} />
           {message && <output aria-live="polite">{message}</output>}
           <AlertDialog
             isOpen={!!bulk}
             onOpenChange={(open) => {
               if (!open) setBulk(undefined);
             }}
-            title={
-              bulk?.changes
-                ? '学年を更新しますか？'
-                : '今後の予定に追加しますか？'
-            }
-            description={
-              bulk?.changes
-                ? `${bulk.count}件。${[1, 2, 3, 4, 5].map((grade) => `${grade}→${grade + 1}年: ${bulk.changes?.filter((change) => change.from === grade).length}件`).join('、')}。6年生は変更しません。`
-                : `対象条件に合う未登録の予定 ${bulk?.count ?? 0} 件に追加します。`
-            }
+            title="学年を更新しますか？"
+            description={`${bulk?.count ?? 0}件。${[1, 2, 3, 4, 5].map((grade) => `${grade}→${grade + 1}年: ${bulk?.changes?.filter((change) => change.from === grade).length ?? 0}件`).join('、')}。6年生は変更しません。`}
             actionLabel="確定する"
             cancelLabel="取り消す"
             onAction={async () => {
               if (!bulk) return;
               try {
-                const result = await api.runBulk(bulk.path, bulk.confirmation);
+                const result = await api.runBulk(gradePath, bulk.confirmation);
                 setMessage(`${result.count}件を更新しました`);
-                list.retry();
+                refresh();
               } catch (cause) {
                 setMessage(describe(cause));
               } finally {
@@ -154,21 +192,57 @@ function MemberEditor({
   member,
   finish,
   cancel,
-  onFuture,
+  refresh,
 }: {
   member: Member | 'new';
-  finish: () => void;
+  finish: (uncertain?: boolean) => void;
   cancel: () => void;
-  onFuture: (path: string) => Promise<void>;
+  refresh: () => void;
 }) {
-  const [form, setForm] = useState<MemberInput>(() => {
+  const [saved] = useState<MemberInput>(() => {
     if (member === 'new') return initial;
     const { id: _id, ...rest } = member;
     void _id;
     return rest;
   });
+  const [form, setForm] = useState(saved);
   const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [discard, setDiscard] = useState(false);
+  const [future, setFuture] =
+    useState<Awaited<ReturnType<typeof api.previewBulk>>>();
+  const pending = useRef(false);
+  const futurePath =
+    member === 'new'
+      ? undefined
+      : `/members/${encodeURIComponent(member.id)}/future-events`;
+  const close = (open: boolean) => {
+    if (open || pending.current || future || discard) return;
+    if (uncertain) {
+      finish(true);
+      return;
+    }
+    const changed = (Object.keys(form) as (keyof MemberInput)[]).some(
+      (key) => (form[key] ?? null) !== (saved[key] ?? null),
+    );
+    if (changed) setDiscard(true);
+    else cancel();
+  };
+  const previewFuture = async () => {
+    if (!futurePath || pending.current || uncertain) return;
+    pending.current = true;
+    setError('');
+    setMessage('');
+    try {
+      setFuture(await api.previewBulk(futurePath));
+    } catch (cause) {
+      setError(describe(cause));
+    } finally {
+      pending.current = false;
+    }
+  };
   const set = <K extends keyof MemberInput>(key: K, value: MemberInput[K]) =>
     setForm((old) => ({ ...old, [key]: value }));
   const fields = {
@@ -185,15 +259,17 @@ function MemberEditor({
     displayOrder: '表示順',
   } as const;
   return (
-    <section>
+    <Dialog isOpen purpose="form" onOpenChange={close}>
       <VStack gap={4}>
-        <Heading level={2}>
-          {member === 'new' ? '選手登録' : '選手編集'}
-        </Heading>
+        <DialogHeader
+          title={member === 'new' ? '選手登録' : '選手編集'}
+          onOpenChange={close}
+        />
         <form
           onSubmit={async (event) => {
             event.preventDefault();
-            if (busy) return;
+            if (pending.current || future || discard || uncertain) return;
+            pending.current = true;
             setBusy(true);
             setError('');
             try {
@@ -203,8 +279,16 @@ function MemberEditor({
               );
               finish();
             } catch (cause) {
-              setError(describe(cause));
+              if (cause instanceof Rejected) {
+                setError(cause.message);
+              } else {
+                setUncertain(true);
+                setError(
+                  '保存結果を確認できませんでした。一覧を再取得して、反映されているか確認してください。',
+                );
+              }
             } finally {
+              pending.current = false;
               setBusy(false);
             }
           }}
@@ -226,6 +310,7 @@ function MemberEditor({
                           : null),
                     )
                   }
+                  isDisabled={busy || uncertain}
                   isRequired={field === 'lastName' || field === 'firstName'}
                 />
               );
@@ -236,6 +321,7 @@ function MemberEditor({
                 <TextInput
                   key={key}
                   label={label}
+                  isDisabled={busy || uncertain}
                   inputMode="numeric"
                   value={String(form[field] ?? '')}
                   onChange={(value) => {
@@ -253,6 +339,7 @@ function MemberEditor({
               <select
                 className="min-h-tap"
                 value={form.status}
+                disabled={busy || uncertain}
                 onChange={(event) =>
                   set('status', event.target.value as MemberInput['status'])
                 }
@@ -270,24 +357,62 @@ function MemberEditor({
                 type="submit"
                 variant="primary"
                 isLoading={busy}
+                isDisabled={uncertain}
               />
-              <Button label="編集を取り消す" onClick={cancel} />
+              <Button
+                label={uncertain ? '一覧を再取得して閉じる' : '編集を取り消す'}
+                onClick={() => close(false)}
+              />
             </HStack>
             {error && <output role="alert">{error}</output>}
           </VStack>
         </form>
-        {member !== 'new' && (
+        {futurePath && (
           <Button
             label="今後の予定に追加"
-            clickAction={() =>
-              onFuture(
-                `/members/${encodeURIComponent(member.id)}/future-events`,
-              )
-            }
+            isDisabled={busy || uncertain}
+            clickAction={previewFuture}
           />
         )}
+        {message && <output aria-live="polite">{message}</output>}
+        <AlertDialog
+          isOpen={discard}
+          onOpenChange={setDiscard}
+          title="変更を破棄しますか？"
+          description="保存していない選手情報の変更を破棄します。"
+          actionLabel="変更を破棄する"
+          cancelLabel="編集を続ける"
+          onAction={cancel}
+        />
+        <AlertDialog
+          isOpen={!!future}
+          onOpenChange={(open) => {
+            if (!open && !pending.current) setFuture(undefined);
+          }}
+          title="今後の予定に追加しますか？"
+          description={`対象条件に合う未登録の予定 ${future?.count ?? 0} 件に追加します。`}
+          actionLabel="確定する"
+          cancelLabel="取り消す"
+          isActionLoading={busy}
+          onAction={async () => {
+            if (!future || !futurePath || pending.current) return;
+            pending.current = true;
+            setBusy(true);
+            try {
+              const result = await api.runBulk(futurePath, future.confirmation);
+              setMessage(`${result.count}件を更新しました`);
+              refresh();
+            } catch (cause) {
+              setError(describe(cause));
+            } finally {
+              pending.current = false;
+              setBusy(false);
+              setFuture(undefined);
+            }
+          }}
+        />
       </VStack>
-    </section>
+    </Dialog>
   );
 }
 

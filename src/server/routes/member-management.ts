@@ -5,10 +5,10 @@ import {
   memberPatch,
   type MemberInput,
 } from '../../shared/member-input';
-import { operatorName } from '../security/answer-policy';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
 import { parseMembersCsv } from './member-csv';
+import { compareMemberDisplay } from '../../shared/member-order';
 
 const columns = `id,last_name AS lastName,first_name AS firstName,grade,furigana,group_name AS groupName,status,jersey_number AS jerseyNumber,joined_at AS joinedAt,left_at AS leftAt,display_order AS displayOrder`;
 const names = `id,team_id,last_name,first_name,grade,furigana,group_name,status,jersey_number,joined_at,left_at,display_order`;
@@ -34,11 +34,11 @@ export async function listMembers(c: Ctx) {
   const actor = c.get('principal');
   if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   const response = await c.env.DB.prepare(
-    `SELECT ${columns} FROM members WHERE team_id=? ORDER BY display_order IS NULL,display_order,grade,last_name,first_name,id LIMIT 500`,
+    `SELECT ${columns} FROM members WHERE team_id=? ORDER BY CASE WHEN display_order>0 THEN display_order ELSE 10000 END,grade,furigana IS NULL,furigana,id LIMIT 500`,
   )
     .bind(actor.teamId)
-    .all();
-  return success(c, { members: response.results });
+    .all<MemberInput & { id: string }>();
+  return success(c, { members: response.results.sort(compareMemberDisplay) });
 }
 
 export const manageMembers =
@@ -57,8 +57,6 @@ export const manageMembers =
         : null;
     if (mode === 'edit' && !original) return failure(c, 'NOT_FOUND');
     if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
-    const name = operatorName(c.req.header('X-Operator-Name'));
-    if (name === undefined) return failure(c, 'INVALID_REQUEST');
     const body: unknown = await c.req.json().catch(() => null);
     let values: MemberInput[];
     if (mode === 'import') {
@@ -110,7 +108,7 @@ export const manageMembers =
           auditId,
           team,
           actor.loginId,
-          name ?? '（未設定）',
+          actor.loginName,
           mode === 'edit' ? 'update' : mode,
           entity,
           original ? JSON.stringify(original) : null,

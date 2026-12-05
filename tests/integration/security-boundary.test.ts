@@ -1,5 +1,5 @@
 import { env, exports } from 'cloudflare:workers';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import { migrate, seed } from './fixtures';
 import { createApp } from '../../src/server/index';
 
@@ -113,6 +113,27 @@ it('limits ordinary API requests separately, and refuses unknown source identity
       )
     ).status,
   ).toBe(500);
+});
+
+it('applies the IP-wide limiter to both login routes before credential lookup', async () => {
+  const unavailable = vi.fn(async () => ({ success: false }));
+  for (const path of ['/api/auth/login', '/api/auth/personal/login']) {
+    const result = await app.request(
+      origin + path,
+      {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          loginName: 'fixture-login-name',
+          password: 'fixture password',
+        }),
+      },
+      { ...env, API_RATE_LIMITER: { limit: unavailable } },
+    );
+    expect(result.status).toBe(429);
+    expect(result.headers.get('Retry-After')).toBe('60');
+  }
+  expect(unavailable.mock.calls).toHaveLength(2);
 });
 
 it('adds CSP to HTML served from the assets binding', async () => {

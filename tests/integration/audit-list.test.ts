@@ -226,3 +226,48 @@ it.each([
     expect(await count()).toBe(Number(before) + 3);
   },
 );
+
+it('records authenticated login names and preserves historical names', async () => {
+  const personalToken = 'd'.repeat(64);
+  const personalLogin = 'personal-admin-' + 'a'.repeat(65);
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO personal_accounts (id,login_name,password_hash,salt,iterations) VALUES ('personal-admin',?,'fixture','fixture',100000)",
+    ).bind(personalLogin),
+    env.DB.prepare(
+      "INSERT INTO account_team_memberships(account_id,team_id,login_id) VALUES ('personal-admin','team-a','admin')",
+    ),
+    env.DB.prepare(
+      "INSERT INTO sessions(id_hash,login_id,last_used_at,account_id) VALUES (?,'admin',?,'personal-admin')",
+    ).bind(await digest(personalToken), new Date(now).toISOString()),
+  ]);
+
+  for (const [token, loginName] of [
+    [tokens.admin, 'fixture-admin'],
+    [personalToken, personalLogin],
+  ]) {
+    const response = await app.request(
+      origin + '/api/admin/settings',
+      {
+        method: 'PATCH',
+        headers: {
+          Cookie: '__Host-musasabi=' + token,
+          Origin: origin,
+          'X-Team-Context': 'team-a',
+          'X-Operator-Name': '%0A',
+        },
+        body: JSON.stringify({ memberNameDisplay: 'last_name' }),
+      },
+      {
+        DB: env.DB,
+        API_RATE_LIMITER: { limit: async () => ({ success: true }) },
+      },
+    );
+    expect(response.status).toBe(200);
+    const result = await page({ operator: loginName });
+    expect(result.entries).toEqual([
+      expect.objectContaining({ operatorName: loginName, loginId: 'admin' }),
+    ]);
+  }
+  expect((await page({ operator: '架空担当' })).entries).not.toHaveLength(0);
+});

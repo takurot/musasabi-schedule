@@ -1,3 +1,4 @@
+import { answerLunchOrders } from '../../shared/schemas';
 import type {
   AnswerPatch,
   ConfirmedAnswer,
@@ -41,7 +42,12 @@ export class SaveQueue {
       (row, patch) => ({
         ...row,
         ...(patch.attendance && patch.attendance !== 'present'
-          ? { carpool: 'unanswered' as const, lunchType: 0, lunchQuantity: 0 }
+          ? {
+              carpool: 'unanswered' as const,
+              lunchType: 0,
+              lunchQuantity: 0,
+              lunchOrders: [],
+            }
           : {}),
         ...patch,
       }),
@@ -71,7 +77,11 @@ export class SaveQueue {
           saved.version !== this.row.version + 1
         )
           throw new Error('Non-causal success response');
-        this.row = { ...this.row, ...saved };
+        this.row = {
+          ...this.row,
+          ...saved,
+          lunchOrders: answerLunchOrders(saved),
+        };
         this.pending.shift();
         this.confirmed();
         this.notify();

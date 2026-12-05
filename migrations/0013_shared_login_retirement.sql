@@ -1,0 +1,1 @@
+ALTER TABLE `teams` ADD `shared_login_disabled_at` text;

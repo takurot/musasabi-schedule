@@ -206,3 +206,203 @@ it('retires driver and allocation routes while keeping historical records and ri
     ).first('seats'),
   ).toBe(2);
 });
+
+it('preserves separate lunch quantities and remarks across unrelated answers and conflicts', async () => {
+  const id = 'demo-member-03';
+  const remarks = '祖父が迎えに行きます。\n荷物をお願いします。';
+  await expect(answer(id, { version: 1, remarks })).resolves.toMatchObject({
+    data: { attendance: 'unanswered', remarks, lunchOrders: [], version: 2 },
+  });
+  const lunchOrders = [
+    { menuNumber: 1, quantity: 1 },
+    { menuNumber: 3, quantity: 2 },
+  ];
+  await expect(
+    answer(id, {
+      version: 2,
+      attendance: 'present',
+      lunchOrders: [...lunchOrders].reverse(),
+    }),
+  ).resolves.toMatchObject({ data: { remarks, lunchOrders, version: 3 } });
+
+  await expect(
+    env.DB.prepare(
+      'UPDATE event_participants SET lunch_type = 2, lunch_quantity = 4 WHERE event_id = ? AND member_id = ?',
+    )
+      .bind(event, id)
+      .run(),
+  ).rejects.toThrow('participants_mixed_lunch_projection');
+  await answer(id, { version: 3, lunchQuantity: 4 }, 422);
+  await answer(id, { version: 3, attendance: 'absent' }, 422);
+  await answer(
+    id,
+    { version: 3, lunchOrders: [{ menuNumber: 6, quantity: 1 }] },
+    422,
+  );
+  await answer(
+    id,
+    {
+      version: 3,
+      lunchOrders: [
+        { menuNumber: 1, quantity: 1 },
+        { menuNumber: 1, quantity: 2 },
+      ],
+    },
+    422,
+  );
+  await answer(
+    id,
+    {
+      version: 3,
+      lunchOrders: [
+        { menuNumber: 1, quantity: 10 },
+        { menuNumber: 3, quantity: 1 },
+      ],
+    },
+    422,
+  );
+
+  const conflict = await answer(id, { version: 2, remarks: null }, 409);
+  expect(conflict).toMatchObject({
+    error: { details: { lunchOrders, remarks, version: 3 } },
+  });
+  await expect(
+    answer(id, { version: 3, carpool: 'required' }),
+  ).resolves.toMatchObject({
+    data: { remarks, lunchOrders, version: 4 },
+  });
+  const read = await api('GET', `${base}/participants`, 'general');
+  expect(await read.json()).toMatchObject({
+    data: {
+      participants: expect.arrayContaining([
+        expect.objectContaining({
+          memberId: id,
+          remarks,
+          lunchOrders,
+          version: 4,
+        }),
+      ]),
+    },
+  });
+
+  const totals = await api('GET', `${base}/summary`, 'general');
+  expect(await totals.json()).toMatchObject({
+    data: { lunch: { byType: [1, 0, 2, 0, 0], total: 3 } },
+  });
+  const menus = await api('GET', `${base}/lunch-menus`, 'admin');
+  expect(await menus.json()).toMatchObject({
+    data: {
+      menus: expect.arrayContaining([
+        expect.objectContaining({ menuNumber: 1, orderedQuantity: 1 }),
+        expect.objectContaining({ menuNumber: 3, orderedQuantity: 2 }),
+      ]),
+    },
+  });
+  const csv = await app.request(
+    origin + `${base}/export?type=lunch-orders`,
+    {
+      headers: {
+        Cookie: `__Host-musasabi=${tokens.admin}`,
+        'X-Musasabi-Export': '1',
+      },
+    },
+    { ...env, API_RATE_LIMITER: { limit: async () => ({ success: true }) } },
+  );
+  const output = await csv.text();
+  expect(csv.status).toBe(200);
+  expect(output).toMatch(/選手03,3,1,1/);
+  expect(output).toMatch(/選手03,3,3,2/);
+  expect(output).not.toContain(remarks);
+
+  await env.DB.prepare(
+    'UPDATE events SET lunch_enabled=0 WHERE team_id=? AND id=?',
+  )
+    .bind(team, event)
+    .run();
+  const disabledRead = await api('GET', `${base}/participants`, 'general');
+  expect(await disabledRead.json()).toMatchObject({
+    data: {
+      participants: expect.arrayContaining([
+        expect.objectContaining({ memberId: id, lunchOrders, version: 4 }),
+      ]),
+    },
+  });
+  await env.DB.prepare(
+    'UPDATE events SET lunch_enabled=1 WHERE team_id=? AND id=?',
+  )
+    .bind(team, event)
+    .run();
+
+  await env.DB.prepare(
+    'UPDATE event_lunch_menus SET enabled=0 WHERE team_id=? AND event_id=? AND menu_number=3',
+  )
+    .bind(team, event)
+    .run();
+  await answer(
+    id,
+    {
+      version: 4,
+      lunchOrders: [lunchOrders[0], { menuNumber: 3, quantity: 3 }],
+    },
+    422,
+  );
+  const remaining = [{ menuNumber: 3, quantity: 1 }];
+  await expect(
+    answer(id, { version: 4, lunchOrders: remaining }),
+  ).resolves.toMatchObject({
+    data: { remarks, lunchOrders: remaining, version: 5 },
+  });
+  await expect(
+    answer(id, { version: 5, attendance: 'absent', lunchOrders: [] }),
+  ).resolves.toMatchObject({ data: { remarks, lunchOrders: [], version: 6 } });
+  await expect(
+    answer(id, { version: 6, remarks: null }),
+  ).resolves.toMatchObject({
+    data: { attendance: 'absent', remarks: null, lunchOrders: [], version: 7 },
+  });
+});
+
+it('sorts members and answers by display order without exposing private furigana', async () => {
+  const db = env.DB;
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE members SET display_order=CASE id
+      WHEN 'demo-member-01' THEN 10 WHEN 'demo-member-02' THEN 2
+      WHEN 'demo-member-03' THEN 1 WHEN 'demo-member-04' THEN 0 END
+      WHERE team_id=?`,
+      )
+      .bind(team),
+    db
+      .prepare(
+        "INSERT INTO team_settings(team_id,member_name_display) VALUES(?,'last_name') ON CONFLICT(team_id) DO UPDATE SET member_name_display='last_name'",
+      )
+      .bind(team),
+  ]);
+  const memberResult = await (
+    await api('GET', '/api/members', 'admin')
+  ).json<{
+    data: { members: Array<{ id: string }> };
+  }>();
+  const response = await api('GET', `${base}/participants`, 'general');
+  const answers = await response.json<{
+    data: {
+      participants: Array<{ memberId: string; furigana: string | null }>;
+    };
+  }>();
+  const first = ['demo-member-03', 'demo-member-02', 'demo-member-01'];
+  expect(
+    answers.data.participants.slice(0, 3).map(({ memberId }) => memberId),
+  ).toEqual(first);
+  expect(
+    answers.data.participants.every(({ furigana }) => furigana === null),
+  ).toBe(true);
+  const participants = answers.data.participants.map(
+    ({ memberId }) => memberId,
+  );
+  expect(
+    memberResult.data.members
+      .map(({ id }) => id)
+      .filter((id) => participants.includes(id)),
+  ).toEqual(participants);
+});

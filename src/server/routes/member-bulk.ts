@@ -1,6 +1,5 @@
 import { operation, receiptSnapshot, withOperation } from './operation-receipt';
 import { z } from 'zod';
-import { operatorName } from '../security/answer-policy';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, digest, sessionBindings } from '../security/session';
 
@@ -38,9 +37,7 @@ export const bulkMembers =
       return failure(c, 'NOT_FOUND');
     if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
     const body = input.safeParse(await c.req.json().catch(() => null));
-    const name = operatorName(c.req.header('X-Operator-Name'));
-    if (!body.success || name === undefined)
-      return failure(c, 'INVALID_REQUEST');
+    if (!body.success) return failure(c, 'INVALID_REQUEST');
     const pending = await operation(c, body.data);
     if (pending.error) return pending.error;
     const { auditId, operationKey, fingerprint } = pending;
@@ -90,7 +87,7 @@ export const bulkMembers =
             commitAt,
             auditId,
             actor.loginId,
-            name ?? '（未設定）',
+            actor.loginName,
             mode,
             id || auditId,
             mode === 'advance' ? rows : null,

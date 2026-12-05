@@ -10,7 +10,6 @@ import {
   getMonthlyReport,
   getSummary,
 } from '../repositories/events';
-import { operatorName } from '../security/answer-policy';
 import { failure, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
 import { encodeCsv, type CsvRow } from '../services/csv';
@@ -49,12 +48,19 @@ async function eventRows(
   if (type === 'attendance') {
     rows.push(['選手名', '学年', '出欠', '乗合', '弁当']);
     for (const row of report.participants) {
+      const orders = report.lunchEnabled ? row.lunchOrders : [];
       rows.push([
         row.name,
         row.grade,
         attendance[row.attendance],
         report.carpoolEnabled ? carpool[row.carpool] : carpool.unanswered,
-        (report.lunchEnabled && row.lunchType) || '不要',
+        orders.length > 1
+          ? orders
+              .map(
+                ({ menuNumber, quantity }) => `${menuNumber}番 ${quantity}個`,
+              )
+              .join('・')
+          : (orders[0]?.menuNumber ?? '不要'),
       ]);
     }
   } else if (type === 'carpool') {
@@ -70,12 +76,9 @@ async function eventRows(
   } else {
     rows.push(['選手名', '学年', '弁当', '個数']);
     for (const row of report.participants) {
-      if (
-        report.lunchEnabled &&
-        row.attendance === 'present' &&
-        row.lunchType > 0
-      )
-        rows.push([row.name, row.grade, row.lunchType, row.lunchQuantity]);
+      if (report.lunchEnabled && row.attendance === 'present')
+        for (const { menuNumber, quantity } of row.lunchOrders)
+          rows.push([row.name, row.grade, menuNumber, quantity]);
     }
   }
   return { date: report.date, rows };
@@ -133,10 +136,8 @@ export const reportExport =
     )
       return failure(c, 'FORBIDDEN');
 
-    const name = operatorName(c.req.header('X-Operator-Name'));
     const types = c.req.queries('type');
-    if (name === undefined || types?.length !== 1)
-      return failure(c, 'INVALID_REQUEST');
+    if (types?.length !== 1) return failure(c, 'INVALID_REQUEST');
 
     const { teamId } = actor;
     const db = c.env.DB;
@@ -186,7 +187,7 @@ export const reportExport =
             crypto.randomUUID(),
             teamId,
             actor.loginId,
-            name ?? '（未設定）',
+            actor.loginName,
             scope,
             entityId,
             types[0],

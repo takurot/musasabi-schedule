@@ -75,9 +75,15 @@ it('MVP-FILTER combines filters and pins only recovery rows without changing dat
   expect(visibleRows(rows, filters, true, true, () => false)).toEqual([
     initial,
   ]);
-  expect(visibleRows(rows, filters, false, false, (id) => id === 'm2')).toEqual(
-    [second, initial],
-  );
+  expect(
+    visibleRows(
+      rows,
+      { ...filters, sort: 'grade' },
+      false,
+      false,
+      (id) => id === 'm2',
+    ),
+  ).toEqual([second, initial]);
   expect(rows).toEqual([initial, second]);
 });
 
@@ -106,5 +112,41 @@ it('MVP-FILTER sorts Japanese readings and treats unset labels in a stable order
   expect(ids({ lunch: '0' })).toEqual(['a']);
   expect(ids({ lunch: '5' })).toEqual(['e']);
   expect(ids({ carpool: 'required' })).toEqual([]);
-  expect(ids({ carpool: 'unanswered' })).toEqual(['a', 'd', 'e']);
+  expect(ids({ carpool: 'unanswered' })).toEqual(['d', 'a', 'e']);
+});
+
+it('filters all positive lunch numbers and preserves the default server order', () => {
+  const mixed = {
+    ...initial,
+    memberId: 'm2',
+    displayOrder: 2,
+    lunchType: 1,
+    lunchQuantity: 1,
+    lunchOrders: [
+      { menuNumber: 1, quantity: 1 },
+      { menuNumber: 3, quantity: 1 },
+    ],
+  };
+  const rows = [{ ...initial, displayOrder: 1 }, mixed];
+  expect(visibleRows(rows, initialFilters, true, true, () => false)).toEqual(
+    rows,
+  );
+  expect(
+    visibleRows(
+      rows,
+      { ...initialFilters, lunch: '3' },
+      true,
+      true,
+      () => false,
+    ),
+  ).toEqual([mixed]);
+  expect(
+    visibleRows(
+      rows,
+      { ...initialFilters, lunch: '0' },
+      true,
+      true,
+      () => false,
+    ),
+  ).toEqual([rows[0]]);
 });

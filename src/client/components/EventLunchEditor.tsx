@@ -7,8 +7,11 @@ import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import {
+  defaultLunchMenuNumbers,
+  lunchMenuUpdate,
   maxLunchMenuNumber,
   type EventLunchMenuDraft,
+  type LunchMenu,
 } from '../../shared/lunch-menu';
 
 export type LunchChoice = Omit<EventLunchMenuDraft, 'priceYen'> & {
@@ -25,6 +28,56 @@ export const emptyLunchChoice = (menuNumber: number): LunchChoice => ({
   orderedQuantity: 0,
 });
 
+type OrderedMenu = LunchMenu & { orderedQuantity: number };
+export const lunchChoices = (menus: OrderedMenu[] | undefined) =>
+  menus?.length
+    ? menus.map((menu) => ({
+        ...emptyLunchChoice(menu.menuNumber),
+        name: menu.name,
+        price: menu.priceYen?.toString() ?? '',
+        description: menu.description,
+        enabled: menu.enabled,
+        orderedQuantity: menu.orderedQuantity,
+      }))
+    : defaultLunchMenuNumbers.map(emptyLunchChoice);
+
+export function prepareLunchChoices(
+  choices: LunchChoice[],
+  initialMenus: OrderedMenu[] | undefined,
+) {
+  const menus: EventLunchMenuDraft[] = [];
+  const priceChanges: string[] = [];
+  let changed = false;
+  for (const choice of choices) {
+    const price = choice.price.trim();
+    const parsed = lunchMenuUpdate.safeParse({
+      name: choice.name?.trim() || null,
+      priceYen: price === '' ? null : /^\d+$/.test(price) ? Number(price) : NaN,
+      description: choice.description?.trim() || null,
+      enabled: choice.enabled,
+    });
+    if (!parsed.success)
+      return {
+        error: `弁当の番号${choice.menuNumber}の名称・価格・説明を確認してください。`,
+      };
+    const before = initialMenus?.find(
+      (menu) => menu.menuNumber === choice.menuNumber,
+    );
+    if (
+      !before ||
+      before.name !== parsed.data.name ||
+      before.description !== parsed.data.description ||
+      before.priceYen !== parsed.data.priceYen ||
+      before.enabled !== parsed.data.enabled
+    )
+      changed = true;
+    if (before && before.priceYen !== parsed.data.priceYen)
+      priceChanges.push(`番号${before.menuNumber}`);
+    menus.push({ menuNumber: choice.menuNumber, ...parsed.data });
+  }
+  return { menus, priceChanges, changed };
+}
+
 export function EventLunchEditor({
   enabled,
   onEnabledChange,
@@ -34,7 +87,7 @@ export function EventLunchEditor({
   recurring,
 }: {
   enabled: boolean;
-  onEnabledChange: (enabled: boolean) => void;
+  onEnabledChange?: (enabled: boolean) => void;
   choices: LunchChoice[];
   onChange: (choices: LunchChoice[]) => void;
   readOnly: boolean;
@@ -54,20 +107,24 @@ export function EventLunchEditor({
   return (
     <section
       id="lunch"
-      aria-labelledby="lunch-heading"
+      aria-labelledby={onEnabledChange ? 'lunch-heading' : undefined}
       tabIndex={-1}
       ref={section}
     >
       <VStack gap={2}>
-        <Heading id="lunch-heading" level={2}>
-          この予定の弁当
-        </Heading>
-        <CheckboxInput
-          label="弁当を有効にする"
-          value={enabled}
-          onChange={onEnabledChange}
-          isDisabled={readOnly}
-        />
+        {onEnabledChange && (
+          <>
+            <Heading id="lunch-heading" level={2}>
+              この予定の弁当
+            </Heading>
+            <CheckboxInput
+              label="弁当を有効にする"
+              value={enabled}
+              onChange={onEnabledChange}
+              isDisabled={readOnly}
+            />
+          </>
+        )}
         {enabled && (
           <>
             {readOnly ? (

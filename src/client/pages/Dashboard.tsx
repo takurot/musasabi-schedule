@@ -8,12 +8,15 @@ import {
 import { Text, Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
-import { Link } from '@astryxdesign/core/Link';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { currentMonth, moveMonth, validMonth } from '../../shared/jst';
 import type { MonthlyEvent } from '../../shared/schemas';
 import { api } from '../api/client';
 import { useResource } from '../hooks/useResource';
+import { ScheduleRegistration } from './ManageEvent';
+
+const readCreationMonth = (date: string) =>
+  date ? api.month(date.slice(0, 7)) : Promise.resolve(null);
 
 export const eventKindLabels: Record<string, string> = {
   practice: '練習',
@@ -30,82 +33,6 @@ const eventPath = (id: string, day?: string, kind = 'all') => {
 };
 const links =
   'min-h-tap rounded-lg text-primary focus-visible:outline-2 focus-visible:outline-accent';
-const noticeLabels = {
-  event_created: '＋ 予定を登録しました',
-  event_changed: '↻ 予定が変更されました',
-  event_cancelled: '⦸ 予定が中止されました',
-  attendance_due: '◷ 回答期限が近づいています',
-  deadline_reached: '◷ 回答期限になりました',
-  carpool_due: '◷ 乗合の回答が必要です',
-  lunch_confirmed: '✓ 弁当注文を締め切りました',
-};
-const noticeTime = new Intl.DateTimeFormat('ja-JP', {
-  timeZone: 'Asia/Tokyo',
-  month: 'numeric',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
-function Notifications({ teamId }: { teamId?: string }) {
-  const { data, failed, retry } = useResource(teamId ?? '', api.notifications);
-  return (
-    <section aria-labelledby="team-notifications">
-      <VStack gap={2}>
-        <Heading level={2} id="team-notifications">
-          チームの通知
-        </Heading>
-        {failed ? (
-          <VStack gap={2}>
-            <p
-              role="alert"
-              className="bg-schedule-danger-surface p-2 text-schedule-danger"
-            >
-              ⦸ 通知を取得できませんでした
-            </p>
-            <Button label="通知を再試行" onClick={retry} />
-          </VStack>
-        ) : !data ? (
-          <output role="status">通知を読み込み中…</output>
-        ) : data.entries.length ? (
-          <List
-            aria-label="最近の通知"
-            density="compact"
-            className="max-h-64 overflow-y-auto"
-          >
-            {data.entries.map((entry, index) => (
-              <ListItem
-                key={`${entry.eventId}:${entry.kind}:${entry.createdAt}:${index}`}
-                label={
-                  <Link
-                    display="block"
-                    hasUnderline
-                    className="min-h-tap content-center focus-visible:outline-2 focus-visible:outline-accent"
-                    href={eventPath(entry.eventId)}
-                  >
-                    {noticeLabels[entry.kind]} · {entry.title}
-                  </Link>
-                }
-                description={
-                  <Text type="supporting">
-                    <time dateTime={entry.createdAt}>
-                      {noticeTime.format(new Date(entry.createdAt))}
-                    </time>
-                    {entry.count !== null && ` · 未回答 ${entry.count}人`}
-                  </Text>
-                }
-              />
-            ))}
-          </List>
-        ) : (
-          <Text>最近の通知はありません</Text>
-        )}
-      </VStack>
-    </section>
-  );
-}
-
 const statusLabels = { scheduled: '予定', cancelled: '中止', finished: '終了' };
 
 function EventRows({
@@ -269,11 +196,15 @@ const scheduleViews = [
 
 export function Dashboard({
   date,
-  teamId,
+  teamName,
+  teamNameFailed,
+  retryTeamName,
   canManage = false,
 }: {
   date?: string;
-  teamId?: string;
+  teamName?: string;
+  teamNameFailed?: boolean;
+  retryTeamName?: () => void;
   canManage?: boolean;
 }) {
   const [month, setMonth] = useState(() => {
@@ -289,7 +220,9 @@ export function Dashboard({
     return Object.hasOwn(eventKindLabels, requested) ? requested : 'all';
   });
   const heading = useRef<HTMLHeadingElement>(null);
-  const { data, failed, retry } = useResource(month, api.month);
+  const { data, failed, retry } = useResource(month, api.month, {
+    retainOnRetry: true,
+  });
   const unfilteredEvents = data?.events.filter(
     (event) => !date || event.eventDate === date,
   );
@@ -309,18 +242,38 @@ export function Dashboard({
     if (date) heading.current?.focus();
   }, [date]);
 
-  const createPath = date
-    ? `/admin/events/new?${new URLSearchParams({ date, kind })}`
-    : '/admin/events/new';
+  const [registering, setRegistering] = useState(false);
+  const [createdEvent, setCreatedEvent] = useState<string>();
+  const [pendingCreation, setPendingCreation] = useState<string>();
+  const creationReadback = useResource(
+    pendingCreation ?? '',
+    readCreationMonth,
+  );
   const monthPath = `/?${new URLSearchParams({ month, type: kind })}`;
 
   return (
     <Layout>
       <LayoutContent padding={0}>
         <VStack gap={4}>
-          <Heading level={1} ref={heading} tabIndex={date ? -1 : undefined}>
-            {date ? dayLabel(date) + 'の予定' : '月間予定'}
+          <Heading
+            level={1}
+            ref={heading}
+            tabIndex={date ? -1 : undefined}
+            className="wrap-anywhere"
+          >
+            {date
+              ? dayLabel(date) + 'の予定'
+              : teamName
+                ? teamName + ' 月間予定'
+                : '月間予定'}
           </Heading>
+          {!date && teamNameFailed && (
+            <Button
+              label="チーム名を再取得"
+              variant="ghost"
+              onClick={retryTeamName}
+            />
+          )}
           {date ? (
             <a
               href={monthPath}
@@ -351,12 +304,6 @@ export function Dashboard({
                 />
               </HStack>
               <Button label="今月" onClick={() => setMonth(currentMonth())} />
-              <Button
-                label="月間集計"
-                href="/reports"
-                variant="ghost"
-                className="md:ms-auto"
-              />
             </HStack>
           )}
           <section aria-label={date ? '日別の予定' : '月間の予定'}>
@@ -413,12 +360,54 @@ export function Dashboard({
                   <Button
                     label="予定を登録"
                     variant="primary"
-                    href={createPath}
+                    aria-haspopup="dialog"
+                    isDisabled={!!pendingCreation && !creationReadback.data}
+                    onClick={() => {
+                      setRegistering(true);
+                      setCreatedEvent(undefined);
+                      setPendingCreation(undefined);
+                    }}
                     className="md:ms-auto"
                   />
                 )}
               </HStack>
-              {!date && <Notifications teamId={teamId} />}
+              {pendingCreation && (
+                <section aria-label="予定登録の確認">
+                  {creationReadback.failed ? (
+                    <>
+                      <p role="alert">登録先の予定を取得できませんでした。</p>
+                      <Button
+                        label="登録先の予定を再取得"
+                        onClick={creationReadback.retry}
+                      />
+                    </>
+                  ) : creationReadback.data ? (
+                    <p role="status">
+                      保存結果は未確認です。再登録の前に
+                      <a
+                        href={`/schedule/${pendingCreation}`}
+                        className={links}
+                      >
+                        {dayLabel(pendingCreation)}の予定
+                      </a>
+                      を確認してください。
+                    </p>
+                  ) : (
+                    <p role="status">登録先の予定を取得しています…</p>
+                  )}
+                </section>
+              )}
+              {createdEvent && (
+                <p role="status">
+                  予定を登録しました。{' '}
+                  <a
+                    href={eventPath(createdEvent, date, kind)}
+                    className={links}
+                  >
+                    登録した予定を開く
+                  </a>
+                </p>
+              )}
               {failed ? (
                 <section role="alert">
                   <Text>予定を取得できませんでした</Text>
@@ -433,6 +422,23 @@ export function Dashboard({
               ) : null}
             </VStack>
           </section>
+          {registering && (
+            <ScheduleRegistration
+              date={date}
+              dismiss={(pendingDate) => {
+                setRegistering(false);
+                if (pendingDate) {
+                  setPendingCreation(pendingDate);
+                  retry();
+                }
+              }}
+              onSaved={(id) => {
+                setRegistering(false);
+                setCreatedEvent(id);
+                retry();
+              }}
+            />
+          )}
         </VStack>
       </LayoutContent>
     </Layout>

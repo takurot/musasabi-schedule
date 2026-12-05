@@ -52,6 +52,41 @@ node scripts/verify-delivery.mjs production
 2. バックアップまたはD1 Time Travel復旧点を確保し、別の承認済み隔離先に復旧できることとRPO/RTOを先に実測する。ステージングの架空データで移行前後の件数、参照整合性、回答・除外・version・集計・履歴、台帳の再検査を行う。既存DBの結果が不明なら再送せず台帳とデータを読み直す。
 3. 独立承認後、対象環境の移行→安全な初期共有ログインの用意→固定成果物の新Worker→負例を含むsmokeを順に行う。移行・ビルド・配信・バインディングのどれかが不一致なら遮断を維持し、失敗状況を記録。匿名のv0.1.0を公開状態のまま戻さない。復旧は承認済みの復旧点と手順で別判断し、確認なしに再開しない。
 
+### 個人アカウントへのチーム単位移行（#96）
+
+1. 先に #82 の操作者ログイン名と監査表示を移行し、確認します。対象アカウント・D1 の識別子と復旧点を確認し、`0013_shared_login_retirement.sql` 以降を適用します。既存チームの共有ログインは引き続き使えます。統合ログインを公開する前に、承認済みの非公開 D1 操作環境で次の読取を実行し、重複が0件であることを確認します。衝突があれば運用者が本人・チームと確認し、承認を得たうえでどちらのログイン名を変更するか決めます。行IDと所属・操作履歴を保持し、変更後に照合し直します。個人のログイン名とチームIDは公開ログや Issue に転記しません。
+
+   ```sql
+   SELECT l.team_id, l.login_name
+   FROM team_logins l
+   JOIN teams t ON t.id=l.team_id
+   JOIN personal_accounts a ON a.login_name=l.login_name
+   WHERE t.shared_login_disabled_at IS NULL;
+   ```
+
+2. 対象チームの管理を引き継ぐ人と、作成済みの個人アカウントを本人確認で特定します。共有ログイン名が似ていても本人確認の根拠には使いません。既存のリモート初期登録と同じ、承認済みの Cloudflare アカウントID・D1 UUID・D1名を含む非公開 JSON と、対象 D1 に限定した API トークンを使います。トークンは `CLOUDFLARE_API_TOKEN` に渡します。コマンドは実 D1 の UUID と名前、およびチームIDと表示名を照合します。以下の変数は運用者が非公開の台帳から設定します。
+
+   ```sh
+   node scripts/migrate-shared-team-login.mjs status "$D1_TARGET_JSON" "$TEAM_ID" "$TEAM_NAME" "$PERSONAL_ADMIN_LOGIN"
+   node scripts/migrate-shared-team-login.mjs attach-admin "$D1_TARGET_JSON" "$TEAM_ID" "$TEAM_NAME" "$PERSONAL_ADMIN_LOGIN"
+   ```
+
+   `adminAttached` が1であることを確認します。この操作では、指定した個人の所属を既存の管理ログイン行にひも付けます。既に一般として所属している場合、その人の役割は管理に変わります。個人アカウントでログインし直して対象チームと管理機能を確認し、一般権限での参加には招待を用意します。個人の一般アカウントで予定閲覧・回答と管理機能の拒否を確認し、`generalAttached` が1であることを確認します。共有ログインはこの段階でも使えます。
+
+3. 管理・一般の移行確認を記録し、別途承認を得て、互換 Worker の稼働中に対象チームだけの共有ログインを停止します。D1 がチームを停止状態にした時点で、そのチームの共有資格情報と既存共有セッションが無効になり、続けて共有セッションを削除します。個人セッション、所属、ロールに対応する既存ログイン行、操作履歴を保持します。この作業は担当者を固定し、同じチームの移行と復旧を並行実行しません。
+
+   ```sh
+   node scripts/migrate-shared-team-login.mjs retire "$D1_TARGET_JSON" "$TEAM_ID" "$TEAM_NAME" "$PERSONAL_ADMIN_LOGIN" --verified-personal-access
+   ```
+
+   `retired` が1、`sharedSessions` が0であることを読み戻し、旧共有 Cookie と新規の共有認証が拒否されること、管理・一般の個人アクセスが成功することを確認します。途中で結果を確認できなかった場合は `status` で読み戻し、停止済みで共有セッションが残っていれば同じ承認で `retire` の削除を再開します。
+
+4. 共有ログイン停止後の配信復旧は `0013` の停止状態を適用する Worker を使用します。旧 Worker に切り戻すとチームの共有ログインが再び有効になるため、旧 Worker を稼働させないでください。承認を得て対象チームの共有ログインを一時的に再開する場合は、互換 Worker で `restore` を実行します。旧共有セッションが0、対象チームの共有ログイン名と個人ログイン名の重複が0であることが条件です。再開後の共有利用にはログインし直す必要があります。
+
+   ```sh
+   node scripts/migrate-shared-team-login.mjs restore "$D1_TARGET_JSON" "$TEAM_ID" "$TEAM_NAME" "$PERSONAL_ADMIN_LOGIN"
+   ```
+
 ### 通知の Cron Trigger（#30）
 
 配信前に対象アカウントと Worker を照合し、稼働中の版IDと `GET /accounts/{account_id}/workers/scripts/{script_name}/schedules` の Cron 一覧を記録します。追跡 Wrangler 設定、架空の dry-run 設定、実配信設定では `*/15 * * * *` を一件だけ指定します。配信後の API 読み戻しでは `result.schedules[].cron` が指定の一件と一致することを確認します。直接配信でも同じ照合を行います。 [スケジュール取得API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/get/)
@@ -84,9 +119,15 @@ node scripts/staging-https-check.mjs "$STAGING_ORIGIN" "$REVIEWED_CLIENT_DIR"
 
 ステージングへの承認済み CLI 直接配信を初回チーム利用の配信証跡に使う場合は、#52 に従って SHA、成果物のハッシュ、対象と配信後の読戻しを独立確認します。GitHub Environment を経由する実配信の確認は #50 で継続します。
 
+### 複数種類の弁当注文と備考（#79・#85）
+
+Worker の切り替え前に非破壊の D1 移行 `0012_answer_orders_remarks.sql` を適用します。既存の単一種類の注文は従来の種類・数量からそのまま読み取ります。同じ回答に複数種類ある場合だけ新しい列に全種類を保存し、既存列には番号順の最初の1種類を保持します。弁当を無効にした予定でも、回答の注文は保持します。
+
+複数種類の注文や備考の受付を開始した後は、両方に対応する Worker を復旧先に使います。旧 Worker では複数種類をすべて表示・集計できず、備考も表示できません。D1 の制約は、保存済みの複数注文と矛盾する旧形式の種類・数量・出欠の更新を拒否します。ステージングで移行前の単一注文と、移行後の複数注文・備考を読み戻し、集計・CSVと、対応する Worker への復旧を確認します。
+
 ### 公開の受け入れ条件
 
 - **アクセスと認証**: 先にアクセス制限付きステージングの全ホスト（SPA・静的資材と直接遷移を含む）を保護。未承認利用者の否定例と承認済みテスターの成功対照を比較。存在しないホストの404だけを保護の証拠にしない。HTTPSのSecure/HttpOnly/SameSite Cookieの往復、30日境界、ログアウト、パスワード変更後の他端末失効と再認証を確認。Accessはアプリ内部の権限に代わらない。
 - **チームと権限**: 架空2チーム・管理/一般で、匿名API拒否・越境404・一般の予定登録/削除403とD1不変、管理成功、期限/更新競合・ロール別編集、回答と監査の読戻しを確認。資格情報なし・誤り・レート超過の否定例と異常時の失敗閉鎖も観測する。
-- **本番相当の防御**: 信頼されるクライアントIPの根拠、ログイン/通常枠の分離と拠点別近似、PBKDF2の100,000反復と並行負荷時のCPU、Origin検証、実HTML・JS/CSSとCSP、認証情報を含む画面/APIのキャッシュ、別ホスト・プレビューでのバイパスがないことを実地で検証。
+- **本番相当の防御**: 信頼されるクライアントIPの根拠、ログイン名とIPの組ごとの失敗制限、認証を含む全APIのIP単位の拠点別近似枠、PBKDF2の100,000反復と並行負荷時のCPU、Origin検証、実HTML・JS/CSSとCSP、認証情報を含む画面/APIのキャッシュ、別ホスト・プレビューでのバイパスがないことを実地で検証。
 - **決裁**: 独立担当者が証跡とロールバック結果を確認し、本番の公開可否を別承認として記録。未承認・未検証項目が残る限りdraftに留め、マージ・Issueクローズ・実チームへの公開は行わない。

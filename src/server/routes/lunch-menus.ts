@@ -4,7 +4,6 @@ import {
   lunchMenuUpdate,
   type LunchMenu,
 } from '../../shared/lunch-menu';
-import { operatorName } from '../security/answer-policy';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
 import {
@@ -88,7 +87,6 @@ export async function readLunchMenus(c: Ctx) {
 async function saveMenu(
   c: Ctx,
   number: MenuNumber,
-  name: string | null,
   changes: Changes,
   now: number,
 ) {
@@ -122,7 +120,7 @@ async function saveMenu(
         receipt,
         team,
         loginId,
-        name ?? '（未設定）',
+        actor.loginName,
         String(number),
         team,
         number,
@@ -163,9 +161,7 @@ async function saveMenu(
 export const writeLunchMenu = (clock: () => number) => async (c: Ctx) => {
   if (c.get('principal').role !== 'admin') return failure(c, 'FORBIDDEN');
   const number = menuNumber(c);
-  const name = operatorName(c.req.header('X-Operator-Name'));
-  if (number === null || name === undefined)
-    return failure(c, 'INVALID_REQUEST');
+  if (number === null) return failure(c, 'INVALID_REQUEST');
   const body = await c.req.json().catch(() => undefined);
   if (body === undefined) return failure(c, 'INVALID_REQUEST');
   const parsed = lunchMenuUpdate.safeParse(body);
@@ -173,7 +169,6 @@ export const writeLunchMenu = (clock: () => number) => async (c: Ctx) => {
   return saveMenu(
     c,
     number,
-    name,
     {
       name: parsed.data.name,
       price_yen: parsed.data.priceYen,
@@ -189,9 +184,7 @@ export const writeLunchMenuImage =
     const actor = c.get('principal');
     if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
     const number = menuNumber(c);
-    const name = operatorName(c.req.header('X-Operator-Name'));
-    if (number === null || name === undefined)
-      return failure(c, 'INVALID_REQUEST');
+    if (number === null) return failure(c, 'INVALID_REQUEST');
 
     let key = null;
     if (action === 'put') {
@@ -201,7 +194,7 @@ export const writeLunchMenuImage =
       if (!bucket) throw new Error('Lunch image bucket is missing');
       key = await storeMenuImage(bucket, actor.teamId, image);
     }
-    return saveMenu(c, number, name, { image_key: key }, clock());
+    return saveMenu(c, number, { image_key: key }, clock());
   };
 
 export async function readLunchMenuImage(c: Ctx) {

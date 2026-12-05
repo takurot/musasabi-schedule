@@ -158,7 +158,7 @@ it('TC-022 downloads all six CSVs and records only the target and selection in t
   const audit = {
     team_id: 'demo',
     login_id: 'csv-admin',
-    operator_name: '架空 操作者',
+    operator_name: 'csv-admin',
     before_json: null,
   };
   expect(results).toEqual(

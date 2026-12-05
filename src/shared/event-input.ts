@@ -75,9 +75,14 @@ export const createEventInput = eventInput.safeExtend({
 
 export const eventEditBaseline = z.string().regex(/^[a-f0-9]{64}$/);
 
+export const eventDeadlineList = z
+  .array(z.tuple([z.string().refine(validScheduleDate), z.iso.datetime()]))
+  .max(100);
+
 export const managedEventInput = eventInput.safeExtend({
   recurrenceId: z.string().nullable().optional(),
   editBaseline: eventEditBaseline.optional(),
+  recurrenceDeadlines: eventDeadlineList.optional(),
 });
 
 export const recurrenceScope = z.enum(['single', 'following', 'all']);

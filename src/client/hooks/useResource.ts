@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 
-export function useResource<T>(key: string, read: (key: string) => Promise<T>) {
+export function useResource<T>(
+  key: string,
+  read: (key: string) => Promise<T>,
+  { retainOnRetry = false }: { retainOnRetry?: boolean } = {},
+) {
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<{
     key: string;
@@ -24,8 +28,11 @@ export function useResource<T>(key: string, read: (key: string) => Promise<T>) {
   }, [key, read, attempt]);
   return {
     data:
-      result?.key === key && result.attempt === attempt ? result.data : null,
+      result?.key === key && (result.attempt === attempt || retainOnRetry)
+        ? result.data
+        : null,
     failed: result?.key === key && result.attempt === attempt && result.failed,
+    pending: result?.key !== key || result.attempt !== attempt,
     retry: () => retry((n) => n + 1),
   };
 }

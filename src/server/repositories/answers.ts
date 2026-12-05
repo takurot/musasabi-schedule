@@ -1,5 +1,9 @@
 import { defaultLunchMenuNumbers } from '../../shared/lunch-menu';
-import type { AnswerPatch, ConfirmedAnswer } from '../../shared/schemas';
+import {
+  lunchOrders,
+  type AnswerPatch,
+  type ConfirmedAnswer,
+} from '../../shared/schemas';
 import { answerDenial } from '../security/answer-policy';
 import {
   currentSession,
@@ -7,18 +11,36 @@ import {
   type Principal,
 } from '../security/session';
 import { mergeAnswer } from '../services/answer';
-import { lunchCount } from './lunch-count';
+import {
+  lunchCount,
+  lunchOrderJson,
+  lunchQuantityForMenu,
+} from './lunch-count';
 
 const columns = (prefix = '') =>
-  `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${prefix}attendance,${prefix}carpool,${prefix}lunch_type AS lunchType,${lunchCount(prefix)} AS lunchQuantity,${prefix}version,${prefix}updated_at AS updatedAt`;
+  `${prefix}event_id AS eventId,${prefix}member_id AS memberId,${prefix}attendance,${prefix}carpool,${prefix}lunch_type AS lunchType,${lunchCount(prefix)} AS lunchQuantity,${lunchOrderJson(prefix)} AS lunchOrdersJson,${prefix}remarks,${prefix}version,${prefix}updated_at AS updatedAt`;
 const source = `FROM event_participants p JOIN events e ON e.team_id=p.team_id AND e.id=p.event_id
   WHERE p.team_id=? AND p.event_id=? AND p.member_id=? AND p.excluded_at IS NULL AND e.deleted_at IS NULL`;
-const lunchOffered = `(?=0 OR (?=p.lunch_type AND ?<=${lunchCount()}) OR coalesce((SELECT m.enabled FROM event_lunch_menus m
-  WHERE m.team_id=e.team_id AND m.event_id=e.id AND m.menu_number=?), ?<=${defaultLunchMenuNumbers.length})=1)`;
+const candidateNumber = "(candidate.value->>'$.menuNumber')";
+const lunchOffered = `NOT EXISTS(SELECT 1 FROM json_each(?) candidate
+  WHERE (candidate.value->>'$.quantity') > ${lunchQuantityForMenu(candidateNumber)}
+  AND coalesce((SELECT m.enabled FROM event_lunch_menus m
+    WHERE m.team_id=e.team_id AND m.event_id=e.id AND m.menu_number=${candidateNumber}),
+    ${candidateNumber}<=${defaultLunchMenuNumbers.length})!=1)`;
 
 type Denial = 'DEADLINE_EXCEEDED' | 'EVENT_CLOSED';
-type Pending = ConfirmedAnswer & { carpoolEnabled: 0 | 1; lunchEnabled: 0 | 1 };
+type AnswerRow = Omit<ConfirmedAnswer, 'lunchOrders'> & {
+  lunchOrdersJson: string;
+};
+type Pending = AnswerRow & { carpoolEnabled: 0 | 1; lunchEnabled: 0 | 1 };
 type Decision = Pending & { denial: Denial | null; lunchOffered: 0 | 1 };
+
+function confirmed({ lunchOrdersJson, ...row }: AnswerRow): ConfirmedAnswer {
+  return {
+    ...row,
+    lunchOrders: lunchOrders.parse(JSON.parse(lunchOrdersJson)),
+  };
+}
 
 async function currentAnswer(
   db: D1Database,
@@ -40,14 +62,13 @@ export async function saveAnswer(
   eventId: string,
   memberId: string,
   patch: AnswerPatch,
-  operator: string | null,
   clock: () => number,
 ) {
   const target = [principal.teamId, eventId, memberId] as const;
   const before = await currentAnswer(db, ...target);
   const values =
     before &&
-    mergeAnswer(before, patch, {
+    mergeAnswer(confirmed(before), patch, {
       // Feature flags are authoritative only inside the final transaction.
       carpoolEnabled: true,
       lunchEnabled: true,
@@ -56,14 +77,26 @@ export async function saveAnswer(
   const at = new Date(now).toISOString();
   const id = crypto.randomUUID();
   const identity = sessionBindings(principal, now);
-  const { attendance, carpool, lunchType, lunchQuantity } = values ?? {
+  const {
+    attendance,
+    carpool,
+    lunchType,
+    lunchQuantity,
+    lunchOrders: orders,
+    remarks,
+  } = values ?? {
     attendance: null,
     carpool: null,
     lunchType: null,
     lunchQuantity: null,
+    lunchOrders: [],
+    remarks: null,
   };
+  const orderJson = JSON.stringify(orders);
   const keepLunch =
-    patch.lunchType === undefined && patch.lunchQuantity === undefined;
+    patch.lunchOrders === undefined &&
+    patch.lunchType === undefined &&
+    patch.lunchQuantity === undefined;
   const keepCarpool = patch.carpool === undefined;
   const [active, decision, staged, updated] = await db.batch([
     db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
@@ -72,22 +105,13 @@ export async function saveAnswer(
         `SELECT ${columns('p.')},e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
       ${answerDenial('?', '?')} AS denial, ${lunchOffered} AS lunchOffered ${source}`,
       )
-      .bind(
-        principal.role,
-        now,
-        lunchType,
-        lunchType,
-        lunchQuantity,
-        lunchType,
-        lunchType,
-        ...target,
-      ),
+      .bind(principal.role, now, orderJson, ...target),
     db
       .prepare(
         `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
       SELECT ?,p.team_id,?,?,'update','answer',json_array(p.event_id,p.member_id),
-       json_object('attendance',p.attendance,'carpool',p.carpool,'lunchType',p.lunch_type,'lunchQuantity',${lunchCount()},'version',p.version),
-       json_object('attendance',?,'carpool',?,'lunchType',?,'lunchQuantity',?,'version',p.version+1),?
+       json_object('attendance',p.attendance,'carpool',p.carpool,'lunchType',p.lunch_type,'lunchQuantity',${lunchCount()},'lunchOrders',json(${lunchOrderJson()}),'remarks',p.remarks,'version',p.version),
+       json_object('attendance',?,'carpool',?,'lunchType',?,'lunchQuantity',?,'lunchOrders',json(?),'remarks',?,'version',p.version+1),?
       ${source} AND ${currentSession} AND (${answerDenial('?', '?')}) IS NULL
       AND p.version=? AND p.version<? AND p.version=? AND ? IS NOT NULL
       AND (e.carpool_enabled=1 OR ?='unanswered' OR ?=1) AND (e.lunch_enabled=1 OR ?=0 OR ?=1) AND ${lunchOffered}`,
@@ -95,11 +119,13 @@ export async function saveAnswer(
       .bind(
         id,
         principal.loginId,
-        operator ?? '（未設定）',
+        principal.loginName,
         attendance,
         carpool,
         lunchType,
         lunchQuantity,
+        orderJson,
+        remarks,
         at,
         ...target,
         ...identity,
@@ -113,15 +139,11 @@ export async function saveAnswer(
         Number(keepCarpool),
         lunchType,
         Number(keepLunch),
-        lunchType,
-        lunchType,
-        lunchQuantity,
-        lunchType,
-        lunchType,
+        orderJson,
       ),
     db
       .prepare(
-        `UPDATE event_participants SET attendance=?,carpool=?,lunch_type=?,lunch_quantity=NULLIF(?,0),version=version+1,updated_at=?,updated_by_role=?,updated_by_name=?
+        `UPDATE event_participants SET attendance=?,carpool=?,lunch_type=?,lunch_quantity=NULLIF(?,0),lunch_orders=?,remarks=?,version=version+1,updated_at=?,updated_by_role=?,updated_by_name=?
       WHERE team_id=? AND event_id=? AND member_id=? AND changes()=1 AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)
       RETURNING ${columns()}`,
       )
@@ -130,9 +152,11 @@ export async function saveAnswer(
         carpool,
         lunchType,
         lunchQuantity,
+        orders.length > 1 ? orderJson : null,
+        remarks,
         at,
         principal.role,
-        operator,
+        principal.loginName,
         ...target,
         id,
       ),
@@ -148,8 +172,8 @@ export async function saveAnswer(
       )
       .bind(at, principal.idHash, id),
   ]);
-  const saved = updated.results[0] as ConfirmedAnswer | undefined;
-  if (saved) return { saved } as const;
+  const saved = updated.results[0] as AnswerRow | undefined;
+  if (saved) return { saved: confirmed(saved) } as const;
   if (staged.meta.changes) throw new Error('Answer write did not commit');
   if (!(active.results[0] as { active?: number } | undefined)?.active)
     return { code: 'UNAUTHORIZED' } as const;
@@ -157,7 +181,7 @@ export async function saveAnswer(
   if (!latest) return { code: 'NOT_FOUND' } as const;
   if (latest.denial) return { code: latest.denial } as const;
   if (latest.version !== patch.version)
-    return { code: 'VERSION_CONFLICT', latest } as const;
+    return { code: 'VERSION_CONFLICT', latest: confirmed(latest) } as const;
   if (
     !values ||
     latest.version === Number.MAX_SAFE_INTEGER ||

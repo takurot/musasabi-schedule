@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { operatorName } from '../security/answer-policy';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
 
@@ -20,10 +19,8 @@ export const writeSettings = (clock: () => number) => async (c: Ctx) => {
   const actor = c.get('principal'),
     db = c.env.DB;
   if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
-  const name = operatorName(c.req.header('X-Operator-Name'));
   const input = settings.safeParse(await c.req.json().catch(() => null));
-  if (name === undefined || !input.success)
-    return failure(c, 'INVALID_REQUEST');
+  if (!input.success) return failure(c, 'INVALID_REQUEST');
   const value = input.data.memberNameDisplay,
     now = clock(),
     at = new Date(now).toISOString(),
@@ -40,7 +37,7 @@ export const writeSettings = (clock: () => number) => async (c: Ctx) => {
         receipt,
         actor.teamId,
         actor.loginId,
-        name ?? '（未設定）',
+        actor.loginName,
         actor.teamId,
         actor.teamId,
         value,

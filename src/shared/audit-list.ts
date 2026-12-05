@@ -32,7 +32,7 @@ function validEntityId(kind: string, id: string) {
 
 export const auditFilters = z
   .strictObject({
-    operator: safeText(20).optional(),
+    operator: safeText(80).optional(),
     entityType: z.enum(auditTargetTypes).optional(),
     entityId: safeText(300).optional(),
     from: date.optional(),

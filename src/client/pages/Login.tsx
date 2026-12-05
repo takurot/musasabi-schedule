@@ -10,7 +10,7 @@ import { api, Rejected, type Session } from '../api/client';
 export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
-  const [mode, setMode] = useState<'shared' | 'personal' | 'signup'>('shared');
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [onboarding, setOnboarding] = useState<'create' | 'join'>('create');
   const [teamName, setTeamName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
@@ -34,9 +34,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                         password,
                         onboarding === 'create' ? { teamName } : { inviteCode },
                       )
-                    : mode === 'personal'
-                      ? await api.personalLogin(name, password)
-                      : await api.login(name, password);
+                    : await api.login(name, password);
                 onLogin(account);
               } catch (cause) {
                 setError(
@@ -53,42 +51,13 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
             <VStack gap={6}>
               <VStack gap={2}>
                 <Heading level={1}>
-                  {mode === 'signup' ? '個人アカウントを作成' : 'ログイン'}
+                  {mode === 'signup' ? 'アカウント作成' : 'ログイン'}
                 </Heading>
-                <Text>
-                  {mode === 'shared'
-                    ? 'チームの共有ログインを使用します。'
-                    : '個人アカウントで、所属するチームを切り替えられます。'}
-                </Text>
                 {mode === 'signup' && (
                   <Text>
                     所属がなくなった場合は、以前のログイン名とパスワードで再参加できます。
                   </Text>
                 )}
-                <label className="grid gap-2">
-                  ログイン方法
-                  <select
-                    className="min-h-tap"
-                    value={mode}
-                    disabled={pending}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      if (
-                        value !== 'shared' &&
-                        value !== 'personal' &&
-                        value !== 'signup'
-                      )
-                        return;
-                      setMode(value);
-                      setPassword('');
-                      setError('');
-                    }}
-                  >
-                    <option value="shared">チームの共有ログイン</option>
-                    <option value="personal">個人ログイン</option>
-                    <option value="signup">個人アカウントを作成</option>
-                  </select>
-                </label>
               </VStack>
               <VStack gap={5}>
                 <TextInput
@@ -155,6 +124,19 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                 size="lg"
                 width="100%"
                 isLoading={pending}
+              />
+              <Button
+                type="button"
+                label={mode === 'signup' ? 'ログインに戻る' : 'アカウント作成'}
+                variant="secondary"
+                size="lg"
+                width="100%"
+                isDisabled={pending}
+                onClick={() => {
+                  setMode(mode === 'signup' ? 'login' : 'signup');
+                  setPassword('');
+                  setError('');
+                }}
               />
             </VStack>
           </form>

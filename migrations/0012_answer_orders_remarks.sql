@@ -1,0 +1,2 @@
+ALTER TABLE `event_participants` ADD `lunch_orders` text CONSTRAINT "participants_mixed_lunch_projection" CHECK ("lunch_orders" IS NULL OR ("attendance" = 'present' AND "lunch_quantity" IS NOT NULL AND "lunch_orders" GLOB ('[[]' || '{"menuNumber":' || "lunch_type" || ',"quantity":' || "lunch_quantity" || '},*]')));--> statement-breakpoint
+ALTER TABLE `event_participants` ADD `remarks` text;

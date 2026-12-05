@@ -53,9 +53,7 @@ let host: HTMLElement;
 let root: Root;
 
 const render = (date?: string, canManage = false) =>
-  act(async () =>
-    root.render(<Dashboard date={date} teamId={team} canManage={canManage} />),
-  );
+  act(async () => root.render(<Dashboard date={date} canManage={canManage} />));
 const click = (label: string) =>
   act(async () => {
     const button = [...host.querySelectorAll('button')].find(
@@ -117,49 +115,35 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('keeps notices and team counts while ignoring old child preferences', async () => {
+it('shows the current team in the monthly heading without requesting notifications', async () => {
   const fetcher = fetchWithFeed(() => success({ entries: [entry] }));
-  await render();
-  expect(host.textContent).toContain('チームの通知');
-  const notice = host.querySelector('a[href="/events/some%2Fencoded"]');
-  expect(notice?.textContent).toContain('回答期限が近づいています');
-  expect(notice?.textContent).toContain(entry.title);
-  const item = notice?.closest('li');
-  expect(item?.textContent).toContain('未回答 2人');
-  const created = item?.querySelector('time');
-  expect(created?.dateTime).toBe(entry.createdAt);
-  expect(created?.textContent).toContain('12/2 04:04');
+  await act(async () => root.render(<Dashboard teamName="架空チーム" />));
+  expect(host.querySelector('h1')?.textContent).toBe('架空チーム 月間予定');
+  expect(host.textContent).not.toContain('チームの通知');
+  expect(host.querySelector('a[href="/reports"]')).toBeNull();
   expect(row('open')?.textContent).toContain('出席 1 ／ 欠席 0 ／ 未回答 2');
   expect(host.textContent).not.toContain('自分の子供');
-  expect(host.querySelector('a[href="/reports"]')?.textContent).toBe(
-    '月間集計',
-  );
+  await click('カレンダー');
   await click('翌月');
   const hits = fetcher.mock.calls.map(([path]) => path);
-  expect(hits.filter((path) => path === '/api/notifications')).toHaveLength(1);
+  expect(hits.filter((path) => path === '/api/notifications')).toHaveLength(0);
   expect(hits.filter((path) => path.startsWith('/api/events?'))).toHaveLength(
     2,
   );
   expect(hits.some((path) => path.includes('children'))).toBe(false);
-  expect(host.querySelector('a[href="/events/some%2Fencoded"]')).not.toBeNull();
 });
 
-it('keeps the schedule visible and retries only the failed notifications', async () => {
-  let attempts = 0;
-  const fetcher = fetchWithFeed(() =>
-    ++attempts === 1
-      ? new Response(null, { status: 503 })
-      : success({ entries: [] }),
+it('keeps the month usable when its team name cannot be loaded', async () => {
+  const retry = vi.fn();
+  fetchWithFeed(() => new Response(null, { status: 503 }));
+  await act(async () =>
+    root.render(<Dashboard teamNameFailed retryTeamName={retry} />),
   );
-  await render();
-  expect(host.textContent).toContain('通知を取得できませんでした');
+  expect(host.querySelector('h1')?.textContent).toBe('月間予定');
   expect(row('open')?.textContent).toContain(openEvent.title);
-  await click('通知を再試行');
-  expect(host.textContent).toContain('最近の通知はありません');
+  await click('チーム名を再取得');
+  expect(retry).toHaveBeenCalledTimes(1);
   expect(row('open')?.textContent).toContain(openEvent.title);
-  expect(
-    fetcher.mock.calls.filter(([path]) => path.startsWith('/api/events?')),
-  ).toHaveLength(1);
 });
 
 it('keeps single- and multi-event calendar links and ordinary team counts', async () => {
@@ -239,7 +223,7 @@ it('keeps registration with empty results and distinguishes an empty filter', as
   fetchWithFeed(() => success({ entries: [] }), [openEvent]);
   await render(undefined, true);
   const results = host.querySelector('section[aria-label="月間の予定"]');
-  const create = 'a[href="/admin/events/new"]';
+  const create = 'button[aria-haspopup="dialog"]';
   expect(results?.textContent).toContain(
     '絞り込み条件に一致する予定はありません',
   );
@@ -259,12 +243,10 @@ it('offers a single registration action in an empty day with the selected date a
   await render('2026-12-11', true);
   const results = host.querySelector('section[aria-label="日別の予定"]');
   expect(results?.textContent).toContain('この日の予定はありません');
-  const actions = [...host.querySelectorAll('a')].filter(
-    (link) => link.textContent === '予定を登録',
+  const actions = [...host.querySelectorAll('button')].filter(
+    (button) => button.textContent === '予定を登録',
   );
   expect(actions).toHaveLength(1);
   expect(results?.contains(actions[0])).toBe(true);
-  expect(actions[0].getAttribute('href')).toBe(
-    '/admin/events/new?date=2026-12-11&kind=practice',
-  );
+  expect(actions[0].getAttribute('aria-haspopup')).toBe('dialog');
 });

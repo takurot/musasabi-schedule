@@ -7,7 +7,7 @@ test('予定から未定の弁当を受け付け、注文を残したまま価�
   await page.getByLabel('ログイン名').fill('e2e-admin');
   await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'メニュー' })).toBeVisible();
 
   await page.goto('/admin/events/new?date=2026-12-11&kind=practice');
   await expect(page.getByLabel('開催日')).toHaveValue('2026-12-11');
@@ -32,7 +32,8 @@ test('予定から未定の弁当を受け付け、注文を残したまま価�
     page.getByRole('heading', { name: '架空の弁当受付' }),
   ).toBeVisible();
 
-  const eventPath = new URL(page.url()).pathname;
+  const detailUrl = page.url();
+  const eventPath = new URL(detailUrl).pathname;
   const menusPath = `/api${eventPath}/lunch-menus`;
   const initial = await page.request.get(menusPath);
   expect(initial.ok()).toBeTruthy();
@@ -62,20 +63,21 @@ test('予定から未定の弁当を受け付け、注文を残したまま価�
   );
   expect(answer.ok()).toBeTruthy();
 
-  const edit = `/admin/events/${eventPath.split('/').at(-1)}#lunch`;
-  await page.goto(edit);
-  await lunches.getByRole('button', { name: /番号7.*注文3個/ }).click();
-  await lunches
+  await page.reload();
+  const open = page.getByRole('button', { name: '弁当を編集', exact: true });
+  await open.click();
+  const editor = page.getByRole('dialog', { name: 'この予定の弁当' });
+  await expect(page).toHaveURL(detailUrl);
+  await editor.getByRole('button', { name: /番号7.*注文3個/ }).click();
+  await editor
     .getByRole('textbox', { name: 'メニュー名（任意）' })
     .fill('架空の弁当');
-  await lunches.getByRole('textbox', { name: '価格（円・任意）' }).fill('650');
-  const save = page.getByRole('button', { name: '予定を保存' });
+  await editor.getByRole('textbox', { name: '価格（円・任意）' }).fill('650');
+  const save = editor.getByRole('button', { name: '弁当を保存' });
   await save.click();
-  const confirmation = page.getByRole('alertdialog', {
-    name: '価格を変更しますか？',
-  });
-  await expect(confirmation.getByText(/番号7/)).toBeVisible();
-  await confirmation.getByRole('button', { name: '取り消す' }).click();
+  const confirmation = editor.getByRole('alert');
+  await expect(confirmation).toContainText('番号7');
+  await editor.getByRole('button', { name: '価格変更を取り消す' }).click();
 
   const unchanged = await page.request.get(menusPath);
   expect((await unchanged.json()).data.menus[6]).toMatchObject({
@@ -83,15 +85,20 @@ test('予定から未定の弁当を受け付け、注文を残したまま価�
     orderedQuantity: 3,
   });
   await save.click();
-  await confirmation.getByRole('button', { name: '確定する' }).click();
+  await editor.getByRole('button', { name: '価格変更を確定' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page).toHaveURL(detailUrl);
+  await expect(open).toBeFocused();
   await expect(
-    page.getByRole('heading', { name: '架空の弁当受付' }),
+    page
+      .getByRole('region', { name: '弁当の選択肢' })
+      .getByText(/7番.*架空の弁当/),
   ).toBeVisible();
 
-  await page.goto(edit);
-  await lunches.getByRole('button', { name: /番号7.*注文3個/ }).click();
+  await open.click();
+  await editor.getByRole('button', { name: /番号7.*注文3個/ }).click();
   await expect(
-    lunches.getByRole('textbox', { name: '価格（円・任意）' }),
+    editor.getByRole('textbox', { name: '価格（円・任意）' }),
   ).toHaveValue('650');
   const participants = await page.request.get(`/api${eventPath}/participants`);
   expect(participants.ok()).toBeTruthy();
@@ -104,4 +111,97 @@ test('予定から未定の弁当を受け付け、注文を残したまま価�
       }),
     ]),
   );
+});
+
+test('registers without leaving the calendar and guards unsaved input', async ({
+  page,
+}) => {
+  await page.goto('/login');
+  await page.getByLabel('ログイン名').fill('e2e-admin');
+  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
+  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'メニュー' })).toBeVisible();
+
+  await page.goto('/?month=2026-12&type=other');
+  const calendar = page.getByRole('button', {
+    name: 'カレンダー',
+    exact: true,
+  });
+  await calendar.click();
+  const open = page.getByRole('button', { name: '予定を登録', exact: true });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: '予定登録' });
+  await dialog.getByLabel('予定名').fill('モーダルの架空予定');
+  await dialog.getByLabel('開催日').fill('2026-12-15');
+  await dialog.getByLabel('集合時刻', { exact: true }).fill('09:15');
+  const cancel = dialog.getByRole('button', {
+    name: 'キャンセル',
+    exact: true,
+  });
+  await cancel.focus();
+  await cancel.press('Enter');
+  await expect(dialog.getByText('未保存の変更を破棄しますか？')).toBeVisible();
+  await dialog.getByRole('button', { name: '編集を続ける' }).click();
+  await expect(cancel).toBeFocused();
+  await expect(dialog.getByLabel('集合時刻', { exact: true })).toHaveValue(
+    '09:15',
+  );
+  await dialog.getByRole('button', { name: '予定を保存' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/month=2026-12&type=other/);
+  await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+  await expect(open).toBeFocused();
+  await page.getByRole('link', { name: '登録した予定を開く' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'モーダルの架空予定' }),
+  ).toBeVisible();
+  await expect(page.getByText('集合：09:15')).toBeVisible();
+});
+
+test('reconciles an unknown registration against the submitted month before reopening', async ({
+  page,
+}, info) => {
+  await page.goto('/login');
+  await page.getByLabel('ログイン名').fill('e2e-admin');
+  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
+  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'メニュー' })).toBeVisible();
+  await page.goto('/?month=2026-12');
+
+  let releaseReadback!: () => void;
+  const readback = new Promise<void>((resolve) => {
+    releaseReadback = resolve;
+  });
+  await page.route('**/api/admin/operations/*', (route) => route.abort());
+  await page.route('**/api/events?month=2027-01', async (route) => {
+    await readback;
+    await route.continue();
+  });
+  await page.route('**/api/events', async (route) => {
+    const committed = await route.fetch();
+    expect(committed.status()).toBe(200);
+    await route.abort();
+  });
+
+  const open = page.getByRole('button', { name: '予定を登録', exact: true });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: '予定登録' });
+  const title = '結果を再確認する架空予定 ' + info.project.name;
+  await dialog.getByLabel('予定名').fill(title);
+  await dialog.getByLabel('開催日').fill('2027-01-02');
+  await dialog.getByRole('button', { name: '予定を保存' }).click();
+  await expect(dialog.getByText(/保存結果を確認できません/)).toBeVisible();
+  await expect(
+    dialog.getByRole('button', { name: '予定を保存' }),
+  ).toBeDisabled();
+  await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  const discard = dialog.getByRole('button', { name: '破棄する' });
+  if (await discard.isVisible()) await discard.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeDisabled();
+  await expect(page.getByText('登録先の予定を取得しています…')).toBeVisible();
+  releaseReadback();
+  await expect(open).toBeEnabled();
+  await page.getByRole('link', { name: /1月2日.*の予定/ }).click();
+  await expect(page.getByRole('link', { name: title })).toBeVisible();
 });

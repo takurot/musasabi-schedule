@@ -16,12 +16,15 @@ import {
   sessionBindings,
   type Role,
 } from '../security/session';
+import { recordFailure } from '../security/failure-limit';
 import {
-  clearFailureAfterWrite,
-  lockedUntil,
-  recordFailure,
-} from '../security/failure-limit';
-import { rateLimited } from './login';
+  clearLoginFailures,
+  loginHandler,
+  loginThrottle,
+  loginUnlocked,
+  rateLimited,
+  sharedLoginExists,
+} from './login';
 
 const day = 86_400_000;
 const loginName = z
@@ -49,7 +52,6 @@ const signup = z
     z.strictObject({ ...credentials, inviteCode }),
   ])
   .refine(({ password }) => [...password].length >= 10);
-const login = z.strictObject(credentials);
 const teamInput = z.strictObject({ teamName });
 const inviteInput = z.strictObject({ inviteCode });
 const switchInput = z.strictObject({ teamId });
@@ -175,16 +177,6 @@ function consumeInvitation(db: D1Database, hash: string, sessionId: string) {
     .bind(hash, sessionId);
 }
 
-function failureKey(
-  c: Ctx,
-  ip: (request: Request) => string | null,
-  name: string,
-) {
-  const address = ip(c.req.raw);
-  if (!address) throw new Error('Missing trusted IP');
-  return digest(JSON.stringify(['personal-login', name, address]));
-}
-
 export const signupPersonal =
   (clock: () => number, ip: (request: Request) => string | null) =>
   async (c: Ctx) => {
@@ -221,12 +213,15 @@ export const signupPersonal =
     const register: D1PreparedStatement[] = [];
     let guard = 'EXISTS (SELECT 1 FROM personal_accounts WHERE id=?)';
     let parameters: unknown[] = [account];
-    let reclaimKey: string | null = null;
+    let reclaimKeys: string[] | null = null;
     if (existing) {
       if (existing.hasTeams) return failure(c, 'VERSION_CONFLICT');
-      const key = await failureKey(c, ip, input.loginName);
-      reclaimKey = key;
-      const earlyLock = await lockedUntil(db, key, clock());
+      const {
+        key,
+        keys,
+        lock: earlyLock,
+      } = await loginThrottle(c, ip, input.loginName, clock());
+      reclaimKeys = keys;
       if (earlyLock !== null)
         return rateLimited(c, (earlyLock - clock()) / 1000);
       if (!(await matchesPassword(input.password, existing))) {
@@ -238,14 +233,15 @@ export const signupPersonal =
       }
       guard = `EXISTS (SELECT 1 FROM personal_accounts WHERE id=? AND password_hash=? AND salt=? AND iterations=?)
         AND NOT EXISTS (SELECT 1 FROM account_team_memberships WHERE account_id=?)
-        AND NOT EXISTS (SELECT 1 FROM auth_failures WHERE key=? AND failures=5 AND expires_at>?)`;
+        AND NOT ${sharedLoginExists} AND ${loginUnlocked}`;
       parameters = [
         account,
         existing.password_hash,
         existing.salt,
         existing.iterations,
         account,
-        key,
+        input.loginName,
+        ...keys,
         now,
       ];
     } else {
@@ -254,7 +250,8 @@ export const signupPersonal =
         db
           .prepare(
             `INSERT INTO personal_accounts(id,login_name,password_hash,salt,iterations)
-         SELECT ?,?,?,?,? WHERE ${target.role === 'general' ? validInvitation : '1'}
+         SELECT ?,?,?,?,? WHERE NOT ${sharedLoginExists}
+           AND ${target.role === 'general' ? validInvitation : '1'}
          ON CONFLICT(login_name) DO NOTHING`,
           )
           .bind(
@@ -263,6 +260,7 @@ export const signupPersonal =
             credential.passwordHash,
             credential.salt,
             credential.iterations,
+            input.loginName,
             ...(target.role === 'general'
               ? [target.hash, target.team, now]
               : []),
@@ -296,7 +294,7 @@ export const signupPersonal =
       ...register,
       ...membership,
       activate(db, account, target.team, session.idHash, now, 'changes()=1'),
-      ...(reclaimKey ? [clearFailureAfterWrite(db, reclaimKey)] : []),
+      ...(reclaimKeys ? [clearLoginFailures(db, reclaimKeys)] : []),
       ...(target.role === 'general'
         ? [consumeInvitation(db, target.hash, session.idHash)]
         : []),
@@ -318,60 +316,10 @@ export const signupPersonal =
     });
   };
 
-export const loginPersonal =
-  (clock: () => number, getIp: (request: Request) => string | null) =>
-  async (c: Ctx) => {
-    const parsed = login.safeParse(await json(c));
-    if (!parsed.success) return failure(c, 'INVALID_REQUEST');
-    const { loginName, password } = parsed.data;
-    const db = c.env.DB;
-    const key = await failureKey(c, getIp, loginName);
-    const earlyLock = await lockedUntil(db, key, clock());
-    if (earlyLock !== null) return rateLimited(c, (earlyLock - clock()) / 1000);
-    const account = await db
-      .prepare(
-        'SELECT id,password_hash,salt,iterations FROM personal_accounts WHERE login_name=?',
-      )
-      .bind(loginName)
-      .first<Credential & { id: string }>();
-    if (!(await matchesPassword(password, account)) || !account) {
-      const now = clock();
-      const lock = await recordFailure(db, key, now);
-      return lock === null
-        ? failure(c, 'INVALID_CREDENTIALS')
-        : rateLimited(c, (lock - now) / 1000);
-    }
-    const target = await db
-      .prepare(
-        `${selectedMembership} ORDER BY (l.role='admin') DESC,m.team_id LIMIT 1`,
-      )
-      .bind(account.id)
-      .first<TeamSession>();
-    if (!target) return failure(c, 'INVALID_CREDENTIALS');
-    const session = await newSession();
-    const now = clock();
-    const [inserted] = await db.batch([
-      activate(
-        db,
-        account.id,
-        target.teamId,
-        session.idHash,
-        now,
-        `EXISTS (SELECT 1 FROM personal_accounts a WHERE a.id=m.account_id
-          AND a.password_hash=? AND a.salt=? AND a.iterations=?)
-         AND NOT EXISTS (SELECT 1 FROM auth_failures WHERE key=? AND failures=5 AND expires_at>?)`,
-        [account.password_hash, account.salt, account.iterations, key, now],
-      ),
-      clearFailureAfterWrite(db, key),
-    ]);
-    if (inserted.results.length !== 1) {
-      const lock = await lockedUntil(db, key, now);
-      return lock === null
-        ? failure(c, 'INVALID_CREDENTIALS')
-        : rateLimited(c, (lock - now) / 1000);
-    }
-    return finishActivation(c, session.token, target);
-  };
+export const loginPersonal = (
+  clock: () => number,
+  getIP: (request: Request) => string | null,
+) => loginHandler(clock, getIP, true);
 
 export async function readAccountTeams(c: Ctx) {
   const actor = c.get('principal'),
