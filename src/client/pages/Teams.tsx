@@ -14,12 +14,17 @@ const errorMessage = (cause: unknown) =>
 
 export function MyTeams({
   session,
+  teams,
+  failed,
+  retry,
   onSwitch,
 }: {
   session: Session;
+  teams: Awaited<ReturnType<typeof api.accountTeams>>['teams'] | undefined;
+  failed: boolean;
+  retry: () => void;
   onSwitch: (session: Session) => void;
 }) {
-  const teams = useResource(session.teamId, api.accountTeams);
   const [teamName, setTeamName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [pending, setPending] = useState(false);
@@ -41,14 +46,13 @@ export function MyTeams({
   return (
     <section aria-label="所属チーム">
       <VStack gap={4}>
-        <Heading level={1}>所属チーム</Heading>
-        {teams.failed && (
-          <Button label="所属チームを再取得" clickAction={teams.retry} />
-        )}
+        <Heading level={2}>所属チーム</Heading>
+        {!teams && !failed && <output>所属チームを読み込み中…</output>}
+        {failed && <Button label="所属チームを再取得" clickAction={retry} />}
         <VStack gap={2}>
-          {teams.data?.teams.map((team) => (
-            <HStack gap={2} key={team.teamId}>
-              <Text>
+          {teams?.map((team) => (
+            <HStack gap={2} wrap="wrap" vAlign="center" key={team.teamId}>
+              <Text className="min-w-0 max-w-full wrap-anywhere">
                 {team.teamName}（{roleName[team.role]}）
               </Text>
               {team.teamId === session.teamId ? (
@@ -60,7 +64,9 @@ export function MyTeams({
                   clickAction={() =>
                     void activate(() => api.switchTeam(team.teamId))
                   }
-                />
+                >
+                  切り替える
+                </Button>
               )}
             </HStack>
           ))}

@@ -172,6 +172,8 @@ test('personal onboarding and team switching preserve membership roles', async (
   browser,
 }, info) => {
   const name = 'e2e-owner-' + info.project.name;
+  const white = '架空チーム白'.repeat(8);
+  const teamInHeader = page.getByRole('banner');
   await page.goto('/login');
   await page.getByLabel('ログイン方法').selectOption('signup');
   await page.getByLabel('ログイン名').fill(name);
@@ -179,6 +181,12 @@ test('personal onboarding and team switching preserve membership roles', async (
   await page.getByLabel(/^チーム名/).fill('架空チーム青');
   await page.getByRole('button', { name: '作成して開始' }).click();
   await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
+  await expect(
+    teamInHeader.getByText('架空チーム青', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    teamInHeader.getByRole('link', { name: '所属チーム' }),
+  ).toHaveCount(0);
   await page.getByRole('link', { name: '設定', exact: true }).click();
   await page.getByText('操作者名の設定', { exact: true }).click();
   await page
@@ -191,12 +199,21 @@ test('personal onboarding and team switching preserve membership roles', async (
   await expect(page.getByRole('list', { name: '操作履歴' })).toContainText(
     '最初の管理者',
   );
-  await page.getByRole('link', { name: '所属チーム', exact: true }).click();
-  await expect(page.getByText('架空チーム青（管理）')).toBeVisible();
+  await expect(
+    page
+      .getByRole('region', { name: '所属チーム' })
+      .getByText('架空チーム青（管理）'),
+  ).toBeVisible();
   await page.getByLabel('新しいチーム名').fill('架空チーム緑');
   await page.getByRole('button', { name: 'チームを作成', exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
-  await page.getByRole('link', { name: '所属チーム', exact: true }).click();
+  await expect(
+    teamInHeader.getByText('架空チーム緑', { exact: true }),
+  ).toBeVisible();
+  await page.goto('/teams');
+  await expect(
+    page.getByRole('heading', { name: '設定', exact: true }),
+  ).toBeVisible();
   await expect(page.getByText('架空チーム緑（管理）')).toBeVisible();
   await page.getByRole('button', { name: '架空チーム青 に切り替え' }).click();
   await expect(page).toHaveURL(/\/$/);
@@ -224,21 +241,53 @@ test('personal onboarding and team switching preserve membership roles', async (
     await expect(
       joined.getByRole('button', { name: 'ログアウト' }),
     ).toBeVisible();
-    await joined.getByRole('link', { name: '所属チーム', exact: true }).click();
+    const joinedHeader = joined.getByRole('banner');
+    await expect(
+      joinedHeader.getByText('架空チーム青', { exact: true }),
+    ).toBeVisible();
+    await joined.getByRole('link', { name: '個人設定', exact: true }).click();
     await expect(joined.getByText('架空チーム青（一般）')).toBeVisible();
     await expect(joined.getByText('架空チーム緑（管理）')).toHaveCount(0);
-    await joined.getByLabel('新しいチーム名').fill('架空チーム白');
+    await joined.getByLabel('新しいチーム名').fill(white);
     await joined
       .getByRole('button', { name: 'チームを作成', exact: true })
       .click();
     const mainNav = joined.getByRole('navigation', { name: 'メイン' });
     const settings = mainNav.getByRole('link', { name: '設定', exact: true });
     await expect(settings).toBeVisible();
-    await joined.getByRole('link', { name: '所属チーム', exact: true }).click();
-    await joined
-      .getByRole('button', { name: '架空チーム青 に切り替え' })
-      .click();
+    await expect(joinedHeader.getByText(white, { exact: true })).toBeVisible();
+    if (info.project.name === 'mobile') {
+      await joined.setViewportSize({ width: 320, height: 844 });
+      expect(
+        await joined.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(320);
+    }
+    await settings.click();
+    const switchToBlue = joined.getByRole('button', {
+      name: '架空チーム青 に切り替え',
+    });
+    await expect(switchToBlue).toBeVisible();
+    await joined.route('**/api/account/teams', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      await route.fulfill({ status: 503, json: {} });
+    });
+    await switchToBlue.click();
     await expect(settings).toHaveCount(0);
+    await expect(joinedHeader.getByText(white, { exact: true })).toHaveCount(0);
+    const retryName = joinedHeader.getByRole('button', {
+      name: 'チーム名を再取得',
+    });
+    await expect(retryName).toBeVisible();
+    await joined.unroute('**/api/account/teams');
+    await retryName.click();
+    await expect(
+      joinedHeader.getByText('架空チーム青', { exact: true }),
+    ).toBeVisible();
+    await joined.goto('/teams');
+    await expect(
+      joined.getByRole('heading', { name: '個人設定' }),
+    ).toBeVisible();
+    await expect(joined.getByRole('link', { name: '選手管理' })).toHaveCount(0);
     for (const legacyPath of ['/admin/settings', '/settings', '/account']) {
       await joined.goto(legacyPath);
       await expect(
@@ -357,5 +406,22 @@ for (const role of ['admin', 'general'] as const) {
     await expect(nav).toHaveCSS('background-color', 'rgb(30, 30, 30)');
     await page.reload();
     await expect(theme).toHaveAccessibleName('表示テーマ（端末に合わせる）');
+    const header = page.getByRole('banner');
+    await expect(
+      header.getByText('架空むささびチーム', { exact: true }),
+    ).toBeVisible();
+    await expect(header.getByRole('link', { name: '個人設定' })).toHaveCount(0);
+    const brand = header.getByRole('link', {
+      name: 'musasabi、予定トップへ',
+      exact: true,
+    });
+    if (info.project.name === 'mobile') await brand.tap();
+    else {
+      await brand.focus();
+      await expect(brand).toBeFocused();
+      await brand.press('Enter');
+    }
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole('heading', { name: '月間予定' })).toBeVisible();
   });
 }

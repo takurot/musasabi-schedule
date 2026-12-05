@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Layout, LayoutContent, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -11,9 +11,11 @@ import { OperatorSettings } from '../components/OperatorSettings';
 export function AdminSettings({
   personal,
   teamId,
+  teams,
 }: {
   personal?: true;
   teamId: string;
+  teams?: ReactNode;
 }) {
   return (
     <Layout>
@@ -21,7 +23,7 @@ export function AdminSettings({
         <VStack gap={4}>
           <Heading level={1}>設定</Heading>
           <Button label="選手管理" href="/admin/members" />
-          <Button label="弁当メニュー管理" href="/admin/lunch-menus" />
+          {teams}
           <OperatorSettings teamId={teamId} />
           <TeamSettings />
           <TeamMemberships />

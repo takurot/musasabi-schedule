@@ -916,42 +916,27 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
     colorScheme: info.project.name === 'mobile' ? 'dark' : 'light',
   });
   await login(page);
-  const editMenu = async () => {
-    await page.goto('/admin/settings');
-    await page.getByRole('link', { name: '弁当メニュー管理' }).click();
-    await page.getByRole('button', { name: 'メニュー5を編集' }).click();
-    const editor = page.getByRole('dialog');
-    await expect(editor).toBeVisible();
-    return editor;
+  const presetPath = '/api/lunch-menus/5';
+  const headers = { Origin: new URL(page.url()).origin };
+  const preset = {
+    name: menuName,
+    priceYen: 650,
+    description: '検証用メニュー',
+    enabled: true,
   };
-  let editor = await editMenu();
-  await editor.getByLabel('メニュー名').fill(menuName);
-  await editor.getByLabel('価格（円）').fill('650');
-  await editor.getByLabel('説明').fill('検証用メニュー');
-  await editor
-    .getByRole('checkbox', { name: '注文を受け付ける' })
-    .setChecked(true);
-  await editor.getByRole('button', { name: '設定を保存', exact: true }).click();
-  await expect(editor.getByText('メニュー設定を保存しました。')).toBeVisible();
-  await editor.locator('input[type="file"]').setInputFiles({
-    name: 'synthetic-lunch.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from(
+  const savedPreset = await page.request.patch(presetPath, {
+    headers,
+    data: preset,
+  });
+  expect(savedPreset.status()).toBe(200);
+  const uploaded = await page.request.put(`${presetPath}/image`, {
+    headers: { ...headers, 'Content-Type': 'image/png' },
+    data: Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
       'base64',
     ),
   });
-  await editor.getByRole('button', { name: '画像を保存' }).click();
-  await expect(editor.getByText('画像を保存しました。')).toBeVisible();
-  const preview = editor.getByRole('img', {
-    name: 'メニュー5の画像プレビュー',
-  });
-  await expect(preview).toBeVisible();
-  await expect
-    .poll(() =>
-      preview.evaluate((image: HTMLImageElement) => image.naturalWidth),
-    )
-    .toBe(1);
+  expect(uploaded.status()).toBe(200);
 
   const created = await page.request.post('/api/events', {
     headers: { Origin: new URL(page.url()).origin },
@@ -994,15 +979,15 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
     summary.getByText('総額 1,950 円', { exact: true }),
   ).toBeVisible();
 
-  editor = await editMenu();
-  await editor.getByLabel('価格（円）').fill('725');
-  await editor
-    .getByRole('checkbox', { name: '注文を受け付ける' })
-    .setChecked(false);
-  await editor.getByRole('button', { name: '設定を保存', exact: true }).click();
-  await expect(editor.getByText('メニュー設定を保存しました。')).toBeVisible();
-  await editor.getByRole('button', { name: '画像を削除' }).click();
-  await expect(editor.getByText('画像を削除しました。')).toBeVisible();
+  const changedPreset = await page.request.patch(presetPath, {
+    headers,
+    data: { ...preset, priceYen: 725, enabled: false },
+  });
+  expect(changedPreset.status()).toBe(200);
+  const clearedImage = await page.request.delete(`${presetPath}/image`, {
+    headers,
+  });
+  expect(clearedImage.status()).toBe(200);
   await page.goto(path);
   await expect(
     summary.getByText('総額 1,950 円', { exact: true }),

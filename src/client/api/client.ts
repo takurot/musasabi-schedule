@@ -8,12 +8,7 @@ import {
 import { csvIntentHeader } from '../../shared/csv-export';
 import { auditPage } from '../../shared/audit-list';
 import { notificationFeed } from '../../shared/notifications';
-import {
-  eventLunchMenuList,
-  lunchMenu,
-  lunchMenuList,
-  type lunchMenuUpdate,
-} from '../../shared/lunch-menu';
+import { eventLunchMenuList } from '../../shared/lunch-menu';
 import { memberRecord } from '../../shared/member-input';
 import {
   confirmedAnswer,
@@ -47,7 +42,6 @@ async function request<T extends z.ZodType>(
   options?: {
     method: string;
     body?: unknown;
-    file?: File;
     operationId?: string;
   },
 ): Promise<z.infer<T>> {
@@ -56,10 +50,8 @@ async function request<T extends z.ZodType>(
   const team = activeTeamId();
   if (team) headers['X-Team-Context'] = team;
   const requestBody =
-    options?.file ??
-    (options?.body === undefined ? undefined : JSON.stringify(options.body));
-  if (requestBody !== undefined)
-    headers['Content-Type'] = options?.file?.type ?? 'application/json';
+    options?.body === undefined ? undefined : JSON.stringify(options.body);
+  if (requestBody !== undefined) headers['Content-Type'] = 'application/json';
   if (options?.operationId) headers['X-Operation-Id'] = options.operationId;
   const operator = options && activeOperator();
   if (operator) headers['X-Operator-Name'] = encodeURIComponent(operator);
@@ -71,7 +63,6 @@ async function request<T extends z.ZodType>(
       ? {
           method: options.method,
           ...(requestBody === undefined ? {} : { body: requestBody }),
-          ...(options.file ? { mode: 'same-origin', redirect: 'error' } : {}),
         }
       : {}),
   });
@@ -223,13 +214,6 @@ export const api = {
       { method: 'DELETE' },
     ),
   notifications: () => request('/notifications', notificationFeed),
-  lunchMenus: () => request('/lunch-menus', lunchMenuList),
-  writeLunchMenu: (number: number, body: z.input<typeof lunchMenuUpdate>) =>
-    request(`/lunch-menus/${number}`, lunchMenu, { method: 'PATCH', body }),
-  uploadLunchMenuImage: (number: number, file: File) =>
-    request(`/lunch-menus/${number}/image`, lunchMenu, { method: 'PUT', file }),
-  removeLunchMenuImage: (number: number) =>
-    request(`/lunch-menus/${number}/image`, lunchMenu, { method: 'DELETE' }),
   eventLunchMenus: (id: string) =>
     request(`${eventPath(id)}/lunch-menus`, eventLunchMenuList),
   teamSettings: () =>
