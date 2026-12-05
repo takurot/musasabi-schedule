@@ -27,8 +27,9 @@ async function login(
   ).toBeVisible();
 }
 
-async function openLunchAnswer(row: Locator) {
+async function openLunchAnswer(page: Page, row: Locator) {
   await row.getByRole('button', { name: /の弁当を編集/ }).click();
+  return page.getByRole('dialog', { name: '弁当の注文', exact: true });
 }
 
 test('TC-026 ignores legacy child filters and the old operator setting', async ({
@@ -311,13 +312,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
       ] as const;
       for (const [field, name, value] of values) {
         await test.step(`${field}を保存`, async () => {
-          if (field === '弁当') {
-            await openLunchAnswer(row);
-            await row
-              .getByRole('combobox', { name: '弁当の種類を追加' })
-              .selectOption('2');
-          }
-          const input = row.getByRole('combobox', {
+          const form =
+            field === '弁当' ? await openLunchAnswer(general, row) : row;
+          const input = form.getByRole('combobox', {
             name: field === '弁当' ? name : `${player}の${name}`,
             exact: true,
           });
@@ -335,16 +332,17 @@ for (const colorScheme of ['light', 'dark'] as const) {
           ]);
           expect(saved.status()).toBe(200);
           await expect(
-            row.getByRole('status').filter({ hasText: /^保存済み$/ }),
+            form.getByRole('status').filter({ hasText: /^保存済み$/ }),
           ).toBeVisible();
         });
       }
       await general.reload();
       await expect(rows).toHaveCount(1);
       for (const [field, name, value] of values) {
-        if (field === '弁当') await openLunchAnswer(row);
+        const form =
+          field === '弁当' ? await openLunchAnswer(general, row) : row;
         await expect(
-          row.getByRole('combobox', {
+          form.getByRole('combobox', {
             name: field === '弁当' ? name : `${player}の${name}`,
             exact: true,
           }),
@@ -1055,18 +1053,14 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
   const participant = page
     .getByRole('heading', { name: /^架空 選手01/ })
     .locator('xpath=ancestor::li[1]');
-  await openLunchAnswer(participant);
-  const choices = participant.getByRole('combobox', {
-    name: '弁当の種類を追加',
-  });
-  await expect(choices).toBeEnabled();
-  await choices.selectOption('5');
-  const quantity = participant.getByRole('combobox', { name: '5番の個数' });
+  const meal = await openLunchAnswer(page, participant);
+  const quantity = meal.getByRole('combobox', { name: '5番の個数' });
   await expect(quantity).toHaveValue('0');
   await quantity.selectOption('3');
   await expect(
-    participant.getByRole('status').filter({ hasText: /^保存済み$/ }),
+    meal.getByRole('status').filter({ hasText: /^保存済み$/ }),
   ).toBeVisible();
+  await meal.getByRole('button', { name: '閉じる', exact: true }).click();
   const summary = page.locator('#summary');
   await expect(
     summary.getByText('総額 1,950 円', { exact: true }),
@@ -1092,7 +1086,7 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
       oldImage.evaluate((image: HTMLImageElement) => image.naturalWidth),
     )
     .toBe(1);
-  await openLunchAnswer(participant);
+  await openLunchAnswer(page, participant);
   await expect(quantity).toHaveValue('3');
 });
 
@@ -1315,7 +1309,7 @@ test('PWA registers on the real Worker and stores only immutable static assets',
     const lunch = member.getByRole('button', { name: /の弁当を編集/ });
     if (await lunch.count()) await expect(lunch).toBeDisabled();
     await expect(
-      member.getByRole('combobox', { name: '弁当の種類を追加' }),
+      page.getByRole('dialog', { name: '弁当の注文', exact: true }),
     ).toHaveCount(0);
     expect(
       await page.evaluate(() =>

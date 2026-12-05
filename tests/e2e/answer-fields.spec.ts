@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { assertRenderedContrast } from './contrast';
+import type { AnswerPatch } from '../../src/shared/schemas';
 
 async function openFixture(page: Page, title: string, memberIds: string[]) {
   await page.goto('/login');
@@ -78,33 +79,81 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await expect(row.getByText('保存済み')).toBeVisible();
   await expect(carpool).toHaveCSS('background-color', green);
   const lunch = row.getByRole('button', { name: /の弁当を編集/ });
+  const meal = page.getByRole('dialog', { name: '弁当の注文', exact: true });
+  const close = meal.getByRole('button', { name: '閉じる', exact: true });
+  const quantity = (number: number) =>
+    meal.getByRole('combobox', { name: `${number}番の個数`, exact: true });
+  const filter = page.getByRole('combobox', { name: '出欠で絞り込み' });
+  await filter.selectOption('present');
+  await remarks.fill('架空の未保存の備考');
   await expect(lunch).toHaveCSS('background-color', gray);
-  await lunch.click();
-  await expect(attendanceInput).toBeVisible();
-  const add = row.getByRole('combobox', { name: '弁当の種類を追加' });
-  await expect(add).toBeFocused();
-  let patches = 0;
-  page.on('request', (request) => {
-    if (
-      request.method() === 'PATCH' &&
-      request.url().includes('/participants/')
-    )
-      patches++;
+
+  const endpoint = `**/api${new URL(page.url()).pathname}/participants/demo-member-01`;
+  const patches: AnswerPatch[] = [];
+  let releaseFirst!: () => void;
+  const firstResponse = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
   });
-  for (const number of ['1', '2', '3']) {
-    await add.selectOption(number);
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const patch = route.request().postDataJSON() as AnswerPatch;
+    patches.push(patch);
+    const first = patches.length === 1;
+    const response = await route.fetch();
+    if (first) await firstResponse;
+    await route.fulfill({ response });
+  });
+  try {
+    await lunch.click();
+    await expect(meal.getByText('架空 選手01', { exact: true })).toBeVisible();
+    await expect(meal.getByRole('combobox')).toHaveCount(5);
+    for (const number of [1, 2, 3, 4, 5])
+      await expect(quantity(number)).toHaveValue('0');
+    await quantity(1).selectOption('0');
+    await page.keyboard.press('Escape');
+    await expect(meal).toHaveCount(0);
+    await expect(lunch).toBeFocused();
+    expect(patches).toEqual([]);
+    await expect(filter).toHaveValue('present');
+    await expect(remarks).toHaveValue('架空の未保存の備考');
+
+    await lunch.click();
+    await quantity(1).selectOption('1');
+    await expect(meal.getByText('保存中…', { exact: true })).toBeVisible();
+    await expect.poll(() => patches.length).toBe(1);
     await expect(
-      row.getByRole('combobox', { name: `${number}番の個数` }),
-    ).toHaveValue('0');
+      quantity(3).locator('option[value="10"]:not([disabled])'),
+    ).toHaveCount(0);
+    await quantity(3).selectOption('1');
+    await expect(quantity(1)).toHaveValue('1');
+    await expect(quantity(3)).toHaveValue('1');
+    expect(patches).toHaveLength(1);
+  } finally {
+    releaseFirst();
   }
-  expect(patches).toBe(0);
-  await row.getByRole('combobox', { name: '1番の個数' }).selectOption('1');
-  await row.getByRole('combobox', { name: '3番の個数' }).selectOption('1');
-  await expect(row.getByText('保存済み')).toBeVisible();
-  expect(patches).toBe(2);
-  await row.getByRole('button', { name: '回答編集を閉じる' }).click();
+  await expect(meal.getByText('保存済み', { exact: true })).toBeVisible();
+  await expect.poll(() => patches.length).toBe(2);
+  expect(patches).toEqual([
+    {
+      version: patches[0].version,
+      lunchOrders: [{ menuNumber: 1, quantity: 1 }],
+    },
+    {
+      version: patches[0].version + 1,
+      lunchOrders: [
+        { menuNumber: 1, quantity: 1 },
+        { menuNumber: 3, quantity: 1 },
+      ],
+    },
+  ]);
+  await page.unroute(endpoint);
+  await close.click();
   await expect(lunch).toBeFocused();
   await expect(lunch).toHaveText(/1番 1個・3番 1個（計2個）/);
+  await expect(filter).toHaveValue('present');
+  await expect(remarks).toHaveValue('架空の未保存の備考');
+  await expect(attendanceInput).toHaveValue('present');
+  await expect(carpool).toHaveValue('required');
 
   await page.reload();
   await expect(lunch).toHaveText(/1番 1個・3番 1個（計2個）/);
@@ -115,19 +164,31 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   );
   await expect(remarks).toHaveValue('架空の理由\n二行目');
   await lunch.click();
-  await expect(row.getByRole('combobox', { name: '2番の個数' })).toHaveCount(0);
-  await row.getByRole('combobox', { name: '1番の個数' }).selectOption('0');
-  await expect(row.getByRole('combobox', { name: '1番の個数' })).toHaveValue(
-    '0',
+  await expect(quantity(1)).toHaveValue('1');
+  await expect(quantity(2)).toHaveValue('0');
+  await expect(quantity(3)).toHaveValue('1');
+
+  await page.route(
+    endpoint,
+    async (route) => {
+      const committed = await route.fetch();
+      expect(committed.status()).toBe(200);
+      await route.abort();
+    },
+    { times: 1 },
   );
-  await expect(row.getByText('保存済み')).toBeVisible();
-  await expect(lunch).toHaveText(/3番 1個/);
-  await expect(lunch).not.toHaveText(/1番 1個/);
-  await row.getByRole('combobox', { name: '3番の個数' }).selectOption('0');
-  await expect(row.getByText('保存済み')).toBeVisible();
+  await quantity(1).selectOption('0');
+  await expect(meal.getByText(/保存結果を確認できません/)).toBeVisible();
+  await expect(quantity(3)).toBeDisabled();
+  await meal.getByRole('button', { name: '最新値を再取得' }).click();
+  await meal.getByRole('button', { name: '確認を閉じる' }).click();
+  await expect(quantity(1)).toHaveValue('0');
+  await expect(quantity(3)).toHaveValue('1');
+  await quantity(3).selectOption('0');
+  await expect(meal.getByText('保存済み', { exact: true })).toBeVisible();
+  await close.click();
   await expect(lunch).toContainText('不要');
   await expect(lunch).toHaveCSS('background-color', gray);
-  await row.getByRole('button', { name: '回答編集を閉じる' }).click();
   await attendanceInput.selectOption('absent');
   const confirmation = page.getByRole('dialog', { name: '回答の変更を確認' });
   await confirmation.getByRole('button', { name: '取消' }).click();
@@ -202,11 +263,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
     ).toHaveCount(0);
 
     await row.getByRole('button', { name: /の弁当を編集/ }).click();
+    const meal = page.getByRole('dialog', { name: '弁当の注文', exact: true });
     await expect(
-      row.getByRole('combobox', { name: '弁当の種類を追加' }),
+      meal.getByRole('combobox', { name: '1番の個数' }),
     ).toBeVisible();
     await expect.poll(backgrounds).toEqual([first, second, first, second]);
-    await row.getByRole('button', { name: '回答編集を閉じる' }).click();
+    await meal.getByRole('button', { name: '閉じる', exact: true }).click();
     await expect(rows).toHaveCount(3);
     await expect.poll(backgrounds).toEqual([first, second, first]);
     expect(

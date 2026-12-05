@@ -1,5 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
@@ -68,49 +69,56 @@ function LunchOrderInput({
   orders: LunchOrders;
   menus: LunchMenu[];
   disabled: boolean;
-  onChange: (orders: LunchOrders) => void;
+  onChange: (
+    menuNumber: number,
+    quantity: number,
+    input: HTMLSelectElement,
+  ) => void;
 }) {
-  const [added, setAdded] = useState<number[]>([]);
+  const menuLabelId = useId();
   const quantities = new Map(
     orders.map((order) => [order.menuNumber, order.quantity]),
   );
-  const numbers = [...new Set([...quantities.keys(), ...added])].sort(
-    (a, b) => a - b,
-  );
+  const numbers = [
+    ...new Set([
+      ...menus.filter((menu) => menu.enabled).map((menu) => menu.menuNumber),
+      ...quantities.keys(),
+    ]),
+  ].sort((a, b) => a - b);
   const remaining = maxLunchQuantity - quantityTotal(orders);
-  const available = menus.filter(
-    (menu) => menu.enabled && !numbers.includes(menu.menuNumber),
-  );
+  if (!numbers.length) return <Text>注文できる弁当はありません。</Text>;
   return (
-    <VStack gap={2}>
+    <VStack gap={1}>
       {numbers.map((menuNumber) => {
         const menu = menus.find((choice) => choice.menuNumber === menuNumber);
         const quantity = quantities.get(menuNumber) ?? 0;
         return (
-          <label className="grid min-w-0 gap-1" key={menuNumber}>
-            {menuNumber}番の個数
+          <label
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-border py-1"
+            key={menuNumber}
+          >
+            <Text
+              as="span"
+              id={`${menuLabelId}-${menuNumber}`}
+              className="wrap-anywhere"
+            >
+              {menuNumber}番{menu?.name ? ` ${menu.name}` : ''}
+              {!menu?.enabled && '（注文停止）'}
+            </Text>
             <select
               className={selectClass}
               aria-label={`${menuNumber}番の個数`}
+              aria-describedby={`${menuLabelId}-${menuNumber}`}
+              data-lunch-number={menuNumber}
               value={quantity}
               disabled={disabled}
-              onChange={(event) => {
-                const next = Number(event.target.value);
-                setAdded((current) =>
-                  current.includes(menuNumber)
-                    ? current
-                    : [...current, menuNumber],
-                );
-                const others = orders.filter(
-                  (order) => order.menuNumber !== menuNumber,
-                );
+              onChange={(event) =>
                 onChange(
-                  (next
-                    ? [...others, { menuNumber, quantity: next }]
-                    : others
-                  ).sort((a, b) => a.menuNumber - b.menuNumber),
-                );
-              }}
+                  menuNumber,
+                  Number(event.target.value),
+                  event.currentTarget,
+                )
+              }
             >
               {Array.from(
                 { length: 1 + quantity + (menu?.enabled ? remaining : 0) },
@@ -121,36 +129,9 @@ function LunchOrderInput({
                 ),
               )}
             </select>
-            {(menu?.name || menu?.enabled === false) && (
-              <Text type="supporting">
-                {menu?.name}
-                {menu?.enabled === false ? '（注文停止）' : ''}
-              </Text>
-            )}
           </label>
         );
       })}
-      <label className="grid min-w-0 gap-1">
-        弁当の種類を追加
-        <select
-          className={selectClass}
-          value=""
-          disabled={disabled || !available.length}
-          onChange={(event) => {
-            const menuNumber = Number(event.target.value);
-            if (available.some((menu) => menu.menuNumber === menuNumber))
-              setAdded((current) => [...current, menuNumber]);
-          }}
-        >
-          <option value="">種類を選択</option>
-          {available.map(({ menuNumber, name }) => (
-            <option key={menuNumber} value={menuNumber}>
-              {menuNumber}番{name ? ` ${name}` : ''}
-            </option>
-          ))}
-        </select>
-      </label>
-      <Text type="supporting">残り {remaining}個</Text>
     </VStack>
   );
 }
@@ -185,10 +166,12 @@ export function AnswerRow({
   const attendanceInput = useRef<HTMLSelectElement>(null);
   const carpoolInput = useRef<HTMLSelectElement>(null);
   const waitingForDismissFocus = useRef<SaveQueue['failedField']>(undefined);
-  const editorId = useId();
   const lunchTrigger = useRef<HTMLButtonElement>(null);
   const remarksInput = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLElement>(null);
+  const modalClose = useRef<HTMLButtonElement>(null);
+  const confirmReadback = useRef<HTMLButtonElement>(null);
+  const lastLunchNumber = useRef<number>(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   const [next, setNext] = useState<AnswerValues['attendance']>();
   const [refreshing, setRefreshing] = useState(false);
@@ -199,18 +182,22 @@ export function AnswerRow({
   const orders = answerLunchOrders(row);
   const remarks = row.remarks ?? '';
   const [remarksDraft, setRemarksDraft] = useState(remarks);
-  useEffect(() => {
-    if (!editing) return;
-    const first = panel.current?.querySelector<HTMLElement>(
-      'select:not(:disabled)',
-    );
-    (first ?? panel.current)?.focus();
-  }, [editing]);
+  useLayoutEffect(() => {
+    if (editing && queue.state === 'reconciled')
+      confirmReadback.current?.focus();
+  }, [editing, queue.state]);
 
   useLayoutEffect(() => {
     const field = waitingForDismissFocus.current;
     if (queue.state !== 'idle' || !field) return;
     waitingForDismissFocus.current = undefined;
+    if (editing) {
+      const input = panel.current?.querySelector<HTMLElement>(
+        `select[data-lunch-number="${lastLunchNumber.current}"]:not(:disabled)`,
+      );
+      (input ?? modalClose.current)?.focus();
+      return;
+    }
     const active = document.activeElement;
     if (active !== document.body && !rowElement.current?.contains(active))
       return;
@@ -223,7 +210,7 @@ export function AnswerRow({
             ? remarksInput.current
             : lunchTrigger.current;
     onDismiss(target && !target.disabled ? target : rowElement.current);
-  }, [queue.state, onDismiss]);
+  }, [editing, queue.state, onDismiss]);
 
   function respond(value: AnswerValues['attendance']) {
     if (
@@ -260,6 +247,38 @@ export function AnswerRow({
   }
   function closeEditor() {
     onDone(lunchTrigger.current);
+  }
+  function changeLunch(
+    menuNumber: number,
+    quantity: number,
+    input: HTMLSelectElement,
+  ) {
+    const current = answerLunchOrders(queue.draft);
+    const previous = current.find((order) => order.menuNumber === menuNumber);
+    const oldQuantity = previous?.quantity ?? 0;
+    const available = menus?.some(
+      (menu) => menu.menuNumber === menuNumber && menu.enabled,
+    );
+    const maximum = available
+      ? oldQuantity + maxLunchQuantity - quantityTotal(current)
+      : oldQuantity;
+    if (
+      disabled ||
+      !present ||
+      !Number.isInteger(quantity) ||
+      quantity < 0 ||
+      quantity > maximum ||
+      quantity === oldQuantity
+    )
+      return;
+    if (!available && quantity === 0 && input.matches(':focus'))
+      modalClose.current?.focus();
+    lastLunchNumber.current = menuNumber;
+    const next = current.filter((order) => order.menuNumber !== menuNumber);
+    if (quantity > 0) next.push({ menuNumber, quantity });
+    queue.enqueue({
+      lunchOrders: next.sort((a, b) => a.menuNumber - b.menuNumber),
+    });
   }
   function inlineChoice(
     item: 'attendance' | 'carpool',
@@ -365,18 +384,55 @@ export function AnswerRow({
         label={`${row.name}の弁当を編集（${orderLabel || '不要'}）`}
         className={`min-h-tap min-w-0 w-full whitespace-normal text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${color}`}
         ref={lunchTrigger}
+        aria-haspopup="dialog"
         aria-expanded={editing}
-        aria-controls={editing ? editorId : undefined}
-        aria-disabled={disabled && !editing}
+        aria-disabled={disabled}
         onClick={() => {
-          if (editing) closeEditor();
-          else if (!disabled) onEdit();
+          if (!disabled) {
+            lunchTrigger.current?.focus();
+            onEdit();
+          }
         }}
       >
         {content}
       </Button>
     );
   }
+  const saveStatus = (
+    <>
+      <p
+        role="status"
+        className={queue.state === 'idle' ? 'sr-only' : undefined}
+      >
+        {messages[queue.state]}
+      </p>
+      {queue.blocked &&
+        (queue.state === 'reconciled' ? (
+          <Button
+            label="確認を閉じる"
+            ref={confirmReadback}
+            onClick={() => {
+              waitingForDismissFocus.current =
+                queue.failedField ?? (editing ? 'lunch' : 'attendance');
+              if (editing) modalClose.current?.focus();
+              else if (rowElement.current?.contains(document.activeElement))
+                rowElement.current.focus();
+              queue.dismiss();
+            }}
+          />
+        ) : (
+          <Button
+            label="最新値を再取得"
+            isDisabled={refreshing || !online}
+            onClick={() => {
+              if (editing) modalClose.current?.focus();
+              void reconcile();
+            }}
+          />
+        ))}
+      {refreshFailed && <p role="alert">最新値を取得できませんでした</p>}
+    </>
+  );
   return (
     <li
       ref={rowElement}
@@ -447,55 +503,53 @@ export function AnswerRow({
             </section>
           )
         )}
-        {editing && row.editable && (
-          <section
-            id={editorId}
-            ref={panel}
-            tabIndex={-1}
-            aria-label="弁当の入力"
-            className="rounded-lg border border-border p-2"
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && !dialog.current?.open)
-                closeEditor();
+        {editing ? (
+          <Dialog
+            isOpen
+            purpose="form"
+            onOpenChange={(open) => {
+              if (!open) closeEditor();
             }}
+            width="min(36rem, 100%)"
+            maxHeight="90dvh"
           >
-            <VStack gap={2}>
-              <LunchOrderInput
-                orders={orders}
-                menus={menus ?? []}
-                disabled={disabled || !present || !menus}
-                onChange={(lunchOrders) => queue.enqueue({ lunchOrders })}
-              />
-              <Button label="回答編集を閉じる" onClick={closeEditor} />
+            <VStack
+              gap={2}
+              className="min-h-0"
+              data-answer-dialog={row.memberId}
+            >
+              <DialogHeader title="弁当の注文" subtitle={row.name} />
+              <section
+                aria-label="弁当の数量一覧"
+                tabIndex={0}
+                ref={panel}
+                className="min-h-0 max-h-64 overflow-y-auto overscroll-contain rounded-lg focus-visible:outline-2 focus-visible:outline-accent md:max-h-96"
+              >
+                <LunchOrderInput
+                  orders={orders}
+                  menus={menus ?? []}
+                  disabled={disabled || !present || !menus}
+                  onChange={changeLunch}
+                />
+              </section>
+              <VStack gap={1} className="shrink-0">
+                <Text type="supporting">
+                  残り {maxLunchQuantity - quantityTotal(orders)}個
+                </Text>
+                {saveStatus}
+                <HStack gap={2} justify="end">
+                  <Button
+                    label="閉じる"
+                    ref={modalClose}
+                    onClick={closeEditor}
+                  />
+                </HStack>
+              </VStack>
             </VStack>
-          </section>
+          </Dialog>
+        ) : (
+          saveStatus
         )}
-        <p
-          role="status"
-          className={queue.state === 'idle' ? 'sr-only' : undefined}
-        >
-          {messages[queue.state]}
-        </p>
-        {queue.blocked &&
-          (queue.state === 'reconciled' ? (
-            <Button
-              label="確認を閉じる"
-              onClick={() => {
-                waitingForDismissFocus.current =
-                  queue.failedField ?? (editing ? 'lunch' : 'attendance');
-                if (rowElement.current?.contains(document.activeElement))
-                  rowElement.current.focus();
-                queue.dismiss();
-              }}
-            />
-          ) : (
-            <Button
-              label="最新値を再取得"
-              isDisabled={refreshing || !online}
-              onClick={() => void reconcile()}
-            />
-          ))}
-        {refreshFailed && <p role="alert">最新値を取得できませんでした</p>}
         <dialog
           ref={dialog}
           aria-label="回答の変更を確認"

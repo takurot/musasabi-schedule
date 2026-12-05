@@ -118,6 +118,7 @@ function Editor({
     attendance: Participant['attendance'];
   }>();
   const answersHeading = useRef<HTMLHeadingElement>(null);
+  const focusAfterOrderClose = useRef(false);
   const generation = useRef(0);
   const [filters, setFilters] = useState(initialFilters);
   const [showAttendance, setShowAttendance] = useState(false);
@@ -155,6 +156,12 @@ function Editor({
       window.removeEventListener('popstate', jump);
     };
   }, []);
+
+  useEffect(() => {
+    if (editing || !focusAfterOrderClose.current) return;
+    focusAfterOrderClose.current = false;
+    answersHeading.current?.focus();
+  }, [editing]);
 
   async function refreshSummary() {
     const request = ++generation.current;
@@ -204,7 +211,13 @@ function Editor({
       setFocusedMember((current) =>
         current?.id === memberId ? undefined : current,
       );
-      if (answerOwnsFocus(memberId)) focusAnswers();
+      if (
+        document
+          .querySelector('dialog[open] [data-answer-dialog]')
+          ?.getAttribute('data-answer-dialog') === memberId
+      )
+        focusAfterOrderClose.current = true;
+      else if (answerOwnsFocus(memberId)) focusAnswers();
     }
     try {
       const answers = await api.participants(event.id);
@@ -260,17 +273,19 @@ function Editor({
     });
   }
 
+  function answerRemains(queue: SaveQueue) {
+    return (
+      queue.pinned ||
+      dirtyRemarks.has(queue.row.memberId) ||
+      matchingRows([queue.row], () => false).length > 0
+    );
+  }
+
   function restoreAnswerFocus(
     queue: SaveQueue,
     target: Pick<HTMLElement, 'focus'> | null,
-    editorStaysOpen: boolean,
   ) {
-    const remains =
-      editorStaysOpen ||
-      queue.pinned ||
-      dirtyRemarks.has(queue.row.memberId) ||
-      matchingRows([queue.row], () => false).length > 0;
-    if (remains) target?.focus();
+    if (answerRemains(queue)) target?.focus();
     else if (answerOwnsFocus(queue.row.memberId)) focusAnswers();
   }
 
@@ -468,12 +483,15 @@ function Editor({
                     })
                   }
                   onDone={(target) => {
+                    if (!target || !answerRemains(queue)) {
+                      focusAfterOrderClose.current = true;
+                      setFocusedMember((current) =>
+                        current?.id === memberId ? undefined : current,
+                      );
+                    }
                     setEditing(undefined);
-                    restoreAnswerFocus(queue, target, false);
                   }}
-                  onDismiss={(target) =>
-                    restoreAnswerFocus(queue, target, editing === memberId)
-                  }
+                  onDismiss={(target) => restoreAnswerFocus(queue, target)}
                   reload={() => recover(memberId, queue)}
                 />
               );

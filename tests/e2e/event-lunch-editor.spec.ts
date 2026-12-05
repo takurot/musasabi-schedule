@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-test('予定から未定の弁当を受け付け、注文を残したまま価格を決める', async ({
+test('予定から弁当の価格と受付状態を変更し、停止した注文は減らせる', async ({
   page,
-}) => {
+}, info) => {
   await page.goto('/login');
   await page.getByLabel('ログイン名').fill('e2e-admin');
   await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
@@ -111,6 +111,57 @@ test('予定から未定の弁当を受け付け、注文を残したまま価�
       }),
     ]),
   );
+
+  await editor.getByRole('checkbox', { name: '注文を受け付ける' }).uncheck();
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  if (info.project.name === 'mobile')
+    await page.setViewportSize({ width: 320, height: 400 });
+  await page.getByText('絞り込み・並び替え', { exact: true }).click();
+  const filter = page.getByRole('combobox', { name: '弁当で絞り込み' });
+  await filter.selectOption('ordered');
+  const row = page.locator('[data-answer-row="demo-member-01"]');
+  await row.getByRole('button', { name: /の弁当を編集/ }).click();
+  const order = page.getByRole('dialog', { name: '弁当の注文', exact: true });
+  const close = order.getByRole('button', { name: '閉じる', exact: true });
+  await expect(order.getByRole('combobox')).toHaveCount(7);
+  if (info.project.name === 'mobile') {
+    const list = order.getByRole('region', { name: '弁当の数量一覧' });
+    await list.focus();
+    await expect(list).toBeFocused();
+    await page.keyboard.press('PageDown');
+    await expect
+      .poll(() => list.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(0);
+    await expect(close).toBeInViewport();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+  }
+  const stopped = order.getByRole('combobox', { name: '7番の個数' });
+  const allowedQuantities = () =>
+    stopped
+      .locator('option:not([disabled])')
+      .evaluateAll((options) =>
+        options.map((option) => (option as HTMLOptionElement).value),
+      );
+  await expect(stopped).toHaveValue('3');
+  expect(await allowedQuantities()).toEqual(['0', '1', '2', '3']);
+  await stopped.selectOption('2');
+  await expect(order.getByText('保存済み', { exact: true })).toBeVisible();
+  await expect.poll(allowedQuantities).toEqual(['0', '1', '2']);
+  await stopped.selectOption('0');
+  await expect(order.getByText('保存済み', { exact: true })).toBeVisible();
+  await expect(stopped).toHaveCount(0);
+  await expect(order.getByRole('combobox')).toHaveCount(6);
+  await expect(row).toHaveCount(1);
+  await close.click();
+  await expect(order).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await expect(filter).toHaveValue('ordered');
+  await expect(
+    page.getByRole('heading', { name: '回答一覧', exact: true }),
+  ).toBeFocused();
 });
 
 test('registers without leaving the calendar and guards unsaved input', async ({
@@ -264,5 +315,7 @@ test('scrolls expanded lunch fields and actions inside a short registration dial
   await save.click();
   await expect(dialog).toHaveCount(0);
   await page.getByRole('link', { name: '登録した予定を開く' }).click();
-  await expect(page.getByText(/5番.*架空の弁当/)).toBeVisible();
+  await expect(
+    page.locator('#summary').getByText(/5番.*架空の弁当/),
+  ).toBeVisible();
 });
