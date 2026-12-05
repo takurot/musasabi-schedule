@@ -40,38 +40,52 @@ export function useSession() {
       setUnavailable(false);
     };
 
-    const check = async (discard = false) => {
+    let foregroundEpoch: number | undefined;
+    const check = async (
+      kind: 'initial' | 'discard' | 'foreground' = 'initial',
+    ) => {
       if (signingOut.current) return;
+      const background = kind === 'foreground' && !!identity.current;
+      if (background && foregroundEpoch === epoch.current) return;
       const requestEpoch = ++epoch.current;
-      if (discard) {
+      if (background) foregroundEpoch = requestEpoch;
+      if (kind === 'discard') {
         advanceSessionGeneration();
         update(undefined);
       }
-      setChecking(true);
-      setUnavailable(false);
+      if (!background) {
+        setChecking(true);
+        setUnavailable(false);
+      }
       try {
         const value = await api.me();
         if (requestEpoch !== epoch.current) return;
         const previous = identity.current;
         if (
           previous &&
-          (previous.teamId !== value.teamId || previous.role !== value.role)
+          (previous.teamId !== value.teamId ||
+            previous.role !== value.role ||
+            previous.personal !== value.personal)
         )
           advanceSessionGeneration();
         update(value);
         setChecking(false);
       } catch (error) {
         if (requestEpoch !== epoch.current) return;
+        const failed = isUnavailable(error);
+        if (background && failed) return;
         invalidate();
-        setUnavailable(isUnavailable(error));
+        setUnavailable(failed);
+      } finally {
+        if (foregroundEpoch === requestEpoch) foregroundEpoch = undefined;
       }
     };
-    if (channel) channel.onmessage = () => void check(true);
+    if (channel) channel.onmessage = () => void check('discard');
     const visibility = () => {
-      if (document.visibilityState === 'visible') void check();
+      if (document.visibilityState === 'visible') void check('foreground');
     };
     const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) void check(true);
+      if (event.persisted) void check('discard');
     };
     void check();
     window.addEventListener('musasabi:unauthorized', invalidate);
