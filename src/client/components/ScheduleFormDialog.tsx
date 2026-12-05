@@ -52,6 +52,7 @@ export function ScheduleFormDialog({
       <DialogHeader title={title} onOpenChange={busy ? undefined : cancel} />
       <section
         hidden={discard}
+        className="min-h-0 overflow-y-auto overscroll-contain p-1"
         onFocus={(event) => {
           if (event.target instanceof HTMLElement)
             lastContentFocus.current = event.target;
