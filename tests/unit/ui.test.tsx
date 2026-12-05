@@ -626,6 +626,120 @@ it('MVP-RECOVERY keeps a row blocked until both readbacks succeed and can close 
   expect(patches).toBe(2);
 });
 
+it.each([
+  { olderStatus: 200, latestStatus: 200 },
+  { olderStatus: 404, latestStatus: 200 },
+  { olderStatus: 200, latestStatus: 503 },
+  { olderStatus: 404, latestStatus: 200, latestFirst: true },
+])(
+  'recovers an answer using the latest overlapping summary result ($olderStatus, $latestStatus, latest first $latestFirst)',
+  async ({ olderStatus, latestStatus, latestFirst }) => {
+    const other = { ...row, memberId: 'other', name: '架空 次郎' };
+    const current = { ...row, attendance: 'late', version: 2 };
+    let recovering = false;
+    let finishOlder!: (response: Response) => void;
+    let finishLatest!: (response: Response) => void;
+    const older = new Promise<Response>((resolve) => {
+      finishOlder = resolve;
+    });
+    const latest = new Promise<Response>((resolve) => {
+      finishLatest = resolve;
+    });
+    let summaryReads = 0;
+    const error = (status: number, code: string) =>
+      new Response(
+        JSON.stringify({
+          success: false,
+          data: null,
+          error: {
+            code,
+            message: 'fixture error',
+            details: null,
+          },
+        }),
+        { status },
+      );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          return url.endsWith('/other')
+            ? ok({ ...other, eventId: 'e', attendance: 'late', version: 2 })
+            : error(409, 'VERSION_CONFLICT');
+        }
+        if (url.endsWith('/participants')) {
+          return ok({
+            eventId: 'e',
+            eventDate: evt.eventDate,
+            title: evt.title,
+            participants: [recovering ? current : row, other],
+          });
+        }
+        if (url.endsWith('/summary')) {
+          summaryReads++;
+          if (summaryReads === 1) return ok(summary);
+          return summaryReads === 2 ? older : latest;
+        }
+        return ok(evt);
+      }),
+    );
+    const attendance = (name: string) => {
+      const input = host.querySelector(`select[aria-label="${name}の出欠"]`);
+      if (!(input instanceof HTMLSelectElement))
+        throw new Error(`Missing attendance selector for ${name}`);
+      return input;
+    };
+    await mount('/events/e');
+    await pick(attendance(row.name), 'early');
+    recovering = true;
+    await click('最新値を再取得');
+    expect(summaryReads).toBe(2);
+    await pick(attendance(other.name), 'late');
+    expect(summaryReads).toBe(3);
+
+    const settleOlder = () =>
+      act(async () => {
+        finishOlder(
+          olderStatus === 404 ? error(404, 'NOT_FOUND') : ok(summary),
+        );
+        await settle();
+      });
+    if (!latestFirst) {
+      await settleOlder();
+      expect(host.textContent).not.toContain('回答対象が見つかりません');
+      expect(host.textContent).not.toContain('最新値を取得できませんでした');
+      expect(host.textContent).not.toContain('最新値を取得しました');
+      expect(attendance(row.name).disabled).toBe(true);
+    }
+
+    await act(async () => {
+      finishLatest(
+        latestStatus === 503
+          ? new Response('offline', { status: 503 })
+          : ok({ ...summary, present: 2, unanswered: 0 }),
+      );
+      await settle();
+    });
+    if (latestStatus === 503) {
+      expect(
+        host.querySelector('[data-answer-row="m"]')?.textContent,
+      ).toContain('最新値を取得できませんでした');
+      expect(attendance(row.name).disabled).toBe(true);
+    } else {
+      expect(host.textContent).toContain('最新値を取得しました');
+      expect(attendance(row.name).value).toBe('late');
+      expect(host.querySelector('#summary')?.textContent).toMatch(/出席\s*2/);
+    }
+    if (latestFirst) {
+      await settleOlder();
+      expect(host.textContent).not.toContain('回答対象が見つかりません');
+      expect(host.textContent).not.toContain('最新値を取得できませんでした');
+      expect(attendance(row.name).value).toBe('late');
+      expect(host.querySelector('#summary')?.textContent).toMatch(/出席\s*2/);
+    }
+  },
+);
+
 it('restores focus to the recovered inline ride control instead of attendance', async () => {
   let current = row;
   vi.stubGlobal(
