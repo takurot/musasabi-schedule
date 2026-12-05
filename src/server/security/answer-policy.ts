@@ -16,15 +16,3 @@ export function answerDenial(role: string, now: string) {
     WHEN e.response_deadline IS NOT NULL AND (${responseDeadline} IS NULL OR policy_now>=${responseDeadline}) THEN 'DEADLINE_EXCEEDED'
     ELSE NULL END FROM (SELECT ${role} AS policy_role, ${now} AS policy_now))`;
 }
-
-export function operatorName(header: string | undefined) {
-  if (header === undefined || header === '') return null;
-  if (!/^[\x20-\x7E]+$/.test(header)) return undefined;
-  try {
-    const value = decodeURIComponent(header);
-    if (/\p{Cc}/u.test(value) || [...value].length > 20) return undefined;
-    return value.trim() || null;
-  } catch {
-    return undefined;
-  }
-}

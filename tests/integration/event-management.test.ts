@@ -350,6 +350,91 @@ it('does not save a new receipt when its staged business write cannot apply', as
     (await api('POST', '/api/events', 'admin', draft, operationId)).status,
   ).toBe(200);
 });
+it('preserves an omitted end time and moves an omitted deadline with the event date', async () => {
+  const legacy = {
+    ...draft,
+    endTime: '14:00',
+    responseDeadline: '2026-12-14T08:00:00.000Z',
+  };
+  const created = await api('POST', '/api/events', 'admin', legacy);
+  const {
+    data: { id },
+  } = await created.json<{ data: { id: string } }>();
+  const path = `/api/events/${id}`;
+  const moved = await api('PATCH', path, 'admin', {
+    ...draft,
+    eventDate: '2026-12-17',
+    deadlinePreview: [['2026-12-17', '2026-12-16T08:00:00.000Z']],
+  });
+  expect(moved.status).toBe(200);
+  expect(await (await api('GET', path, 'admin')).json()).toMatchObject({
+    data: {
+      endTime: '14:00',
+      responseDeadline: '2026-12-16T08:00:00.000Z',
+    },
+  });
+  expect(
+    (
+      await api('PATCH', path, 'admin', {
+        ...draft,
+        eventDate: '2026-12-18',
+        deadlinePreview: [],
+      })
+    ).status,
+  ).toBe(409);
+});
+
+it('saves one event menu without overwriting a concurrent schedule edit', async () => {
+  const created = await api('POST', '/api/events', 'admin', draft);
+  const {
+    data: { id },
+  } = await created.json<{ data: { id: string } }>();
+  const path = `/api/events/${id}`;
+  const menuPath = `${path}/lunch-menus`;
+  const { data } = await (
+    await api('GET', menuPath, 'admin')
+  ).json<{
+    data: {
+      editBaseline: string;
+      menus: {
+        menuNumber: number;
+        name: string | null;
+        priceYen: number | null;
+        description: string | null;
+        enabled: boolean;
+      }[];
+    };
+  }>();
+  const menus = data.menus.map(
+    ({ menuNumber, name, priceYen, description, enabled }) => ({
+      menuNumber,
+      name,
+      priceYen,
+      description,
+      enabled,
+    }),
+  );
+  menus[0].name = '弁当A';
+  const body = { editBaseline: data.editBaseline, menus };
+  expect(
+    (await api('PATCH', path, 'admin', { ...draft, meetingTime: '10:00' }))
+      .status,
+  ).toBe(200);
+  expect((await api('PATCH', menuPath, 'general', body)).status).toBe(403);
+  expect((await api('PATCH', menuPath, 'admin', body)).status).toBe(200);
+  expect((await api('PATCH', menuPath, 'admin', body)).status).toBe(409);
+  expect(await (await api('GET', path, 'admin')).json()).toMatchObject({
+    data: { meetingTime: '10:00' },
+  });
+  expect(await (await api('GET', menuPath, 'admin')).json()).toMatchObject({
+    data: {
+      menus: expect.arrayContaining([
+        expect.objectContaining({ name: '弁当A' }),
+      ]),
+    },
+  });
+});
+
 it('rejects target expansion beyond the single operation bound without modifying previous data', async () => {
   await env.DB.prepare(
     `WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM nums WHERE n<501)

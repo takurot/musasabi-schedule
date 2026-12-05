@@ -77,6 +77,104 @@ beforeAll(async () => {
     .run();
 });
 
+it('uses the unified login for a personal account and reserves active shared names', async () => {
+  const credentials = { loginName: 'fixture-unified', password };
+  const account = await loginResult(
+    await signup(credentials.loginName, { teamName: '統合ログインチーム' }),
+  );
+  expect(
+    await loginResult(await request('/auth/login', 'POST', credentials)),
+  ).toMatchObject({ teamId: account.teamId, role: 'admin', personal: true });
+  expect(
+    (await signup('FIXTURE-SHARED', { teamName: '衝突チーム' })).status,
+  ).toBe(409);
+  expect(
+    await env.DB.prepare(
+      "SELECT id FROM teams WHERE name='衝突チーム'",
+    ).first(),
+  ).toBeNull();
+});
+
+it('keeps two login routes under one throttle and rejects existing name collisions', async () => {
+  const personal = { loginName: 'fixture-collision', password };
+  const { teamId } = await loginResult(
+    await signup(personal.loginName, { teamName: '既存個人アカウント' }),
+  );
+  const credential = await createCredential(password);
+  await env.DB.prepare(
+    `UPDATE team_logins SET login_name=?,password_hash=?,salt=?,iterations=?
+     WHERE team_id=? AND role='admin'`,
+  )
+    .bind(
+      personal.loginName,
+      credential.passwordHash,
+      credential.salt,
+      credential.iterations,
+      teamId,
+    )
+    .run();
+  const routes = ['/auth/login', '/auth/personal/login'];
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const result = await request(
+      routes[attempt % routes.length],
+      'POST',
+      personal,
+    );
+    expect(result.status).toBe(attempt === 4 ? 429 : 401);
+    expect(result.headers.get('Set-Cookie')).toBeNull();
+  }
+  expect((await request(routes[1], 'POST', personal)).status).toBe(429);
+});
+
+it('retires only shared authentication for the selected team', async () => {
+  const adminName = 'fixture-personal-retirement';
+  const personal = await loginResult(
+    await signup(adminName, { teamName: '移行対象の架空チーム' }),
+  );
+  const shared = { loginName: 'fixture-shared-retirement', password };
+  const credential = await createCredential(password);
+  await env.DB.prepare(
+    `UPDATE team_logins SET login_name=?,password_hash=?,salt=?,iterations=?
+     WHERE team_id=? AND role='admin'`,
+  )
+    .bind(
+      shared.loginName,
+      credential.passwordHash,
+      credential.salt,
+      credential.iterations,
+      personal.teamId,
+    )
+    .run();
+  const priorShared = await loginResult(
+    await request('/auth/login', 'POST', shared),
+  );
+  expect(priorShared).toMatchObject({ teamId: personal.teamId, role: 'admin' });
+  await env.DB.prepare('UPDATE teams SET shared_login_disabled_at=? WHERE id=?')
+    .bind(new Date(now).toISOString(), personal.teamId)
+    .run();
+
+  expect(
+    (await request('/me', 'GET', undefined, priorShared.cookie)).status,
+  ).toBe(401);
+  expect((await request('/me', 'GET', undefined, personal.cookie)).status).toBe(
+    200,
+  );
+  expect((await request('/auth/login', 'POST', shared)).status).toBe(401);
+  expect(
+    await loginResult(
+      await request('/auth/login', 'POST', { loginName: adminName, password }),
+    ),
+  ).toMatchObject({ teamId: personal.teamId, role: 'admin', personal: true });
+  expect(
+    await loginResult(
+      await request('/auth/login', 'POST', {
+        loginName: 'fixture-shared',
+        password,
+      }),
+    ),
+  ).toMatchObject({ teamId: 'team-musasabi-demo', role: 'admin' });
+});
+
 it('onboards a team, limits switch to memberships, and preserves the legacy shared login', async () => {
   const shared = await loginResult(
     await request('/auth/login', 'POST', {

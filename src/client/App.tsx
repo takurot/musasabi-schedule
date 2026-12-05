@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
+import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
+import { Icon } from '@astryxdesign/core/Icon';
 import { api, type Session } from './api/client';
 import { useResource } from './hooks/useResource';
 import { useSession } from './hooks/use-session';
@@ -115,15 +117,15 @@ function AuthenticatedContent({
     ['/settings', '/account', '/admin/settings'].includes(path) ||
     (admin && accountSettings);
   const personalSettings = accountSettings && !admin;
-  const current =
-    settings || path.startsWith('/admin/')
-      ? '設定'
-      : personalSettings
-        ? '個人設定'
-        : '予定';
-  const nav = [['/', '予定']];
-  if (admin) nav.push(['/settings', '設定']);
-  else if (session.personal) nav.push(['/account/settings', '個人設定']);
+  const menuItems = [
+    ...(admin
+      ? [{ id: 'settings', label: '設定', href: '/settings' }]
+      : session.personal
+        ? [{ id: 'settings', label: '個人設定', href: '/account/settings' }]
+        : []),
+    { id: 'reports', label: '月間集計', href: '/reports' },
+    { id: 'logout', label: 'ログアウト', onClick: signOut },
+  ];
   const teamSettings = session.personal && (
     <MyTeams
       session={session}
@@ -144,53 +146,38 @@ function AuthenticatedContent({
     >
       <header
         role="banner"
-        className="mx-auto max-w-6xl px-2 py-2 md:flex md:items-center md:justify-between md:gap-4 md:px-4"
+        className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-2 py-2 md:px-4"
       >
-        <HStack gap={2} wrap="wrap" vAlign="center" className="min-w-0">
-          <Heading level={2}>
-            <a
-              href="/"
-              aria-label="musasabi、予定トップへ"
-              className="flex min-h-tap items-center rounded-lg text-primary focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              musasabi
-            </a>
-          </Heading>
-          {active && (
-            <Text className="min-w-0 max-w-full wrap-anywhere">
-              {active.teamName}
-            </Text>
-          )}
-          {teamsFailed && (
-            <Button
-              label="チーム名を再取得"
-              variant="ghost"
-              onClick={teams.retry}
-            />
-          )}
-          <Button label="ログアウト" variant="ghost" clickAction={signOut} />
-        </HStack>
-        <nav
-          aria-label="メイン"
-          className="border-y border-border bg-surface md:border-0"
-        >
-          <HStack gap={1} wrap="wrap">
-            {nav.map(([href, label]) => (
-              <a
-                href={href}
-                key={label}
-                aria-current={label === current ? 'page' : undefined}
-                className={`grid min-h-tap min-w-tap place-items-center rounded-lg px-3 focus-visible:outline-2 focus-visible:outline-accent ${label === current ? 'font-bold text-accent' : 'text-primary'}`}
-              >
-                {label}
-              </a>
-            ))}
+        <Heading level={2}>
+          <a
+            href="/"
+            aria-label="musasabi、予定トップへ"
+            className="flex min-h-tap items-center rounded-lg text-primary focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            musasabi
+          </a>
+        </Heading>
+        <nav aria-label="メイン" className="bg-surface">
+          <HStack gap={1} vAlign="center">
             <ThemeMenu
               mode={mode}
               onChange={(next) => {
                 setMode(next);
                 rememberMode(next);
               }}
+            />
+            <DropdownMenu
+              alignment="end"
+              hasChevron={false}
+              menuWidth="max-content"
+              button={{
+                label: 'メニュー',
+                tooltip: 'メニュー',
+                isIconOnly: true,
+                size: 'lg',
+                icon: <Icon icon="menu" />,
+              }}
+              items={menuItems}
             />
           </HStack>
         </nav>
@@ -220,11 +207,7 @@ function AuthenticatedContent({
         ) : path === '/admin/audit-logs' ? (
           <AuditLogs />
         ) : settings ? (
-          <AdminSettings
-            personal={session.personal}
-            teamId={session.teamId}
-            teams={teamSettings}
-          />
+          <AdminSettings personal={session.personal} teams={teamSettings} />
         ) : personalSettings ? (
           <section className="grid gap-4">
             <Heading level={1}>個人設定</Heading>
@@ -233,7 +216,7 @@ function AuthenticatedContent({
         ) : path === '/reports' ? (
           <MonthlyReport canExport={admin} />
         ) : match ? (
-          <Event id={match[1]} teamId={session.teamId} canExport={admin} />
+          <Event id={match[1]} canExport={admin} />
         ) : path === '/answers' || path === '/summary' ? (
           <>
             <Heading level={1}>予定を選んでください</Heading>
@@ -249,7 +232,13 @@ function AuthenticatedContent({
             </a>
           </section>
         ) : (
-          <Dashboard date={day} teamId={session.teamId} canManage={admin} />
+          <Dashboard
+            date={day}
+            teamName={active?.teamName}
+            teamNameFailed={teamsFailed}
+            retryTeamName={teams.retry}
+            canManage={admin}
+          />
         )}
       </section>
     </section>

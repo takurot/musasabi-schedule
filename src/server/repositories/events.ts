@@ -1,17 +1,23 @@
-import type {
-  EventDetail,
-  MonthlyReport,
-  Participant,
-  Summary,
+import {
+  lunchOrders,
+  type EventDetail,
+  type MonthlyReport,
+  type Participant,
+  type Summary,
 } from '../../shared/schemas';
 import { eventStatus } from '../../shared/jst';
+import { compareMemberDisplay } from '../../shared/member-order';
 import {
   defaultLunchMenuNumbers,
   lunchMenuNumbers,
 } from '../../shared/lunch-menu';
 import { answerDenial, eventEnd } from '../security/answer-policy';
 import type { Role } from '../security/session';
-import { lunchCount } from './lunch-count';
+import {
+  lunchCount,
+  lunchOrderJson,
+  lunchQuantityForMenu,
+} from './lunch-count';
 
 const projection = `e.id,e.title,e.event_type AS eventType,e.event_date AS eventDate,
   e.meeting_time AS meetingTime,e.start_time AS startTime,e.end_time AS endTime,e.location,e.map_url AS mapUrl,e.opponent,e.description,
@@ -35,7 +41,7 @@ const summaryFields = [
   ),
   ...lunchMenuNumbers.map(
     (i) =>
-      `SUM(CASE WHEN p.attendance='present' AND p.lunch_type=${i} THEN ${lunchCount()} ELSE 0 END) AS lunch${i}`,
+      `SUM(CASE WHEN p.attendance='present' THEN ${lunchQuantityForMenu(i)} ELSE 0 END) AS lunch${i}`,
   ),
 ].join(',');
 
@@ -110,24 +116,49 @@ export async function getParticipants(
   if (!event) return null;
   const rows = await db
     .prepare(
-      `SELECT p.member_id AS memberId, ${memberName} AS name,
-     CASE WHEN s.member_name_display='last_name' AND ?='general' THEN NULL ELSE m.furigana END AS furigana,m.grade,
-    p.attendance,p.carpool,p.lunch_type AS lunchType,${lunchCount()} AS lunchQuantity,p.version,p.updated_at AS updatedAt, (${answerDenial('?', '?')}) IS NULL AS canEdit
+      `SELECT p.member_id AS id, ${memberName} AS name,
+     CASE WHEN s.member_name_display='last_name' AND ?='general' THEN NULL ELSE m.furigana END AS visibleFurigana,m.furigana,m.grade,m.display_order AS displayOrder,
+    p.attendance,p.carpool,p.lunch_type AS lunchType,${lunchCount()} AS lunchQuantity,
+    ${lunchOrderJson()} AS lunchOrdersJson,p.remarks,p.version,p.updated_at AS updatedAt, (${answerDenial('?', '?')}) IS NULL AS canEdit
     FROM events e JOIN event_participants p ON ${visibleParticipants}
     JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
      LEFT JOIN team_settings s ON s.team_id=m.team_id
     WHERE ${visible} AND e.id=? ORDER BY p.member_id`,
     )
     .bind(role, role, role, now, team, id)
-    .all<Omit<Participant, 'editable'> & { canEdit: 0 | 1 }>();
+    .all<
+      Omit<Participant, 'editable' | 'lunchOrders' | 'memberId'> & {
+        id: string;
+        canEdit: 0 | 1;
+        visibleFurigana: string | null;
+        lunchOrdersJson: string;
+      }
+    >();
   return {
     eventId: id,
     eventDate: event.eventDate,
     title: event.title,
-    participants: rows.results.map(({ canEdit, ...row }) => ({
-      ...row,
-      editable: !!canEdit,
-    })),
+    participants: rows.results
+      .sort(compareMemberDisplay)
+      .map(
+        ({
+          id: memberId,
+          canEdit,
+          furigana: _sortKey,
+          visibleFurigana,
+          lunchOrdersJson,
+          ...row
+        }) => {
+          void _sortKey;
+          return {
+            ...row,
+            memberId,
+            furigana: visibleFurigana,
+            lunchOrders: lunchOrders.parse(JSON.parse(lunchOrdersJson)),
+            editable: !!canEdit,
+          };
+        },
+      ),
   };
 }
 export async function getSummary(
@@ -228,7 +259,7 @@ export async function getEventAttendanceExport(
   const { results } = await db
     .prepare(
       `SELECT e.event_date AS date,e.carpool_enabled AS carpoolEnabled,e.lunch_enabled AS lunchEnabled,
-        m.last_name || ' ' || m.first_name AS name,m.grade,p.attendance,p.carpool,p.lunch_type AS lunchType,${lunchCount()} AS lunchQuantity
+        m.last_name || ' ' || m.first_name AS name,m.grade,p.attendance,p.carpool,${lunchOrderJson()} AS lunchOrdersJson
       FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
       LEFT JOIN members m ON m.team_id=p.team_id AND m.id=p.member_id
       WHERE ${visible} AND e.id=? ORDER BY p.member_id`,
@@ -236,15 +267,9 @@ export async function getEventAttendanceExport(
     .bind(team, id)
     .all<
       { date: string; carpoolEnabled: 0 | 1; lunchEnabled: 0 | 1 } & (
-        | Pick<
-            Participant,
-            | 'name'
-            | 'grade'
-            | 'attendance'
-            | 'carpool'
-            | 'lunchType'
-            | 'lunchQuantity'
-          >
+        | (Pick<Participant, 'name' | 'grade' | 'attendance' | 'carpool'> & {
+            lunchOrdersJson: string;
+          })
         | { name: null }
       )
     >();
@@ -254,7 +279,12 @@ export async function getEventAttendanceExport(
     date: event.date,
     carpoolEnabled: event.carpoolEnabled,
     lunchEnabled: event.lunchEnabled,
-    participants: results.filter((row) => row.name !== null),
+    participants: results
+      .filter((row) => row.name !== null)
+      .map(({ lunchOrdersJson, ...row }) => ({
+        ...row,
+        lunchOrders: lunchOrders.parse(JSON.parse(lunchOrdersJson)),
+      })),
   };
 }
 

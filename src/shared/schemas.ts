@@ -10,6 +10,24 @@ export const carpool = z.enum(['unanswered', 'required', 'not_required']);
 export const lunchType = z.int().min(0).max(maxLunchMenuNumber);
 export const maxLunchQuantity = 10;
 export const lunchQuantity = z.int().min(0).max(maxLunchQuantity);
+const lunchOrder = z.strictObject({
+  menuNumber: lunchMenuNumber,
+  quantity: z.int().min(1).max(maxLunchQuantity),
+});
+export type LunchOrder = z.infer<typeof lunchOrder>;
+export const lunchOrders = z
+  .array(lunchOrder)
+  .max(maxLunchMenuNumber)
+  .refine(
+    (orders) =>
+      new Set(orders.map(({ menuNumber }) => menuNumber)).size ===
+        orders.length &&
+      orders.reduce((total, { quantity }) => total + quantity, 0) <=
+        maxLunchQuantity,
+  );
+export const maxAnswerRemarksLength = 500;
+const remarks = z.string().max(maxAnswerRemarksLength).nullable();
+
 export const version = z.int().positive();
 export const errorCode = z.enum([
   'INVALID_REQUEST',
@@ -25,10 +43,34 @@ export const errorCode = z.enum([
   'INTERNAL_ERROR',
 ]);
 export type ErrorCode = z.infer<typeof errorCode>;
-const fields = { attendance, carpool, lunchType, lunchQuantity };
+const fields = {
+  attendance,
+  carpool,
+  lunchType,
+  lunchQuantity,
+  lunchOrders: lunchOrders.optional(),
+  remarks: remarks.optional(),
+};
 export const answerValues = z.object(fields);
 export type AnswerValues = z.infer<typeof answerValues>;
-export const answerPatch = answerValues.partial().extend({ version });
+export function answerLunchOrders(
+  answer: Pick<AnswerValues, 'lunchType' | 'lunchQuantity' | 'lunchOrders'>,
+): LunchOrder[] {
+  return (
+    answer.lunchOrders ??
+    (answer.lunchType > 0
+      ? [{ menuNumber: answer.lunchType, quantity: answer.lunchQuantity }]
+      : [])
+  );
+}
+export const answerPatch = answerValues
+  .partial()
+  .extend({ version })
+  .refine(
+    (patch) =>
+      patch.lunchOrders === undefined ||
+      (patch.lunchType === undefined && patch.lunchQuantity === undefined),
+  );
 export type AnswerPatch = z.infer<typeof answerPatch>;
 export const patchStructure = z
   .strictObject({
@@ -36,6 +78,8 @@ export const patchStructure = z
     carpool: z.unknown().optional(),
     lunchType: z.unknown().optional(),
     lunchQuantity: z.unknown().optional(),
+    lunchOrders: z.unknown().optional(),
+    remarks: z.unknown().optional(),
     version: z.unknown(),
   })
   .refine(
@@ -52,6 +96,7 @@ export const participant = confirmedAnswer.omit({ eventId: true }).extend({
   name: z.string(),
   furigana: z.string().nullable(),
   grade: z.int().min(1).max(6),
+  displayOrder: z.int().min(0).max(9999).nullable().optional(),
   editable: z.boolean(),
 });
 export type Participant = z.infer<typeof participant>;

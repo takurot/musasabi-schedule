@@ -6,15 +6,12 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
 import { TeamMemberships } from './Teams';
-import { OperatorSettings } from '../components/OperatorSettings';
 
 export function AdminSettings({
   personal,
-  teamId,
   teams,
 }: {
   personal?: true;
-  teamId: string;
   teams?: ReactNode;
 }) {
   return (
@@ -24,7 +21,6 @@ export function AdminSettings({
           <Heading level={1}>設定</Heading>
           <Button label="選手管理" href="/admin/members" />
           {teams}
-          <OperatorSettings teamId={teamId} />
           <TeamSettings />
           <TeamMemberships />
           {!personal && <SharedPasswordSettings />}
@@ -176,9 +172,13 @@ function TeamSettings() {
         {audit.failed && (
           <output role="alert">操作履歴を取得できませんでした</output>
         )}
-        <ul aria-label="操作履歴">
+        <ul
+          aria-label="操作履歴"
+          tabIndex={0}
+          className="max-h-60 overflow-auto rounded-lg focus-visible:outline-2 focus-visible:outline-accent"
+        >
           {audit.data?.entries.map((row) => (
-            <li key={row.id}>
+            <li key={row.id} className="wrap-anywhere">
               {row.operatorName ?? '（未設定）'} · {row.action} ·{' '}
               {row.entityType}
             </li>

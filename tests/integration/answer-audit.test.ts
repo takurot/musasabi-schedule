@@ -90,7 +90,7 @@ it('TC-016/019/037 shares editability with write authorization and audits only t
   ).first();
   expect(audit).toEqual({
     login_id: 'admin',
-    operator_name: '佐藤父',
+    operator_name: 'fixture-admin',
     beforeVersion: 1,
     afterVersion: 2,
   });
@@ -213,22 +213,3 @@ it('rejects a write if the session is revoked at commit without restoring it', a
       .first(),
   ).toBeNull();
 });
-
-it.each(['%', '%FF', '%0A', encodeURIComponent('答'.repeat(21))])(
-  'rejects malformed operator names before audited writes',
-  async (name) => {
-    const before = await env.DB.prepare(
-      'SELECT count(*) AS n FROM audit_logs',
-    ).first('n');
-    const response = await api(
-      answer,
-      'admin',
-      { version: 3, attendance: 'present' },
-      name,
-    );
-    expect(response.status).toBe(400);
-    expect(
-      await env.DB.prepare('SELECT count(*) AS n FROM audit_logs').first('n'),
-    ).toBe(before);
-  },
-);

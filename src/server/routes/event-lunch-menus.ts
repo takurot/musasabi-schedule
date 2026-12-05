@@ -3,10 +3,10 @@ import {
   lunchMenuNumbers,
   type EventLunchMenuDraft,
 } from '../../shared/lunch-menu';
-import { answerDenial, operatorName } from '../security/answer-policy';
-import { lunchCount } from '../repositories/lunch-count';
+import { answerDenial } from '../security/answer-policy';
+import { lunchQuantityForMenu } from '../repositories/lunch-count';
 import { failure, success, type Ctx } from '../security/http';
-import { currentSession, sessionBindings } from '../security/session';
+import { currentSession, digest, sessionBindings } from '../security/session';
 import { projectLunchMenu, type LunchMenuRow } from './lunch-menus';
 
 const snapshotMenuColumns =
@@ -89,10 +89,11 @@ export const readEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
   const { results } = await c.env.DB.prepare(
     `SELECT n.value AS menuNumber,m.name,m.price_yen AS priceYen,m.description,m.enabled,m.image_key AS imageKey,
        (?='admin' AND ${lunchMenuEditOpen('?')}) AS editAllowed,
+       ${eventMenuSnapshot} AS menuSnapshot,
        (e.lunch_enabled=1 AND e.lunch_menu_custom=0) AS legacyRefresh,
-       (SELECT coalesce(sum(${lunchCount()}),0) FROM event_participants p
+       (SELECT coalesce(sum(${lunchQuantityForMenu('n.value')}),0) FROM event_participants p
         WHERE p.team_id=e.team_id AND p.event_id=e.id AND p.excluded_at IS NULL
-        AND p.attendance='present' AND p.lunch_type=n.value) AS orderedQuantity
+        AND p.attendance='present') AS orderedQuantity
      FROM events e CROSS JOIN json_each(?) n
      LEFT JOIN event_lunch_menus m ON m.team_id=e.team_id AND m.event_id=e.id AND m.menu_number=n.value
      WHERE ${visible} AND (n.value<=? OR m.menu_number IS NOT NULL) ORDER BY n.value`,
@@ -108,6 +109,7 @@ export const readEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
     .all<
       LunchMenuRow & {
         editAllowed: 0 | 1;
+        menuSnapshot: string;
         legacyRefresh: 0 | 1;
         orderedQuantity: number;
       }
@@ -115,6 +117,9 @@ export const readEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
   if (!results.length) return failure(c, 'NOT_FOUND');
   const editAllowed = !!results[0].editAllowed;
   return success(c, {
+    ...(actor.role === 'admin' && {
+      editBaseline: await digest(results[0].menuSnapshot),
+    }),
     editAllowed,
     refreshAllowed: editAllowed && !!results[0].legacyRefresh,
     menus: results.map((row) => ({
@@ -143,8 +148,6 @@ export const refreshEventLunchMenus =
     const db = c.env.DB;
     const target = [actor.teamId, id] as const;
     const now = clock();
-    const name = operatorName(c.req.header('X-Operator-Name'));
-    if (name === undefined) return failure(c, 'INVALID_REQUEST');
     const auditId = crypto.randomUUID();
     const marker = 'EXISTS(SELECT 1 FROM audit_logs WHERE id=?)';
     const identity = sessionBindings(actor, now);
@@ -169,7 +172,7 @@ export const refreshEventLunchMenus =
         .bind(
           auditId,
           actor.loginId,
-          name ?? '（未設定）',
+          actor.loginName,
           new Date(now).toISOString(),
           ...target,
           now,

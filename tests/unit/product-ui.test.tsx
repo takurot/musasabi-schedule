@@ -9,14 +9,10 @@ import { ManageEvent } from '../../src/client/pages/ManageEvent';
 import { ManageMembers } from '../../src/client/pages/ManageMembers';
 import { App } from '../../src/client/App';
 import { api } from '../../src/client/api/client';
-import {
-  activeOperator,
-  readDevice,
-  setActiveTeam,
-  writeDevice,
-} from '../../src/client/hooks/device-settings';
+import { setActiveTeam } from '../../src/client/hooks/device-settings';
 
 let root: Root, host: HTMLElement;
+let dialogWasPolyfilled: boolean;
 const ok = (data: unknown) =>
   new Response(JSON.stringify({ success: true, data, error: null }));
 const denied = (
@@ -139,6 +135,22 @@ beforeEach(() => {
       removeEventListener: vi.fn(),
     })),
   );
+  dialogWasPolyfilled = !HTMLDialogElement.prototype.showModal;
+  if (dialogWasPolyfilled)
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: {
+        configurable: true,
+        value(this: HTMLDialogElement) {
+          this.open = true;
+        },
+      },
+      close: {
+        configurable: true,
+        value(this: HTMLDialogElement) {
+          this.open = false;
+        },
+      },
+    });
   host = document.createElement('section');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -148,6 +160,10 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  if (dialogWasPolyfilled) {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  }
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -183,6 +199,49 @@ it('shows authentication failure, unknown outcome, then success and clears input
   expect(onLogin).toHaveBeenCalledWith(session);
 });
 
+it('creates or joins through one account form and blocks competing submissions', async () => {
+  let complete!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    complete = resolve;
+  });
+  mock(() => pending);
+  const requests = vi.mocked(fetch);
+  const onLogin = vi.fn();
+  await render(<Login onLogin={onLogin} />);
+  await click('アカウント作成');
+  await fill(0, 'fixture-account');
+  await fill(1, 'synthetic password');
+  await fill(2, '架空チーム');
+  await submit();
+  await submit();
+  expect(requests.mock.calls).toHaveLength(1);
+  expect(requests.mock.calls[0][0]).toBe('/api/auth/personal/signup');
+  expect(JSON.parse(String(requests.mock.calls[0][1]?.body))).toEqual({
+    loginName: 'fixture-account',
+    password: 'synthetic password',
+    teamName: '架空チーム',
+  });
+  await act(async () => complete(ok({ ...session, personal: true })));
+  expect(onLogin).toHaveBeenCalledWith({ ...session, personal: true });
+
+  const joined = { ...session, personal: true, role: 'general' };
+  requests.mockImplementation(async () => ok(joined));
+  await pick(0, 'join');
+  expect(body()).toContain('招待コード');
+  await fill(1, 'synthetic password');
+  await fill(2, 'a'.repeat(64));
+  await submit();
+  expect(JSON.parse(String(requests.mock.calls[1][1]?.body))).toEqual({
+    loginName: 'fixture-account',
+    password: 'synthetic password',
+    inviteCode: 'a'.repeat(64),
+  });
+  expect(onLogin).toHaveBeenLastCalledWith(joined);
+  expect(textFields()[1].value).toBe('');
+  await click('ログインに戻る');
+  expect(host.querySelector('h1')?.textContent).toBe('ログイン');
+});
+
 it('writes team privacy preference, renders audit names and reports password failure and success', async () => {
   let password = 'denied';
   const calls = vi.fn();
@@ -210,7 +269,7 @@ it('writes team privacy preference, renders audit names and reports password fai
         ? failure()
         : ok({ changed: true });
   });
-  await render(<AdminSettings teamId="fixture-team" />);
+  await render(<AdminSettings />);
   expect(body()).toContain('（未設定）');
   await pick(0, 'last_name');
   await click('表示名設定を保存');
@@ -330,40 +389,9 @@ it('shows and filters report and driver audit targets', async () => {
 
 it('shows failed team settings reads separately', async () => {
   mock(failure);
-  await render(<AdminSettings teamId="fixture-team" />);
+  await render(<AdminSettings />);
   expect(body()).toContain('現在の設定を取得できませんでした');
   expect(body()).toContain('操作履歴を取得できませんでした');
-});
-
-it('keeps the team-scoped operator from older storage and tolerates disabled storage', () => {
-  const stored = {
-    childIds: ['m2'],
-    only: true,
-    pin: true,
-    operator: '架空の保護者',
-  };
-  localStorage.setItem('musasabi-device:settings-test', JSON.stringify(stored));
-  const settings = readDevice('settings-test');
-  expect(settings).toEqual({ operator: '架空の保護者' });
-  expect(readDevice('other')).toEqual({ operator: '' });
-  expect(writeDevice('settings-test', { operator: '長'.repeat(21) })).toBe(
-    false,
-  );
-  setActiveTeam('settings-test');
-  expect(activeOperator()).toBe('架空の保護者');
-  const blockedWrite = vi
-    .spyOn(Storage.prototype, 'setItem')
-    .mockImplementation(() => {
-      throw new Error('unavailable');
-    });
-  expect(writeDevice('memory-only', { operator: '代理' })).toBe(true);
-  expect(blockedWrite).toHaveBeenCalledWith(
-    'musasabi-device:memory-only',
-    '{"operator":"代理"}',
-  );
-  expect(localStorage.getItem('musasabi-device:memory-only')).toBeNull();
-  expect(readDevice('memory-only')).toEqual({ operator: '代理' });
-  expect(readDevice('settings-test')).toEqual(settings);
 });
 
 it('renders event input, member selection, and reports a rejected save without navigation', async () => {
@@ -406,8 +434,9 @@ it('renders event input, member selection, and reports a rejected save without n
   ).toBe(true);
 });
 
-it('shows an unavailable event and creates a draft with optional fields', async () => {
+it('shows an unavailable event and blocks repeat creation after an unknown save', async () => {
   mock(failure);
+  const requests = vi.mocked(fetch);
   await render(<ManageEvent id="absent" key="bad" />);
   expect(body()).toContain('予定と弁当の設定を読み込めませんでした');
   await render(<ManageEvent key="new" />);
@@ -418,6 +447,12 @@ it('shows an unavailable event and creates a draft with optional fields', async 
   await fill(2, '');
   await submit();
   expect(body()).toContain('保存結果を確認できません');
+  await submit();
+  expect(
+    requests.mock.calls.filter(
+      ([path, options]) => path === '/api/events' && options?.method === 'POST',
+    ),
+  ).toHaveLength(1);
 });
 
 it('requires the recurring inputs and sends the selected interval and weekdays', async () => {
@@ -491,9 +526,8 @@ it('sends the loaded edit baseline and preserves the original roster during bulk
     return denied(409, 'VERSION_CONFLICT');
   });
   await render(<ManageEvent id="e" />);
-  expect(textFields().some(({ value }) => value === '2026-12-20 10:12')).toBe(
-    true,
-  );
+  expect(body()).not.toContain('回答期限');
+  expect(body()).not.toContain('終了時刻');
   expect(
     host.querySelector<HTMLInputElement>('input[type=radio][value=single]')
       ?.checked,
@@ -503,7 +537,7 @@ it('sends the loaded edit baseline and preserves the original roster during bulk
   await submit();
   const single = JSON.parse(writes.mock.calls[0][1].body);
   expect(single.targetType).toBe('grades');
-  expect(single.responseDeadline).toBe(responseDeadline);
+  expect(single).not.toHaveProperty('responseDeadline');
   expect(single).toHaveProperty('editBaseline', editBaseline);
   expect(single).not.toHaveProperty('recurrenceScope');
   expect(single).not.toHaveProperty('recurrenceId');
@@ -526,7 +560,6 @@ it('sends the loaded edit baseline and preserves the original roster during bulk
     targetType: 'members',
     targetFilter: ['m1'],
     recurrenceScope: 'following',
-    responseDeadline,
     editBaseline,
   });
   expect(payload).not.toHaveProperty('recurrenceId');
@@ -562,10 +595,12 @@ it('requires reloading before bulk edits when the edit baseline is missing', asy
 
 it('supports member creation, edit cancellation, and corrected CSV readback', async () => {
   let invalid = true;
+  let rejectMember = true;
   mock((path, init) => {
     if (path === '/api/members' && !init?.method)
       return ok({ members: [fixture] });
-    if (path === '/api/members') return ok({ id: 'm2' });
+    if (path === '/api/members')
+      return rejectMember ? denied() : ok({ id: 'm2' });
     if (path.includes('/import')) {
       if (invalid)
         return denied(422, 'VALIDATION_ERROR', {
@@ -582,7 +617,9 @@ it('supports member creation, edit cancellation, and corrected CSV readback', as
   expect(body()).not.toContain('架空 選手を編集');
   await fill(0, '');
   await click('架空 選手を編集');
-  expect(body()).toContain('選手編集');
+  expect(document.querySelector('dialog[open]')?.textContent).toContain(
+    '選手編集',
+  );
   await click('編集を取り消す');
   await click('選手を登録');
   expect(body()).toContain('選手登録');
@@ -590,6 +627,15 @@ it('supports member creation, edit cancellation, and corrected CSV readback', as
   await fill(2, '新規');
   await fill(7, '4');
   await pick(0, 'inactive');
+  await submit();
+  const dialog = document.querySelector('dialog[open]');
+  expect(dialog?.querySelector('[role="alert"]')?.textContent).toBe(
+    '拒否しました',
+  );
+  expect((dialog?.querySelectorAll('input')[1] as HTMLInputElement).value).toBe(
+    '新規',
+  );
+  rejectMember = false;
   await submit();
   expect(body()).not.toContain('選手登録');
   await fill(1, '姓,名,学年\n架空,確認,9');
@@ -603,6 +649,47 @@ it('supports member creation, edit cancellation, and corrected CSV readback', as
   await click('CSVをプレビュー');
   await click('CSVを確定');
   expect(body()).toContain('1件を登録しました');
+});
+
+it('prevents resending after an unconfirmed member save and reloads on dismissal', async () => {
+  const writes = vi.fn();
+  const reads = vi.fn();
+  mock((path, init) => {
+    if (path === '/api/members' && !init?.method) {
+      reads();
+      if (reads.mock.calls.length === 2) return failure();
+      return ok({ members: writes.mock.calls.length ? [fixture] : [] });
+    }
+    if (path === '/api/members') {
+      writes();
+      return failure();
+    }
+    if (path.startsWith('/api/admin/operations/')) return failure();
+    throw new Error(`Unexpected path: ${path}`);
+  });
+  await render(<ManageMembers />);
+  await click('選手を登録');
+  await fill(1, fixture.lastName);
+  await fill(2, fixture.firstName);
+  await submit();
+  expect(body()).toContain('保存結果を確認できませんでした');
+  expect(textFields()[1].value).toBe(fixture.lastName);
+  await submit();
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(reads).toHaveBeenCalledTimes(1);
+  await click('一覧を再取得して閉じる');
+  expect(reads).toHaveBeenCalledTimes(2);
+  expect(body()).toContain('一覧を取得できませんでした');
+  const register = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === '選手を登録',
+  );
+  expect(register?.getAttribute('aria-disabled')).toBe('true');
+  await click('選手を登録');
+  expect(document.querySelector('dialog[open]')).toBeNull();
+  await click('選手一覧を再取得');
+  expect(reads).toHaveBeenCalledTimes(3);
+  expect(body()).toContain('架空 選手を編集');
+  expect(register?.getAttribute('aria-disabled')).toBeNull();
 });
 
 it('does not invalidate a fresh session when an older request returns unauthorized', async () => {
@@ -619,7 +706,14 @@ it('does not invalidate a fresh session when an older request returns unauthoriz
   });
   await render(<App />);
   const staleRequest = api.members().catch(() => undefined);
-  await click('ログアウト');
+  await click('メニュー');
+  await act(async () => {
+    const item = [
+      ...document.querySelectorAll<HTMLElement>('[role=menuitem]'),
+    ].find((node) => node.textContent?.trim() === 'ログアウト');
+    expect(item).toBeDefined();
+    item!.click();
+  });
   await fill(0, 'new fixture');
   await fill(1, 'new passphrase');
   await submit();

@@ -20,7 +20,6 @@ import {
   getSummary,
 } from './repositories/events';
 import { saveAnswer } from './repositories/answers';
-import { operatorName } from './security/answer-policy';
 
 import { loginHandler, rateLimited, trustedClientIP } from './routes/login';
 import {
@@ -41,6 +40,7 @@ import {
   eventEditData,
 } from './routes/event-management';
 import { editEvent } from './routes/event-edit';
+import { editEventLunchMenus } from './routes/event-lunch-edit';
 import {
   readEventLunchMenus,
   refreshEventLunchMenus,
@@ -76,10 +76,7 @@ function createApp({
       c.req.header('Origin') !== new URL(c.req.url).origin
     )
       return failure(c, 'FORBIDDEN');
-    if (
-      !(c.req.path === '/api/health' && c.req.method === 'GET') &&
-      !(c.req.path === '/api/auth/login' && c.req.method === 'POST')
-    ) {
+    if (!(c.req.path === '/api/health' && c.req.method === 'GET')) {
       const key = ip(c.req.raw);
       const limiter = c.env.API_RATE_LIMITER;
       if (!key || !limiter) throw new Error('Rate limit unavailable');
@@ -148,6 +145,7 @@ function createApp({
   events.delete('/:id', deleteEvent(now));
   events.patch('/:id', editEvent(now));
   events.get('/:id/lunch-menus', readEventLunchMenus(now));
+  events.patch('/:id/lunch-menus', editEventLunchMenus(now));
   events.post('/:id/lunch-menus/refresh', refreshEventLunchMenus(now));
   events.get('/:id/lunch-menus/:number/image', readLunchMenuImage);
   app.get('/api/account/teams', protect, readAccountTeams);
@@ -272,15 +270,12 @@ function createApp({
     const parsed = answerPatch.safeParse(body);
     if (!parsed.success) return failure(c, 'VALIDATION_ERROR');
     const { id, memberId } = c.req.param();
-    const name = operatorName(c.req.header('X-Operator-Name'));
-    if (name === undefined) return failure(c, 'INVALID_REQUEST');
     const outcome = await saveAnswer(
       c.env.DB,
       c.get('principal'),
       id,
       memberId,
       parsed.data,
-      name,
       now,
     );
     if (outcome.saved) {

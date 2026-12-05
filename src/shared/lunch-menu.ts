@@ -47,7 +47,14 @@ export const eventLunchMenuDrafts = z
   );
 export type EventLunchMenuDraft = z.infer<typeof eventLunchMenuDrafts>[number];
 
+export const eventLunchMenuEdit = z.strictObject({
+  editBaseline: z.string().regex(/^[a-f0-9]{64}$/),
+  menus: eventLunchMenuDrafts,
+});
+export type EventLunchMenuEdit = z.infer<typeof eventLunchMenuEdit>;
+
 export const eventLunchMenuList = z.object({
+  editBaseline: eventLunchMenuEdit.shape.editBaseline.optional(),
   refreshAllowed: z.boolean(),
   editAllowed: z.boolean(),
   menus: z

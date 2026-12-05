@@ -25,6 +25,22 @@ export function shiftDeadline(deadline: string, deltaDays: number) {
   return `${shifted.toISOString().slice(0, -1)}${extraPrecision}Z`;
 }
 
+export function previewDeadlines(
+  deadlines: readonly (readonly [string, string])[],
+  delta: number,
+) {
+  const preview: [string, string][] = [];
+  for (const [date, deadline] of deadlines) {
+    const nextDate = shiftDate(date, delta);
+    const nextDeadline = shiftDeadline(deadline, delta);
+    if (!nextDate || !nextDeadline) return null;
+    preview.push([nextDate, nextDeadline]);
+  }
+  return preview.sort(
+    (a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]),
+  );
+}
+
 export function occurrenceDates(startDate: string, rule: Rule) {
   if (!validScheduleDate(startDate) || !validScheduleDate(rule.endDate))
     return null;

@@ -29,6 +29,7 @@ const options: Record<keyof Filters, readonly (readonly [string, string])[]> = {
   ],
   grade: [['all', 'すべて'], ...grades],
   sort: [
+    ['displayOrder', 'メンバーの表示順'],
     ['grade', '学年順'],
     ['name', 'ふりがな順'],
     ['attendance', '出欠順'],

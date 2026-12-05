@@ -32,6 +32,7 @@ export const carpoolValues = [
 export const teams = sqliteTable('teams', {
   id: text().primaryKey().notNull(),
   name: text().notNull(),
+  sharedLoginDisabledAt: text('shared_login_disabled_at'),
   createdAt: text('created_at')
     .notNull()
     .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`),
@@ -236,6 +237,8 @@ export const eventParticipants = sqliteTable(
     carpool: text({ enum: carpoolValues }).notNull().default('unanswered'),
     lunchType: integer('lunch_type').notNull().default(0),
     lunchQuantity: integer('lunch_quantity'),
+    lunchOrders: text('lunch_orders'),
+    remarks: text('remarks'),
     version: integer().notNull().default(1),
     excludedAt: text('excluded_at'),
     updatedByName: text('updated_by_name'),
@@ -275,6 +278,11 @@ export const eventParticipants = sqliteTable(
     check(
       'participants_version',
       sql`typeof(${t.version}) = 'integer' AND ${t.version} BETWEEN 1 AND 9007199254740991`,
+    ),
+    // Match the canonical first item so an older scalar writer cannot change its projection.
+    check(
+      'participants_mixed_lunch_projection',
+      sql`${t.lunchOrders} IS NULL OR (${t.attendance} = 'present' AND ${t.lunchQuantity} IS NOT NULL AND ${t.lunchOrders} GLOB ('[[]' || '{"menuNumber":' || ${t.lunchType} || ',"quantity":' || ${t.lunchQuantity} || '},*]'))`,
     ),
     check('participants_role', sql`${t.updatedByRole} IN ('admin','general')`),
     check(

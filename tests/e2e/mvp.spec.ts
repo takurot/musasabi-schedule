@@ -7,10 +7,14 @@ async function login(page: Page) {
   await page.getByLabel('ログイン名').fill('e2e-admin');
   await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'メニュー', exact: true }),
+  ).toBeVisible();
 }
-async function openAnswer(row: Locator) {
-  await row.getByRole('button', { name: /の回答を編集$/ }).click();
+async function openAnswer(row: Locator, field = '出欠') {
+  await row
+    .getByRole('button', { name: new RegExp(`の${field}を編集`) })
+    .click();
 }
 
 test.beforeEach(async ({ page }) => login(page));
@@ -49,31 +53,54 @@ for (const colorScheme of ['light', 'dark'] as const) {
       .getByRole('listitem')
       .filter({ has: page.getByRole('heading', { name: new RegExp(name) }) });
     await openAnswer(row);
-    await row.getByLabel('出欠').selectOption('present');
+    await row
+      .getByRole('combobox', { name: '出欠', exact: true })
+      .selectOption('present');
     await expect(row.getByText('保存済み')).toBeVisible();
-    await row.getByLabel('乗合').selectOption('required');
+    await openAnswer(row, '乗合');
+    await row
+      .getByRole('combobox', { name: '乗合', exact: true })
+      .selectOption('required');
     await expect(row.getByText('保存済み')).toBeVisible();
     await page.reload();
     await openAnswer(row);
-    await expect(row.getByLabel('出欠')).toHaveValue('present');
     await expect(
+      row.getByRole('combobox', { name: '出欠', exact: true }),
+    ).toHaveValue('present');
+    await expect(
+      row.getByRole('button', { name: /の出欠を編集（出席）/ }),
+    ).toBeVisible();
+    await assertRenderedContrast(
       row.locator('section').first().getByText('出席', { exact: true }),
-    ).toHaveCSS(
-      'color',
-      colorScheme === 'light' ? 'rgb(27, 127, 52)' : 'rgb(50, 215, 75)',
+      'persisted attendance',
     );
     expect(
-      (await row.getByLabel('出欠').boundingBox())?.height,
+      (
+        await row
+          .getByRole('combobox', { name: '出欠', exact: true })
+          .boundingBox()
+      )?.height,
     ).toBeGreaterThanOrEqual(44);
-    await expect(row.getByLabel('乗合')).toHaveValue('required');
-    await row.getByLabel('出欠').selectOption('absent');
+    await expect(
+      row.getByRole('button', { name: /の乗合を編集（必要）/ }),
+    ).toBeEnabled();
+    await row
+      .getByRole('combobox', { name: '出欠', exact: true })
+      .selectOption('absent');
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(row.getByLabel('出欠')).toHaveValue('present');
-    await row.getByLabel('出欠').selectOption('absent');
+    await expect(
+      row.getByRole('combobox', { name: '出欠', exact: true }),
+    ).toHaveValue('present');
+    await row
+      .getByRole('combobox', { name: '出欠', exact: true })
+      .selectOption('absent');
     await page.getByRole('button', { name: '変更する' }).click();
     await expect(row.getByText('保存済み')).toBeVisible();
-    await expect(row.getByLabel('乗合')).toBeDisabled();
+    await expect(row.getByRole('button', { name: /の乗合を編集/ })).toHaveCount(
+      0,
+    );
+    await expect(row.getByText('出席時のみ').first()).toBeVisible();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -116,12 +143,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
       .filter({ has: page.getByRole('heading', { name: new RegExp(name) }) });
     await page.getByLabel('出欠で絞り込み').selectOption('unanswered');
     await openAnswer(row);
-    await expect(row.getByLabel('出欠')).toHaveValue('unanswered');
-    await row.getByLabel('出欠').selectOption('present');
+    await expect(
+      row.getByRole('combobox', { name: '出欠', exact: true }),
+    ).toHaveValue('unanswered');
+    await row
+      .getByRole('combobox', { name: '出欠', exact: true })
+      .selectOption('present');
     await expect(
       row.getByText('保存結果を確認できません。再取得してください'),
     ).toBeVisible();
-    await expect(row.getByLabel('出欠')).toHaveValue('unanswered');
+    await expect(
+      row.getByRole('combobox', { name: '出欠', exact: true }),
+    ).toHaveValue('unanswered');
     await context.setOffline(true);
     await expect(
       page.getByText('オフラインです。変更できません。'),
@@ -136,7 +169,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
         r.request().method() === 'GET',
     );
     await row.getByRole('button', { name: '最新値を再取得' }).click();
-    await expect(row.getByLabel('出欠')).toHaveValue('present');
+    await expect(
+      row.getByRole('combobox', { name: '出欠', exact: true }),
+    ).toHaveValue('present');
     const recovered = (await (await readback).json()).data.participants.find(
       (item: { memberId: string }) => item.memberId === id,
     );
@@ -155,14 +190,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
       row.getByText('最新値を取得しました。内容を確認してください'),
     ).toBeVisible();
     await row.getByRole('button', { name: '確認を閉じる' }).click();
-    await expect(row.getByLabel('乗合')).toBeEnabled();
-    await row.getByRole('button', { name: /の回答編集を閉じる$/ }).click();
+    await expect(
+      row.getByRole('button', { name: /の乗合を編集/ }),
+    ).toBeEnabled();
+    await row.getByRole('button', { name: '回答編集を閉じる' }).click();
     await expect(row).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '回答一覧' })).toBeFocused();
     expect(patches).toBe(1);
     await page.getByRole('button', { name: '絞り込みをリセット' }).click();
     await openAnswer(row);
-    await expect(row.getByLabel('出欠')).toHaveValue('present');
+    await expect(
+      row.getByRole('combobox', { name: '出欠', exact: true }),
+    ).toHaveValue('present');
   });
 }
 
@@ -217,7 +256,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(calendar).toHaveAttribute('aria-pressed', 'true');
     await expect(list).toHaveAttribute('aria-pressed', 'false');
     await expect(
-      results.getByRole('link', { name: '予定を登録', exact: true }),
+      results.getByRole('button', { name: '予定を登録', exact: true }),
     ).toHaveCount(1);
     const day = page.getByRole('link', { name: '6日 2件' });
     await expect(day).toBeVisible();
@@ -255,7 +294,9 @@ test('MVP-SAVE hung network reaches uncertainty without automatic retries', asyn
     .filter({ has: page.getByRole('heading', { name: /架空 選手05/ }) });
   try {
     await openAnswer(row);
-    await row.getByLabel('出欠').selectOption('present');
+    await row
+      .getByRole('combobox', { name: '出欠', exact: true })
+      .selectOption('present');
     await expect(row.getByText('保存中…')).toBeVisible();
     await expect(
       row.getByText('保存結果を確認できません。再取得してください'),
@@ -273,7 +314,9 @@ test('MVP-SAVE hung network reaches uncertainty without automatic retries', asyn
     await expect(
       row.getByText('最新値を取得しました。内容を確認してください'),
     ).toBeVisible();
-    await expect(row.getByLabel('出欠')).toHaveValue('unanswered');
+    await expect(
+      row.getByRole('combobox', { name: '出欠', exact: true }),
+    ).toHaveValue('unanswered');
     expect(requests).toBe(1);
   } finally {
     release();
@@ -301,13 +344,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
       );
       const tab = page.getByRole('button', { name: '一覧' });
       await assertRenderedContrast(
-        page.getByRole('link', { name: '予定', exact: true }),
-        'active navigation: accent/surface',
+        page.getByRole('link', { name: 'musasabi、予定トップへ', exact: true }),
+        'brand navigation',
       );
+      const menu = page.getByRole('button', { name: 'メニュー', exact: true });
+      await menu.click();
       await assertRenderedContrast(
-        page.getByRole('link', { name: '設定', exact: true }),
-        'inactive navigation: text/surface',
+        page.getByRole('menuitem', { name: '設定', exact: true }),
+        'settings navigation',
       );
+      await page.keyboard.press('Escape');
       await assertRenderedContrast(tab, 'primary button');
       await tab.hover();
       await assertRenderedContrast(tab, 'primary button hover');
@@ -346,7 +392,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
         }),
       });
       await openAnswer(row);
-      const attendance = row.getByLabel('出欠');
+      const attendance = row.getByRole('combobox', {
+        name: '出欠',
+        exact: true,
+      });
       await assertRenderedContrast(
         row.locator('section').first().getByText('未回答', { exact: true }),
         'unanswered',

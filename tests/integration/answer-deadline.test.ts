@@ -155,7 +155,7 @@ it.each([
       .first();
     expect(record).toEqual({
       login_id: 'deadline-admin',
-      operator_name: operator,
+      operator_name: 'deadline-admin',
       prior: 'present',
       corrected: 'absent',
     });

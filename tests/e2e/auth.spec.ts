@@ -1,5 +1,10 @@
 import { assertRenderedContrast } from './contrast';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function chooseMenu(page: Page, name: string) {
+  await page.getByRole('button', { name: 'メニュー', exact: true }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+}
 
 test.use({
   launchOptions: { ignoreDefaultArgs: ['--disable-back-forward-cache'] },
@@ -34,7 +39,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       ),
     ).toMatchObject({ secure: true, httpOnly: true, sameSite: 'Lax' });
     expect((await page.request.get('/api/me')).status()).toBe(200);
-    await page.getByRole('button', { name: 'ログアウト' }).click();
+    await chooseMenu(page, 'ログアウト');
     await expect(page.getByRole('heading', { name: 'ログイン' })).toBeVisible();
     expect((await page.request.get('/api/me')).status()).toBe(401);
   });
@@ -81,7 +86,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.getByLabel(/^パスワード/).fill(password);
       await page.getByRole('button', { name: 'ログイン', exact: true }).click();
       await expect(
-        page.getByRole('button', { name: 'ログアウト' }),
+        page.getByRole('button', { name: 'メニュー', exact: true }),
       ).toBeVisible();
     };
     await context.addInitScript((previousName) => {
@@ -112,15 +117,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.goto(firstEvent);
     const row = page.getByRole('listitem').filter({ hasText: firstMember });
     await expect(row).toBeVisible();
+    await row.getByRole('button', { name: /の出欠を編集/ }).click();
     await row
-      .getByRole('button', { name: `${firstMember}の回答を編集` })
-      .click();
-    await row.getByLabel('出欠').selectOption('present');
+      .getByRole('combobox', { name: '出欠', exact: true })
+      .selectOption('present');
     await expect(row.getByText('保存済み')).toBeVisible();
-    await page.getByRole('link', { name: '設定', exact: true }).click();
+    await chooseMenu(page, '設定');
     await page.goBack();
     await expect(row.getByText('出席', { exact: true })).toBeVisible();
-    await page.getByRole('link', { name: '設定', exact: true }).click();
+    await chooseMenu(page, '設定');
 
     const other = await context.newPage();
     await other.goto(firstEvent);
@@ -129,7 +134,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       .filter({ hasText: firstMember });
     await expect(otherRow.getByText('出席', { exact: true })).toBeVisible();
     await page.bringToFront();
-    await page.getByRole('button', { name: 'ログアウト' }).click();
+    await chooseMenu(page, 'ログアウト');
     await expect(page.getByRole('heading', { name: 'ログイン' })).toBeVisible();
     await expect(
       other.getByRole('heading', { name: 'ログイン' }),
@@ -160,9 +165,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(page).toHaveURL(/\/events\/demo-event-01$/);
     await expect(row).toHaveCount(0);
     await expect(page.getByText('予定を取得できませんでした')).toBeVisible();
+    const menu = page.getByRole('button', { name: 'メニュー', exact: true });
+    await menu.click();
     await expect(
-      page.getByRole('link', { name: '設定', exact: true }),
+      page.getByRole('menuitem', { name: '設定', exact: true }),
     ).toHaveCount(0);
+    await menu.press('Escape');
     await checkRestore('under second team');
   });
 }
@@ -175,29 +183,31 @@ test('personal onboarding and team switching preserve membership roles', async (
   const white = '架空チーム白'.repeat(8);
   const teamInHeader = page.getByRole('banner');
   await page.goto('/login');
-  await page.getByLabel('ログイン方法').selectOption('signup');
+  await page.getByRole('button', { name: 'アカウント作成' }).click();
   await page.getByLabel('ログイン名').fill(name);
   await page.getByLabel(/^パスワード/).fill('synthetic personal password');
   await page.getByLabel(/^チーム名/).fill('架空チーム青');
   await page.getByRole('button', { name: '作成して開始' }).click();
-  await expect(page.getByRole('button', { name: 'ログアウト' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'メニュー', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: '架空チーム青 月間予定', exact: true }),
+  ).toBeVisible();
   await expect(
     teamInHeader.getByText('架空チーム青', { exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     teamInHeader.getByRole('link', { name: '所属チーム' }),
   ).toHaveCount(0);
-  await page.getByRole('link', { name: '設定', exact: true }).click();
-  await page.getByText('操作者名の設定', { exact: true }).click();
-  await page
-    .getByRole('textbox', { name: '操作者名', exact: true })
-    .fill('最初の管理者');
-  await page.getByRole('button', { name: '操作者名を保存' }).click();
-  await expect(page.getByText('この端末に保存しました')).toBeVisible();
+  await chooseMenu(page, '設定');
+  await expect(page.getByText('操作者名の設定', { exact: true })).toHaveCount(
+    0,
+  );
   await page.getByLabel('一般ログインの表示').selectOption('last_name');
   await page.getByRole('button', { name: '表示名設定を保存' }).click();
   await expect(page.getByRole('list', { name: '操作履歴' })).toContainText(
-    '最初の管理者',
+    name,
   );
   await expect(
     page
@@ -208,7 +218,7 @@ test('personal onboarding and team switching preserve membership roles', async (
   await page.getByRole('button', { name: 'チームを作成', exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(
-    teamInHeader.getByText('架空チーム緑', { exact: true }),
+    page.getByRole('heading', { name: '架空チーム緑 月間予定', exact: true }),
   ).toBeVisible();
   await page.goto('/teams');
   await expect(
@@ -230,7 +240,7 @@ test('personal onboarding and team switching preserve membership roles', async (
   try {
     const joined = await guest.newPage();
     await joined.goto('/login');
-    await joined.getByLabel('ログイン方法').selectOption('signup');
+    await joined.getByRole('button', { name: 'アカウント作成' }).click();
     await joined
       .getByLabel('ログイン名')
       .fill('e2e-guest-' + info.project.name);
@@ -239,30 +249,31 @@ test('personal onboarding and team switching preserve membership roles', async (
     await joined.getByRole('textbox', { name: /^招待コード/ }).fill(code);
     await joined.getByRole('button', { name: '作成して開始' }).click();
     await expect(
-      joined.getByRole('button', { name: 'ログアウト' }),
+      joined.getByRole('button', { name: 'メニュー', exact: true }),
     ).toBeVisible();
-    const joinedHeader = joined.getByRole('banner');
     await expect(
-      joinedHeader.getByText('架空チーム青', { exact: true }),
+      joined.getByRole('heading', {
+        name: '架空チーム青 月間予定',
+        exact: true,
+      }),
     ).toBeVisible();
-    await joined.getByRole('link', { name: '個人設定', exact: true }).click();
+    await chooseMenu(joined, '個人設定');
     await expect(joined.getByText('架空チーム青（一般）')).toBeVisible();
     await expect(joined.getByText('架空チーム緑（管理）')).toHaveCount(0);
     await joined.getByLabel('新しいチーム名').fill(white);
     await joined
       .getByRole('button', { name: 'チームを作成', exact: true })
       .click();
-    const mainNav = joined.getByRole('navigation', { name: 'メイン' });
-    const settings = mainNav.getByRole('link', { name: '設定', exact: true });
-    await expect(settings).toBeVisible();
-    await expect(joinedHeader.getByText(white, { exact: true })).toBeVisible();
+    await expect(
+      joined.getByRole('heading', { name: white + ' 月間予定', exact: true }),
+    ).toBeVisible();
     if (info.project.name === 'mobile') {
       await joined.setViewportSize({ width: 320, height: 844 });
       expect(
         await joined.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(320);
     }
-    await settings.click();
+    await chooseMenu(joined, '設定');
     const switchToBlue = joined.getByRole('button', {
       name: '架空チーム青 に切り替え',
     });
@@ -272,16 +283,20 @@ test('personal onboarding and team switching preserve membership roles', async (
       await route.fulfill({ status: 503, json: {} });
     });
     await switchToBlue.click();
-    await expect(settings).toHaveCount(0);
-    await expect(joinedHeader.getByText(white, { exact: true })).toHaveCount(0);
-    const retryName = joinedHeader.getByRole('button', {
+    await expect(
+      joined.getByRole('heading', { name: '月間予定', exact: true }),
+    ).toBeVisible();
+    const retryName = joined.getByRole('button', {
       name: 'チーム名を再取得',
     });
     await expect(retryName).toBeVisible();
     await joined.unroute('**/api/account/teams');
     await retryName.click();
     await expect(
-      joinedHeader.getByText('架空チーム青', { exact: true }),
+      joined.getByRole('heading', {
+        name: '架空チーム青 月間予定',
+        exact: true,
+      }),
     ).toBeVisible();
     await joined.goto('/teams');
     await expect(
@@ -321,7 +336,7 @@ for (const role of ['admin', 'general'] as const) {
       );
     await page.getByRole('button', { name: 'ログイン', exact: true }).click();
     await expect(
-      page.getByRole('button', { name: 'ログアウト' }),
+      page.getByRole('button', { name: 'メニュー', exact: true }),
     ).toBeVisible();
     await page.goto('/?month=2026-12');
 
@@ -332,15 +347,29 @@ for (const role of ['admin', 'general'] as const) {
     expect(bounds.width).toBeGreaterThanOrEqual(44);
     expect(bounds.height).toBeGreaterThanOrEqual(44);
     await expect(nav).toHaveCSS('background-color', 'rgb(30, 30, 30)');
+    await expect(nav.getByRole('link')).toHaveCount(0);
+    const menu = nav.getByRole('button', { name: 'メニュー', exact: true });
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    const menuBounds = (await menu.boundingBox())!;
+    expect(menuBounds.width).toBeGreaterThanOrEqual(44);
+    expect(menuBounds.height).toBeGreaterThanOrEqual(44);
+    expect(menuBounds.x).toBeGreaterThan(bounds.x);
+    await menu.press('ArrowDown');
+    await expect(menu).toHaveAttribute('aria-expanded', 'true');
     await expect(
-      nav.getByRole('link', { name: '予定', exact: true }),
-    ).toBeVisible();
-    await expect(nav.getByRole('link', { name: /^(回答|集計)$/ })).toHaveCount(
-      0,
-    );
-    await expect(
-      nav.getByRole('link', { name: '設定', exact: true }),
+      page.getByRole('menuitem', { name: '設定', exact: true }),
     ).toHaveCount(role === 'admin' ? 1 : 0);
+    const reports = page.getByRole('menuitem', {
+      name: '月間集計',
+      exact: true,
+    });
+    await expect(reports).toHaveAttribute('href', '/reports');
+    await expect(
+      page.getByRole('menuitem', { name: 'ログアウト' }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await expect(menu).toBeFocused();
 
     const calendar = page.getByRole('button', {
       name: 'カレンダー',
@@ -378,12 +407,18 @@ for (const role of ['admin', 'general'] as const) {
     await expect(
       page.getByRole('heading', { name: '12月6日（日）の予定' }),
     ).toBeFocused();
-    const create = page.getByRole('link', { name: '予定を登録', exact: true });
+    const create = page.getByRole('button', {
+      name: '予定を登録',
+      exact: true,
+    });
     if (role === 'admin') {
-      await expect(create).toHaveAttribute(
-        'href',
-        '/admin/events/new?date=2026-12-06&kind=all',
-      );
+      await create.click();
+      const registration = page.getByRole('dialog', { name: '予定登録' });
+      await expect(registration.getByLabel('開催日')).toHaveValue('2026-12-06');
+      await expect(page).toHaveURL(/\/schedule\/2026-12-06/);
+      await page.keyboard.press('Escape');
+      await expect(registration).toHaveCount(0);
+      await expect(create).toBeFocused();
     } else {
       await expect(create).toHaveCount(0);
     }
@@ -409,8 +444,7 @@ for (const role of ['admin', 'general'] as const) {
     const header = page.getByRole('banner');
     await expect(
       header.getByText('架空むささびチーム', { exact: true }),
-    ).toBeVisible();
-    await expect(header.getByRole('link', { name: '個人設定' })).toHaveCount(0);
+    ).toHaveCount(0);
     const brand = header.getByRole('link', {
       name: 'musasabi、予定トップへ',
       exact: true,
@@ -422,6 +456,11 @@ for (const role of ['admin', 'general'] as const) {
       await brand.press('Enter');
     }
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByRole('heading', { name: '月間予定' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', {
+        name: '架空むささびチーム 月間予定',
+        exact: true,
+      }),
+    ).toBeVisible();
   });
 }

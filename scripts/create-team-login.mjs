@@ -1,6 +1,7 @@
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { stdin } from 'node:process';
+import { verifiedRemoteD1 } from './verified-remote-d1.mjs';
 import {
   createCredential,
   loginNamePattern,
@@ -8,7 +9,8 @@ import {
 } from '../src/server/security/password.ts';
 
 const insertLogin = `INSERT INTO team_logins(id,team_id,role,login_name,password_hash,salt,iterations)
-       SELECT ?,id,?,?,?,?,? FROM teams WHERE id=?`;
+       SELECT ?,id,?,?,?,?,? FROM teams WHERE id=? AND shared_login_disabled_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM personal_accounts WHERE login_name=?)`;
 
 async function passwordFromStdin() {
   // A TTY would echo the secret; ask the caller for a safe, non-echoing pipe.
@@ -44,6 +46,7 @@ async function loginParameters(team, role, name) {
     salt,
     iterations,
     team,
+    name,
   ];
 }
 
@@ -61,54 +64,17 @@ async function localLogin(state, team, role, name) {
     const result = await proxy.env.DB.prepare(insertLogin)
       .bind(...params)
       .run();
-    if (result.meta.changes !== 1) throw new Error('Target team not found');
+    if (result.meta.changes !== 1)
+      throw new Error('Target team or login name is unavailable');
   } finally {
     await proxy.dispose();
   }
 }
 
-async function d1Request(url, token, init = {}) {
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    redirect: 'error',
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error('D1 API error');
-  const body = await response.json();
-  if (body?.success !== true) throw new Error('D1 API error');
-  return body.result;
-}
-
 async function remoteLogin(configPath, team, role, name) {
-  const config = JSON.parse(await readFile(configPath, 'utf8'));
-  const { accountId, databaseId, databaseName } = config;
-  const token = process.env.CLOUDFLARE_API_TOKEN;
-  if (
-    Object.keys(config).length !== 3 ||
-    typeof accountId !== 'string' ||
-    !/^[a-f0-9]{32}$/.test(accountId) ||
-    typeof databaseId !== 'string' ||
-    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(databaseId) ||
-    typeof databaseName !== 'string' ||
-    !databaseName ||
-    !token?.trim()
-  )
-    throw new Error('Invalid remote target');
-
-  const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}`;
-  const database = await d1Request(url, token);
-  if (database?.uuid !== databaseId || database.name !== databaseName)
-    throw new Error('Unexpected database identity');
-
+  const query = await verifiedRemoteD1(configPath);
   const params = (await loginParameters(team, role, name)).map(String);
-  const result = await d1Request(`${url}/query`, token, {
-    method: 'POST',
-    body: JSON.stringify({ sql: insertLogin + ' RETURNING id', params }),
-  });
+  const result = await query(insertLogin + ' RETURNING id', params);
   const written = result?.[0];
   if (
     !Array.isArray(result) ||

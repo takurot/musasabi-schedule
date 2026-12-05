@@ -2,13 +2,14 @@ import { operation, withOperation } from './operation-receipt';
 import { z } from 'zod';
 import { eligible, recurrenceEditBaseline, rowJSON } from './event-management';
 import {
+  eventDeadlineList,
   eventEditBaseline,
   eventInput,
   recurrenceScope,
   targets,
 } from '../../shared/event-input';
 import { auditedEvent, editRecurrence } from './recurrence-edit';
-import { operatorName } from '../security/answer-policy';
+import { dayDifference, previewDeadlines } from '../../shared/recurrence';
 import {
   initializeLunchSnapshots,
   lunchMenuEditOpen,
@@ -21,6 +22,8 @@ import { recordEventNotifications } from '../services/event-notifications';
 const input = eventInput.safeExtend({
   recurrenceScope: recurrenceScope.optional(),
   editBaseline: eventEditBaseline.optional(),
+  deadlinePreview: eventDeadlineList.optional(),
+  recurrenceDeadlines: eventDeadlineList.optional(),
   confirmation: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
@@ -65,9 +68,7 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
   if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   const body: object = await c.req.json().catch(() => null);
   const parsed = input.safeParse(body);
-  const name = operatorName(c.req.header('X-Operator-Name'));
-  if (!parsed.success || name === undefined)
-    return failure(c, 'INVALID_REQUEST');
+  if (!parsed.success) return failure(c, 'INVALID_REQUEST');
   const target = targets.safeParse(parsed.data);
   if (!target.success) return failure(c, 'VALIDATION_ERROR');
   const { targetType, targetFilter } = target.data;
@@ -76,8 +77,15 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
     new Set<string | number>(targetFilter).size !== targetFilter.length
   )
     return failure(c, 'VALIDATION_ERROR');
-  const { confirmation, recurrenceScope, editBaseline, ...changes } =
-    parsed.data;
+  const {
+    confirmation,
+    recurrenceScope,
+    editBaseline,
+    deadlinePreview,
+    recurrenceDeadlines: _previewSource,
+    ...changes
+  } = parsed.data;
+  void _previewSource;
   const bulk = recurrenceScope === 'following' || recurrenceScope === 'all';
   const menus = changes.eventLunchMenus;
   if (
@@ -99,6 +107,7 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
       meetingTime: string | null;
       startTime: string | null;
       endTime: string | null;
+      responseDeadline: string | null;
     };
     const sorted = (list: readonly (string | number)[] | null | undefined) =>
       JSON.stringify([...(list ?? [])].sort());
@@ -129,11 +138,37 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           auditId,
           operationKey,
           fingerprint,
-          operator: name ?? '（未設定）',
+          operator: actor.loginName,
+          deadlinePreview,
         },
         clock,
       );
     }
+    const oldDeadline = previousEvent.responseDeadline;
+    const delta = dayDifference(changes.eventDate, previousEvent.eventDate);
+    const shifts =
+      oldDeadline && delta
+        ? previewDeadlines([[previousEvent.eventDate, oldDeadline]], delta)
+        : [];
+    if (shifts === null) return failure(c, 'VALIDATION_ERROR');
+    if (
+      deadlinePreview &&
+      JSON.stringify(deadlinePreview) !== JSON.stringify(shifts)
+    )
+      return failure(c, 'VERSION_CONFLICT');
+    const effectiveChanges = {
+      ...changes,
+      endTime: Object.hasOwn(body, 'endTime')
+        ? changes.endTime
+        : previousEvent.endTime,
+      responseDeadline:
+        !Object.hasOwn(body, 'responseDeadline') ||
+        changes.responseDeadline === oldDeadline
+          ? (shifts[0]?.[1] ?? oldDeadline)
+          : changes.responseDeadline,
+    };
+    if (!eventInput.safeParse(effectiveChanges).success)
+      return failure(c, 'VALIDATION_ERROR');
     const filter = targetFilter ? JSON.stringify(targetFilter) : null;
     const scope = [team, targetType, filter, id] as const;
     const snapshot = () =>
@@ -146,7 +181,9 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
     const exclusions = await snapshot();
     const rescheduled = (
       ['eventDate', 'meetingTime', 'startTime', 'endTime'] as const
-    ).some((field) => (changes[field] ?? null) !== previousEvent[field]);
+    ).some(
+      (field) => (effectiveChanges[field] ?? null) !== previousEvent[field],
+    );
     const action = rescheduled ? 'reschedule' : 'update';
     const confirmationFor = async (state: string, event: string) => ({
       confirmation: await digest(
@@ -204,7 +241,7 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           ...scope,
           auditId,
           actor.loginId,
-          name ?? '（未設定）',
+          actor.loginName,
           at,
           previous,
           exclusions ?? '[]',
@@ -221,7 +258,7 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
           `UPDATE events SET title=?,event_type=?,event_date=?,meeting_time=?,start_time=?,end_time=?,location=?,map_url=?,opponent=?,description=?,response_deadline=?,carpool_enabled=?,lunch_enabled=?,status=?,target_type=?,target_filter=?,updated_at=?,lunch_menu_custom=max(lunch_menu_custom,?) WHERE team_id=? AND id=? AND ${marker}`,
         )
         .bind(
-          ...eventValues(changes),
+          ...eventValues(effectiveChanges),
           targetType,
           filter,
           at,

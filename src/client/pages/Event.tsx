@@ -16,9 +16,9 @@ import type {
 } from '../../shared/schemas';
 import { api, Rejected } from '../api/client';
 import { AnswerFilters } from '../components/AnswerFilters';
-import { AnswerRow } from '../components/AnswerRow';
-import { OperatorSettings } from '../components/OperatorSettings';
+import { AnswerRow, type AnswerField } from '../components/AnswerRow';
 import { Summary } from '../components/Summary';
+import { EventLunchDialog } from '../components/EventLunchDialog';
 import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
@@ -97,13 +97,11 @@ function Editor({
   event,
   rows,
   summary: initial,
-  teamId,
   canExport,
 }: {
   event: EventDetail;
   rows: Participant[];
   summary: SummaryData;
-  teamId?: string;
   canExport?: boolean;
 }) {
   const [, render] = useState(0);
@@ -112,7 +110,10 @@ function Editor({
     'latest',
   );
   const [missing, setMissing] = useState<string[]>([]);
-  const [editing, setEditing] = useState<string>();
+  const [editing, setEditing] = useState<{
+    memberId: string;
+    field: AnswerField;
+  }>();
   const answersHeading = useRef<HTMLHeadingElement>(null);
   const generation = useRef(0);
   const [filters, setFilters] = useState(initialFilters);
@@ -122,6 +123,7 @@ function Editor({
     loadMenus,
   );
   const eventMenus = menuResource.data?.menus;
+  const [editingLunch, setEditingLunch] = useState(false);
   const params = new URLSearchParams(window.location.search);
   const day = params.get('day');
   const kind = params.get('kind');
@@ -199,7 +201,9 @@ function Editor({
       setMissing((prev) =>
         prev.includes(memberId) ? prev : [...prev, memberId],
       );
-      setEditing((current) => (current === memberId ? undefined : current));
+      setEditing((current) =>
+        current?.memberId === memberId ? undefined : current,
+      );
       focusAnswers();
     }
     try {
@@ -261,6 +265,7 @@ function Editor({
   const shareText =
     online &&
     freshness === 'latest' &&
+    (!event.lunchEnabled || !!eventMenus) &&
     !awaitingReadback &&
     !hasUnconfirmedChange
       ? () =>
@@ -271,7 +276,7 @@ function Editor({
       : undefined;
   const visible = matchingRows(
     confirmed,
-    (id) => id === editing || (queues.get(id)?.pinned ?? false),
+    (id) => id === editing?.memberId || (queues.get(id)?.pinned ?? false),
   );
 
   return (
@@ -289,14 +294,19 @@ function Editor({
               {event.title}
             </Heading>
             {canExport && (
-              <Button label="予定を編集" href={editPath} variant="ghost" />
+              <Button
+                label="予定を編集"
+                href={editPath}
+                variant="secondary"
+                className="min-h-tap"
+              />
             )}
           </HStack>
           <HStack gap={2} wrap="wrap">
             <Text>{event.eventDate}</Text>
             <Text>集合：{event.meetingTime ?? '未設定'}</Text>
             <Text>開始：{event.startTime ?? '未設定'}</Text>
-            <Text>終了：{event.endTime ?? '未設定'}</Text>
+            {event.endTime && <Text>終了：{event.endTime}</Text>}
           </HStack>
           <HStack gap={2} wrap="wrap">
             <Text>
@@ -359,7 +369,6 @@ function Editor({
             menus={eventMenus}
             onChange={setFilters}
           />
-          {teamId && <OperatorSettings key={teamId} teamId={teamId} />}
           {visible.length === 0 && (
             <Text>
               {confirmed.length
@@ -396,14 +405,20 @@ function Editor({
                   event={event}
                   menus={eventMenus}
                   online={online}
-                  editing={editing === memberId}
-                  onEdit={() => setEditing(memberId)}
+                  editing={
+                    editing?.memberId === memberId ? editing.field : undefined
+                  }
+                  onEdit={(field) => setEditing({ memberId, field })}
                   onDone={(button) => {
                     setEditing(undefined);
                     restoreAnswerFocus(queue, button, false);
                   }}
                   onDismiss={(button) =>
-                    restoreAnswerFocus(queue, button, editing === memberId)
+                    restoreAnswerFocus(
+                      queue,
+                      button,
+                      editing?.memberId === memberId,
+                    )
                   }
                   reload={() => recover(memberId, queue)}
                 />
@@ -422,12 +437,35 @@ function Editor({
               {canExport && (
                 <Button
                   label="弁当を編集"
-                  href={`${editPath}#lunch`}
-                  variant="ghost"
+                  variant="secondary"
+                  className="min-h-tap"
+                  aria-haspopup="dialog"
+                  aria-disabled={!menuResource.data}
+                  onClick={() => {
+                    if (menuResource.data) setEditingLunch(true);
+                  }}
                 />
               )}
             </HStack>
             {eventMenus && <MenuDetails menus={eventMenus} />}
+            {editingLunch && menuResource.data && (
+              <EventLunchDialog
+                eventId={event.id}
+                initial={menuResource.data}
+                dismiss={(refreshNeeded) => {
+                  setEditingLunch(false);
+                  if (refreshNeeded) {
+                    menuResource.retry();
+                    void refreshSummary();
+                  }
+                }}
+                onSaved={() => {
+                  setEditingLunch(false);
+                  menuResource.retry();
+                  void refreshSummary();
+                }}
+              />
+            )}
             {menuResource.failed && (
               <>
                 <p role="alert" className="text-schedule-danger">
@@ -445,7 +483,9 @@ function Editor({
       )}
       <Summary
         data={summary}
-        rows={confirmed}
+        rows={confirmed.toSorted((a, b) =>
+          a.memberId < b.memberId ? -1 : a.memberId > b.memberId ? 1 : 0,
+        )}
         stale={freshness === 'failed'}
         shareText={shareText}
         canExport={canExport && online}
@@ -466,15 +506,7 @@ function Editor({
     </VStack>
   );
 }
-export function Event({
-  id,
-  teamId,
-  canExport,
-}: {
-  id: string;
-  teamId?: string;
-  canExport?: boolean;
-}) {
+export function Event({ id, canExport }: { id: string; canExport?: boolean }) {
   const { data, failed, retry } = useResource(id, load);
   return (
     <Layout>
@@ -485,7 +517,7 @@ export function Event({
             <Button label="再試行" onClick={retry} />
           </section>
         ) : data ? (
-          <Editor key={id} {...data} teamId={teamId} canExport={canExport} />
+          <Editor key={id} {...data} canExport={canExport} />
         ) : (
           <p role="status">回答を読み込み中…</p>
         )}

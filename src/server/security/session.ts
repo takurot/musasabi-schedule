@@ -5,6 +5,7 @@ export const sessionCookie = '__Host-musasabi';
 export type Role = 'admin' | 'general';
 export type Principal = {
   loginId: string;
+  loginName: string;
   teamId: string;
   role: Role;
   idHash: string;
@@ -39,7 +40,10 @@ export const sessionCutoff = (now: number) =>
 
 // Use the direct D1 binding (primary), never a read-replica session.
 const activeMembership = `(
-  s.account_id IS NULL OR EXISTS (
+  (s.account_id IS NULL AND EXISTS (
+    SELECT 1 FROM team_logins shared JOIN teams t ON t.id=shared.team_id
+    WHERE shared.id=s.login_id AND t.shared_login_disabled_at IS NULL
+  )) OR EXISTS (
     SELECT 1 FROM account_team_memberships m
     WHERE m.account_id=s.account_id AND m.login_id=s.login_id
   )
@@ -55,7 +59,8 @@ export async function authenticate(
   if (!touch)
     return db
       .prepare(
-        `SELECT s.id_hash AS idHash,l.id AS loginId,l.team_id AS teamId,l.role,s.account_id AS accountId
+        `SELECT s.id_hash AS idHash,l.id AS loginId,l.team_id AS teamId,l.role,s.account_id AS accountId,
+          coalesce((SELECT login_name FROM personal_accounts WHERE id=s.account_id),l.login_name) AS loginName
     FROM sessions s JOIN team_logins l ON l.id=s.login_id WHERE s.id_hash=? AND s.last_used_at>? AND ${activeMembership}`,
       )
       .bind(idHash, sessionCutoff(now))
@@ -66,7 +71,9 @@ export async function authenticate(
     WHERE id_hash=? AND last_used_at>? AND ${activeMembership}
     RETURNING id_hash AS idHash, login_id AS loginId, account_id AS accountId,
       (SELECT team_id FROM team_logins WHERE id=login_id) AS teamId,
-      (SELECT role FROM team_logins WHERE id=login_id) AS role`,
+      (SELECT role FROM team_logins WHERE id=login_id) AS role,
+      coalesce((SELECT login_name FROM personal_accounts WHERE id=account_id),
+        (SELECT login_name FROM team_logins WHERE id=login_id)) AS loginName`,
     )
     .bind(new Date(now).toISOString(), idHash, sessionCutoff(now))
     .first<Principal>();

@@ -60,6 +60,7 @@ export async function editRecurrence(
     operationKey: string | null;
     fingerprint: string | null;
     operator: string;
+    deadlinePreview?: [string, string][];
   },
   clock: () => number,
 ) {
@@ -129,6 +130,16 @@ export async function editRecurrence(
       deadline: shifted,
       action: rescheduled ? 'reschedule' : 'update',
     });
+  }
+
+  if (audit.deadlinePreview) {
+    const actual = delta
+      ? patches
+          .flatMap(({ date, deadline }) => (deadline ? [[date, deadline]] : []))
+          .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))
+      : [];
+    if (JSON.stringify(audit.deadlinePreview) !== JSON.stringify(actual))
+      return failure(c, 'VERSION_CONFLICT');
   }
 
   // Compare the exact snapshots and set inside the transaction. Group snapshot

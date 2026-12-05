@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { activeOperator, activeTeamId } from '../hooks/device-settings';
+import { activeTeamId } from '../hooks/device-settings';
 import {
   type createEventInput,
   managedEventInput,
@@ -7,8 +7,10 @@ import {
 } from '../../shared/event-input';
 import { csvIntentHeader } from '../../shared/csv-export';
 import { auditPage } from '../../shared/audit-list';
-import { notificationFeed } from '../../shared/notifications';
-import { eventLunchMenuList } from '../../shared/lunch-menu';
+import {
+  eventLunchMenuList,
+  type EventLunchMenuEdit,
+} from '../../shared/lunch-menu';
 import { memberRecord } from '../../shared/member-input';
 import {
   confirmedAnswer,
@@ -53,8 +55,6 @@ async function request<T extends z.ZodType>(
     options?.body === undefined ? undefined : JSON.stringify(options.body);
   if (requestBody !== undefined) headers['Content-Type'] = 'application/json';
   if (options?.operationId) headers['X-Operation-Id'] = options.operationId;
-  const operator = options && activeOperator();
-  if (operator) headers['X-Operator-Name'] = encodeURIComponent(operator);
   const response = await fetch(`/api${path}`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(requestTimeoutMs),
@@ -95,8 +95,6 @@ export async function downloadCsv(path: string) {
   const headers = new Headers({ [csvIntentHeader]: '1' });
   const team = activeTeamId();
   if (team) headers.set('X-Team-Context', team);
-  const operator = activeOperator();
-  if (operator) headers.set('X-Operator-Name', encodeURIComponent(operator));
   const response = await fetch(`/api${path}`, {
     cache: 'no-store',
     mode: 'same-origin',
@@ -168,11 +166,6 @@ const teamMembership = z.object({
 export type Session = z.infer<typeof session>;
 export const api = {
   me: () => request('/me', session),
-  personalLogin: (loginName: string, password: string) =>
-    request('/auth/personal/login', session, {
-      method: 'POST',
-      body: { loginName, password },
-    }),
   personalSignup: (
     loginName: string,
     password: string,
@@ -213,9 +206,13 @@ export const api = {
       z.object({ removed: z.literal(true) }),
       { method: 'DELETE' },
     ),
-  notifications: () => request('/notifications', notificationFeed),
   eventLunchMenus: (id: string) =>
     request(`${eventPath(id)}/lunch-menus`, eventLunchMenuList),
+  writeEventLunchMenus: (id: string, value: EventLunchMenuEdit) =>
+    tracked(`${eventPath(id)}/lunch-menus`, z.object({ id: z.string() }), {
+      method: 'PATCH',
+      body: value,
+    }),
   teamSettings: () =>
     request(
       '/admin/settings',
@@ -254,6 +251,7 @@ export const api = {
       confirmation?: string;
       recurrenceScope?: z.infer<typeof recurrenceScope>;
       editBaseline?: string;
+      deadlinePreview?: [string, string][];
     },
     id?: string,
   ) =>

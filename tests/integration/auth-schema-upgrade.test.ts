@@ -88,7 +88,9 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
   }
   const [teams, members, ...rest] = await businessSnapshot();
   const [beforeTeams, beforeMembers, ...beforeRest] = before;
-  expect(teams).toEqual(beforeTeams);
+  expect(teams).toEqual(
+    beforeTeams.map((team) => ({ ...team, shared_login_disabled_at: null })),
+  );
   expect(members).toEqual(
     beforeMembers.map((member) => ({
       ...member,
@@ -114,7 +116,12 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
     })),
   );
   expect(participantRows).toEqual(
-    beforeParticipants.map((row) => ({ ...row, lunch_quantity: null })),
+    beforeParticipants.map((row) => ({
+      ...row,
+      lunch_quantity: null,
+      lunch_orders: null,
+      remarks: null,
+    })),
   );
   const withMenuDefaults = (row: Record<string, unknown>) => ({
     ...row,
@@ -156,6 +163,11 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
             .replace(addedColumn, '')
             .replace(newMenuFlag, ''),
         };
+      if (row.name === 'teams') {
+        const disabledAt = ', `shared_login_disabled_at` text';
+        expect(row.sql).toContain(disabledAt);
+        return { ...row, sql: String(row.sql).replace(disabledAt, '') };
+      }
       if (row.name === 'lunch_menus') {
         expect(row.sql).toContain(menuColumns);
         return { ...row, sql: String(row.sql).replace(menuColumns, '') };
@@ -236,7 +248,7 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
     carpool: 'not_required',
     lunch_type: 4,
     version: 3,
-    updated_by_name: null,
+    updated_by_name: 'fixture-admin',
     updated_by_role: 'admin',
   });
   expect(await read(`${event}/summary`)).toMatchObject({

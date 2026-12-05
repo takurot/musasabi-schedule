@@ -47,7 +47,9 @@ const columns = [
   {
     key: 'operatorName',
     header: '操作者',
-    renderCell: (row: AuditEntry) => row.operatorName || '（未設定）',
+    renderCell: (row: AuditEntry) => (
+      <p className="wrap-anywhere">{row.operatorName || '（未設定）'}</p>
+    ),
   },
   { key: 'action', header: '操作' },
   {
@@ -105,7 +107,7 @@ export function AuditLogs() {
               <VStack gap={4}>
                 <TextInput
                   label="操作者"
-                  description="端末で設定された名前と完全一致（本人確認ではありません）。"
+                  description="ログイン名、または旧履歴に記録された操作者名と完全一致。"
                   value={draft.operator}
                   onChange={(v) => update('operator', v)}
                 />
@@ -184,7 +186,12 @@ export function AuditLogs() {
             ) : list.data.entries.length === 0 ? (
               <p role="status">一致する変更履歴はありません</p>
             ) : (
-              <section aria-label="操作履歴一覧" className="overflow-x-auto">
+              <section
+                key={nav.revision}
+                aria-label="操作履歴一覧"
+                tabIndex={0}
+                className="max-h-96 overflow-auto rounded-lg focus-visible:outline-2 focus-visible:outline-accent"
+              >
                 <Table data={list.data.entries} columns={columns} idKey="id" />
               </section>
             )}

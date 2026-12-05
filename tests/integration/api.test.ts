@@ -192,7 +192,7 @@ it('TC-013/017/028/031 serializes competing PATCHes, returns the winner, and res
     lunch_type: ok.data.lunchType,
     version: 2,
     updated_by_role: 'admin',
-    updated_by_name: null,
+    updated_by_name: 'fixture-admin',
   });
   expect(await read(`${event}/summary`)).toMatchObject({
     data: { present: 1, lunch: { total: 1 } },

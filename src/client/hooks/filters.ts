@@ -1,10 +1,11 @@
+import { answerLunchOrders } from '../../shared/schemas';
 import type { Participant } from '../../shared/schemas';
 export const initialFilters = {
   attendance: 'all',
   carpool: 'all',
   lunch: 'all',
   grade: 'all',
-  sort: 'grade',
+  sort: 'displayOrder',
 };
 export type Filters = typeof initialFilters;
 const order = { unanswered: 0, present: 1, absent: 2 };
@@ -19,6 +20,14 @@ const byName = (a: Participant, b: Participant) => {
 };
 const byGrade = (a: Participant, b: Participant) =>
   a.grade - b.grade || byName(a, b);
+function matchLunch(row: Participant, filter: string) {
+  if (filter === 'all') return true;
+  if (row.attendance !== 'present') return false;
+  const orders = answerLunchOrders(row);
+  if (filter === 'ordered') return orders.length > 0;
+  if (filter === '0') return orders.length === 0;
+  return orders.some(({ menuNumber }) => menuNumber === Number(filter));
+}
 export function visibleRows(
   rows: Participant[],
   f: Filters,
@@ -34,12 +43,7 @@ export function visibleRows(
           (!carpool ||
             f.carpool === 'all' ||
             (r.attendance === 'present' && r.carpool === f.carpool)) &&
-          (!lunch ||
-            f.lunch === 'all' ||
-            (r.attendance === 'present' &&
-              (f.lunch === 'ordered'
-                ? r.lunchType > 0
-                : r.lunchType === Number(f.lunch)))) &&
+          (!lunch || matchLunch(r, f.lunch)) &&
           (f.grade === 'all' || r.grade === Number(f.grade))),
     )
     .sort((a, b) =>
@@ -47,6 +51,8 @@ export function visibleRows(
         ? byName(a, b)
         : f.sort === 'attendance'
           ? order[a.attendance] - order[b.attendance] || byGrade(a, b)
-          : byGrade(a, b),
+          : f.sort === 'grade'
+            ? byGrade(a, b)
+            : 0,
     );
 }

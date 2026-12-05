@@ -6,7 +6,6 @@ import {
   matchesPassword,
   type Credential,
 } from '../security/password';
-import { operatorName } from '../security/answer-policy';
 import {
   cookieValue,
   currentSession,
@@ -33,8 +32,7 @@ export const passwordChange = (clock: () => number) => async (c: Ctx) => {
   const role = c.req.param('role');
   if (role !== 'admin' && role !== 'general') return failure(c, 'NOT_FOUND');
   const body = input.safeParse(await c.req.json().catch(() => null));
-  const name = operatorName(c.req.header('X-Operator-Name'));
-  if (!body.success || name === undefined) return failure(c, 'INVALID_REQUEST');
+  if (!body.success) return failure(c, 'INVALID_REQUEST');
   const key = await digest(
     JSON.stringify(['password-change-reauth', actor.teamId, actor.loginId]),
   );
@@ -101,7 +99,7 @@ export const passwordChange = (clock: () => number) => async (c: Ctx) => {
         receipt,
         actor.teamId,
         actor.loginId,
-        name ?? '（未設定）',
+        actor.loginName,
         target.id,
         at,
       ),
