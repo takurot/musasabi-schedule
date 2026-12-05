@@ -56,6 +56,7 @@ export const eventInput = z
   })
   .refine(
     ({ startTime, endTime }) => !startTime || !endTime || startTime < endTime,
+    { path: ['endTime'] },
   );
 
 export const eventRecurrenceInput = z.strictObject({

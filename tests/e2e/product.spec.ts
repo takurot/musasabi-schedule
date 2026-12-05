@@ -191,9 +191,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page
       .getByLabel('開催日')
       .fill(new Date(now + 7 * day).toISOString().slice(0, 10));
-    await page
-      .getByLabel('回答期限')
-      .fill(new Date(now + 3 * day).toISOString());
+    await page.getByLabel('回答期限').fill('2026-12-04 00:30');
+    await page.getByLabel('開始時刻').fill('09:00');
+    await page.getByLabel('終了時刻').fill('09:00');
+    await page.getByRole('button', { name: '予定を保存' }).click();
+    await expect(
+      page.getByText('終了時刻は開始時刻より後にしてください。'),
+    ).toBeVisible();
+    await page.getByLabel('終了時刻').fill('11:00');
     await page.getByRole('checkbox', { name: '乗合を有効にする' }).check();
     await page.getByRole('checkbox', { name: '弁当を有効にする' }).check();
     await page
@@ -205,6 +210,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(heading).toBeVisible();
     const eventPath = new URL(page.url()).pathname;
     expect(eventPath).toMatch(/^\/events\/[^/]+$/);
+    const savedEvent = await page.request.get(`/api${eventPath}`);
+    expect(savedEvent.ok()).toBe(true);
+    expect((await savedEvent.json()).data.responseDeadline).toBe(
+      '2026-12-03T15:30:00.000Z',
+    );
 
     const context = await browser.newContext({
       ...devices[
