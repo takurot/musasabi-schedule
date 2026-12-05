@@ -123,7 +123,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(row.getByText('保存済み')).toBeVisible();
     await chooseMenu(page, '設定');
     await page.goBack();
-    await expect(row.getByText('出席', { exact: true })).toBeVisible();
+    await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
+      'present',
+    );
     await chooseMenu(page, '設定');
 
     const other = await context.newPage();
@@ -131,7 +133,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const otherRow = other
       .getByRole('listitem')
       .filter({ hasText: firstMember });
-    await expect(otherRow.getByText('出席', { exact: true })).toBeVisible();
+    await expect(
+      otherRow.getByRole('combobox', { name: /の出欠$/ }),
+    ).toHaveValue('present');
     await page.bringToFront();
     await chooseMenu(page, 'ログアウト');
     await expect(page.getByRole('heading', { name: 'ログイン' })).toBeVisible();
@@ -154,11 +158,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(
       page.getByRole('heading', { name: '第二チーム予定' }),
     ).toBeVisible();
+    const secondTeamRow = page
+      .getByRole('listitem')
+      .filter({ hasText: '別組 選手' });
     await expect(
-      page
-        .getByRole('listitem')
-        .filter({ hasText: '別組 選手' })
-        .getByText('欠席', { exact: true }),
+      secondTeamRow
+        .getByText('欠席', { exact: true })
+        .filter({ visible: true })
+        .or(
+          secondTeamRow.locator('select:has(option[value="absent"]:checked)'),
+        ),
     ).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/\/events\/demo-event-01$/);
