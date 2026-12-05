@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -24,6 +24,12 @@ import {
   rememberMode,
   ThemeMenu,
 } from './components/ThemeMenu';
+import {
+  HomeLink,
+  HomeNavigationContext,
+  useHomeNavigation,
+  type HomeNavigationGuard,
+} from './components/HomeLink';
 import { PwaUpdate } from './pwa/PwaUpdate';
 import { validScheduleDate } from '../shared/jst';
 
@@ -45,6 +51,7 @@ function AppContent({
   setMode: (mode: Mode) => void;
 }) {
   const { session, checking, unavailable, signedIn, signOut } = useSession();
+  const homeGuard = useRef<HomeNavigationGuard>(null);
   const verifying = (
     <output aria-live="polite">ログイン状態を確認しています…</output>
   );
@@ -72,15 +79,17 @@ function AppContent({
   return (
     <>
       {checking && verifying}
-      <AuthenticatedContent
-        key={`${session.teamId}:${session.role}:${!!session.personal}`}
-        session={session}
-        checking={checking}
-        signedIn={signedIn}
-        signOut={signOut}
-        mode={mode}
-        setMode={setMode}
-      />
+      <HomeNavigationContext value={homeGuard}>
+        <AuthenticatedContent
+          key={`${session.teamId}:${session.role}:${!!session.personal}`}
+          session={session}
+          checking={checking}
+          signedIn={signedIn}
+          signOut={signOut}
+          mode={mode}
+          setMode={setMode}
+        />
+      </HomeNavigationContext>
     </>
   );
 }
@@ -97,6 +106,7 @@ function AuthenticatedContent({
   mode: Mode;
   setMode: (mode: Mode) => void;
 }) {
+  const navigateHome = useHomeNavigation();
   const teams = useResource(session.teamId, api.accountTeams);
   const active = teams.data?.teams.find(
     (team) => team.teamId === session.teamId && team.role === session.role,
@@ -138,6 +148,38 @@ function AuthenticatedContent({
       }}
     />
   );
+  const subpage =
+    (settings || path.startsWith('/admin/')) && !admin ? (
+      <Heading level={1}>管理権限が必要です</Heading>
+    ) : path === '/admin/events/new' || edit ? (
+      <ManageEvent id={path.endsWith('/new') ? undefined : edit?.[1]} />
+    ) : path === '/admin/members' ? (
+      <ManageMembers />
+    ) : path === '/admin/lunch-menus' ? (
+      <section className="grid gap-3">
+        <Heading level={1}>弁当は予定から編集できます</Heading>
+        <Text>
+          月間予定から該当の予定を開き、「弁当を編集」を選んでください。
+        </Text>
+      </section>
+    ) : path === '/admin/audit-logs' ? (
+      <AuditLogs />
+    ) : settings ? (
+      <AdminSettings personal={session.personal} teams={teamSettings} />
+    ) : personalSettings ? (
+      <section className="grid gap-4">
+        <Heading level={1}>個人設定</Heading>
+        {teamSettings}
+      </section>
+    ) : path === '/reports' ? (
+      <MonthlyReport canExport={admin} />
+    ) : match ? (
+      <Event id={match[1]} canExport={admin} />
+    ) : path === '/answers' || path === '/summary' ? (
+      <Heading level={1}>予定を選んでください</Heading>
+    ) : invalidDate ? (
+      <Heading level={1}>日付が正しくありません</Heading>
+    ) : null;
   return (
     <section
       hidden={checking}
@@ -152,6 +194,7 @@ function AuthenticatedContent({
           <a
             href="/"
             aria-label="musasabi、予定トップへ"
+            onClick={navigateHome}
             className="flex min-h-tap items-center rounded-lg text-primary focus-visible:outline-2 focus-visible:outline-accent"
           >
             musasabi
@@ -159,6 +202,14 @@ function AuthenticatedContent({
         </Heading>
         <nav aria-label="メイン" className="bg-surface">
           <HStack gap={1} vAlign="center">
+            <Button
+              label="ホーム"
+              href="/"
+              onClick={navigateHome}
+              aria-current={path === '/' ? 'page' : undefined}
+              variant="ghost"
+              className="min-h-tap min-w-tap whitespace-nowrap"
+            />
             <ThemeMenu
               mode={mode}
               onChange={(next) => {
@@ -183,54 +234,11 @@ function AuthenticatedContent({
         </nav>
       </header>
       <section className="mx-auto max-w-6xl px-2 pb-4 md:px-4">
-        {(settings || path.startsWith('/admin/')) && !admin ? (
-          <section>
-            <Heading level={1}>管理権限が必要です</Heading>
-            <a href="/" className="flex min-h-tap items-center text-accent">
-              月間予定に戻る
-            </a>
-          </section>
-        ) : path === '/admin/events/new' || edit ? (
-          <ManageEvent id={path.endsWith('/new') ? undefined : edit?.[1]} />
-        ) : path === '/admin/members' ? (
-          <ManageMembers />
-        ) : path === '/admin/lunch-menus' ? (
-          <section className="grid gap-3">
-            <Heading level={1}>弁当は予定から編集できます</Heading>
-            <Text>
-              月間予定から該当の予定を開き、「弁当を編集」を選んでください。
-            </Text>
-            <a href="/" className="flex min-h-tap items-center text-accent">
-              月間予定に戻る
-            </a>
-          </section>
-        ) : path === '/admin/audit-logs' ? (
-          <AuditLogs />
-        ) : settings ? (
-          <AdminSettings personal={session.personal} teams={teamSettings} />
-        ) : personalSettings ? (
-          <section className="grid gap-4">
-            <Heading level={1}>個人設定</Heading>
-            {teamSettings}
-          </section>
-        ) : path === '/reports' ? (
-          <MonthlyReport canExport={admin} />
-        ) : match ? (
-          <Event id={match[1]} canExport={admin} />
-        ) : path === '/answers' || path === '/summary' ? (
+        {subpage ? (
           <>
-            <Heading level={1}>予定を選んでください</Heading>
-            <a href="/" className="flex min-h-tap items-center text-accent">
-              月間予定を開く
-            </a>
+            <HomeLink />
+            {subpage}
           </>
-        ) : invalidDate ? (
-          <section>
-            <Heading level={1}>日付が正しくありません</Heading>
-            <a href="/" className="flex min-h-tap items-center text-accent">
-              月間予定に戻る
-            </a>
-          </section>
         ) : (
           <Dashboard
             date={day}

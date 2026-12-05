@@ -289,17 +289,28 @@ it('keeps an edited answer in a filtered list while saving and updates the full 
     answers.compareDocumentPosition(summarySection) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  expect(select('出欠')).toBeFalsy();
+  expect(select('出欠')).toBeTruthy();
+  expect(select('乗合').disabled).toBe(true);
   await pick(select('出欠で絞り込み'), 'unanswered');
-  await click(/^架空 太郎の出欠を編集/);
+  await act(async () => select('出欠').focus());
   await pick(select('出欠'), 'present');
   expect(host.textContent).toContain('保存済み');
-  await click(/^架空 太郎の乗合を編集/);
+  expect(document.activeElement).toBe(select('出欠'));
+  expect(host.querySelector('[aria-label="出欠の入力"]')).toBeNull();
+  await act(async () => select('乗合').focus());
   await pick(select('乗合'), 'required');
+  expect(document.activeElement).toBe(select('乗合'));
+  expect(host.querySelector('[aria-label="乗合の入力"]')).toBeNull();
+  const filter = select('出欠で絞り込み');
+  await act(async () => filter.focus());
+  expect(document.activeElement).toBe(filter);
+  expect(host.textContent).toContain('絞り込み結果はありません');
+  await click('絞り込みをリセット');
   await click(/^架空 太郎の弁当を編集/);
   await pick(select('弁当の種類を追加'), '2');
   await pick(select('2番の個数'), '1');
   expect(select('2番の個数').value).toBe('1');
+  await pick(filter, 'unanswered');
   await click('回答編集を閉じる');
   expect(host.textContent).toContain('絞り込み結果はありません');
   expect(document.activeElement).toBe(answers);
@@ -379,6 +390,55 @@ it('MVP-RECOVERY keeps a row blocked until both readbacks succeed and can close 
   await click('対象外の回答を閉じる');
   expect(host.textContent).toContain('対象者はいません');
   expect(patches).toBe(2);
+});
+
+it('restores focus to the recovered inline ride control instead of attendance', async () => {
+  let current = row;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toMatchObject({
+          carpool: 'not_required',
+        });
+        current = { ...current, carpool: 'unanswered', version: 2 };
+        return new Response(
+          JSON.stringify({
+            success: false,
+            data: null,
+            error: {
+              code: 'VERSION_CONFLICT',
+              message: 'conflict',
+              details: null,
+            },
+          }),
+          { status: 409 },
+        );
+      }
+      if (url.endsWith('/participants'))
+        return ok({
+          eventId: 'e',
+          eventDate: evt.eventDate,
+          title: evt.title,
+          participants: [current],
+        });
+      if (url.endsWith('/summary')) return ok(summary);
+      return ok(evt);
+    }),
+  );
+  await mount('/events/e');
+  await act(async () => select('乗合').focus());
+  await pick(select('乗合'), 'not_required');
+  expect(select('乗合').disabled).toBe(true);
+  await click('最新値を再取得');
+  expect(select('乗合').value).toBe('unanswered');
+  const confirmation = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent === '確認を閉じる',
+  )!;
+  await act(async () => confirmation.focus());
+  await click('確認を閉じる');
+  expect(select('乗合').disabled).toBe(false);
+  expect(document.activeElement).toBe(select('乗合'));
 });
 
 it('uses read-back remarks after a conflict before allowing another save', async () => {
@@ -581,7 +641,7 @@ it.each([
     );
     expect(
       [...host.querySelectorAll('a[href="/"]')].map((link) => link.textContent),
-    ).toContain('月間予定に戻る');
+    ).toContain('ホームに戻る');
     expect(host.textContent).not.toContain('再試行');
     expect(fetcher).not.toHaveBeenCalled();
   },

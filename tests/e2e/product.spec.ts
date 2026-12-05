@@ -27,10 +27,8 @@ async function login(
   ).toBeVisible();
 }
 
-async function openAnswer(scope: Page | Locator, field = '出欠') {
-  await scope
-    .getByRole('button', { name: new RegExp(`の${field}を編集`) })
-    .click();
+async function openLunchAnswer(row: Locator) {
+  await row.getByRole('button', { name: /の弁当を編集/ }).click();
 }
 
 test('TC-026 ignores legacy child filters and the old operator setting', async ({
@@ -261,7 +259,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       .getByLabel('開催日')
       .fill(new Date(now + 7 * day).toISOString().slice(0, 10));
     await page.getByLabel('集合時刻', { exact: true }).fill('08:30');
-    await page.getByLabel('開始時刻').fill('09:00');
+    await page.getByLabel('開始時刻', { exact: true }).fill('09:00');
     await expect(page.getByLabel('回答期限')).toHaveCount(0);
     await expect(page.getByLabel('終了時刻')).toHaveCount(0);
     await page.getByRole('checkbox', { name: '乗合を有効にする' }).check();
@@ -313,12 +311,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
       ] as const;
       for (const [field, name, value] of values) {
         await test.step(`${field}を保存`, async () => {
-          await openAnswer(row, field);
-          if (field === '弁当')
+          if (field === '弁当') {
+            await openLunchAnswer(row);
             await row
               .getByRole('combobox', { name: '弁当の種類を追加' })
               .selectOption('2');
-          const input = row.getByRole('combobox', { name, exact: true });
+          }
+          const input = row.getByRole('combobox', {
+            name: field === '弁当' ? name : `${player}の${name}`,
+            exact: true,
+          });
           await expect(input).toBeEnabled();
           const [saved] = await Promise.all([
             general.waitForResponse(
@@ -340,9 +342,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await general.reload();
       await expect(rows).toHaveCount(1);
       for (const [field, name, value] of values) {
-        await openAnswer(row, field);
+        if (field === '弁当') await openLunchAnswer(row);
         await expect(
-          row.getByRole('combobox', { name, exact: true }),
+          row.getByRole('combobox', {
+            name: field === '弁当' ? name : `${player}の${name}`,
+            exact: true,
+          }),
         ).toHaveValue(value);
       }
 
@@ -464,15 +469,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await general.reload();
         await expect(general.getByText(/^回答期限:.*12:04 JST$/)).toBeVisible();
         await expect(
-          row.getByRole('button', { name: /の出欠を編集/ }),
+          row.getByRole('combobox', { name: /の出欠$/ }),
         ).toHaveCount(0);
         await expect(row).toContainText('出席');
 
         await page.bringToFront();
-        await openAnswer(page, '乗合');
         const correction = page.getByRole('combobox', {
-          name: '乗合',
-          exact: true,
+          name: /の乗合$/,
         });
         await expect(correction).toBeEnabled();
         const share = summary.getByRole('button', {
@@ -510,7 +513,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await general.reload();
         await expect(row).toContainText('不要');
         await expect(
-          row.getByRole('button', { name: /の出欠を編集/ }),
+          row.getByRole('combobox', { name: /の出欠$/ }),
         ).toHaveCount(0);
       });
 
@@ -566,9 +569,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const selected = page
       .getByRole('listitem')
       .filter({ hasText: '架空 選手10' });
-    await openAnswer(selected);
     await selected
-      .getByRole('combobox', { name: '出欠', exact: true })
+      .getByRole('combobox', { name: /の出欠$/ })
       .selectOption('present');
     await expect(selected.getByText('保存済み')).toBeVisible();
     const editor = page.getByRole('link', { name: '予定を編集' });
@@ -837,13 +839,9 @@ test('#65 keeps ride answers with no driver or allocation controls', async ({
     data: { id },
   } = (await created.json()) as { data: { id: string } };
   await page.goto(`/events/${id}`);
-  await openAnswer(page);
+  await page.getByRole('combobox', { name: /の出欠$/ }).selectOption('present');
   await page
-    .getByRole('combobox', { name: '出欠', exact: true })
-    .selectOption('present');
-  await openAnswer(page, '乗合');
-  await page
-    .getByRole('combobox', { name: '乗合', exact: true })
+    .getByRole('combobox', { name: /の乗合$/ })
     .selectOption('required');
   await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
   await expect(
@@ -1052,13 +1050,12 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
   } = (await created.json()) as { data: { id: string } };
   const path = `/events/${id}`;
   await page.goto(path);
-  await openAnswer(page);
-  const attendance = page.getByRole('combobox', { name: '出欠', exact: true });
+  const attendance = page.getByRole('combobox', { name: /の出欠$/ });
   await attendance.selectOption('present');
   const participant = page
     .getByRole('heading', { name: /^架空 選手01/ })
     .locator('xpath=ancestor::li[1]');
-  await openAnswer(participant, '弁当');
+  await openLunchAnswer(participant);
   const choices = participant.getByRole('combobox', {
     name: '弁当の種類を追加',
   });
@@ -1095,7 +1092,7 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
       oldImage.evaluate((image: HTMLImageElement) => image.naturalWidth),
     )
     .toBe(1);
-  await openAnswer(participant, '弁当');
+  await openLunchAnswer(participant);
   await expect(quantity).toHaveValue('3');
 });
 
@@ -1289,8 +1286,7 @@ test('PWA registers on the real Worker and stores only immutable static assets',
   const member = page
     .getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: /^架空 選手20/ }) });
-  await openAnswer(member);
-  const attendance = member.getByRole('combobox', { name: '出欠' });
+  const attendance = member.getByRole('combobox', { name: /の出欠$/ });
   await expect(attendance).toBeEnabled();
   const answerVersion = async () => {
     const r = await page.request.get('/api/events/demo-event-01/participants');
@@ -1314,15 +1310,13 @@ test('PWA registers on the real Worker and stores only immutable static assets',
       page.getByText('⦸ オフラインです。変更できません。'),
     ).toBeVisible();
     await expect(attendance).toBeDisabled();
-    for (const name of ['乗合', '弁当']) {
-      const trigger = member.getByRole('button', {
-        name: new RegExp(`の${name}を編集`),
-      });
-      if (await trigger.count()) await expect(trigger).toBeDisabled();
-      await expect(
-        member.getByRole('combobox', { name, exact: true }),
-      ).toHaveCount(0);
-    }
+    const carpool = member.getByRole('combobox', { name: /の乗合$/ });
+    if (await carpool.count()) await expect(carpool).toBeDisabled();
+    const lunch = member.getByRole('button', { name: /の弁当を編集/ });
+    if (await lunch.count()) await expect(lunch).toBeDisabled();
+    await expect(
+      member.getByRole('combobox', { name: '弁当の種類を追加' }),
+    ).toHaveCount(0);
     expect(
       await page.evaluate(() =>
         fetch('/api/me').then(

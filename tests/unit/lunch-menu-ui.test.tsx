@@ -60,7 +60,7 @@ it('guides admins from old bookmarks to the event list without opening a team me
     '弁当は予定から編集できます',
   );
   const link = [...host.querySelectorAll('a')].find(
-    (item) => item.textContent?.trim() === '月間予定に戻る',
+    (item) => item.textContent?.trim() === 'ホームに戻る',
   );
   expect(link?.getAttribute('href')).toBe('/');
   expect(host.querySelector('input[type=file]')).toBeNull();

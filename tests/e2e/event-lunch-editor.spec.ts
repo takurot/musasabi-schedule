@@ -134,6 +134,9 @@ test('registers without leaving the calendar and guards unsaved input', async ({
   await dialog.getByLabel('予定名').fill('モーダルの架空予定');
   await dialog.getByLabel('開催日').fill('2026-12-15');
   await dialog.getByLabel('集合時刻', { exact: true }).fill('09:15');
+  const start = dialog.getByLabel('開始時刻', { exact: true });
+  await expect(start).toHaveAttribute('type', 'time');
+  await start.fill('10:30');
   const cancel = dialog.getByRole('button', {
     name: 'キャンセル',
     exact: true,
@@ -156,6 +159,14 @@ test('registers without leaving the calendar and guards unsaved input', async ({
     page.getByRole('heading', { name: 'モーダルの架空予定' }),
   ).toBeVisible();
   await expect(page.getByText('集合：09:15')).toBeVisible();
+  await expect(page.getByText('開始：10:30')).toBeVisible();
+  await page.getByRole('link', { name: '予定を編集' }).click();
+  const savedStart = page.getByLabel('開始時刻', { exact: true });
+  await expect(savedStart).toHaveValue('10:30');
+  await savedStart.fill('');
+  await page.getByRole('button', { name: '予定を保存' }).click();
+  await expect(page.getByText('集合：09:15')).toBeVisible();
+  await expect(page.getByText('開始：未設定')).toBeVisible();
 });
 
 test('reconciles an unknown registration against the submitted month before reopening', async ({

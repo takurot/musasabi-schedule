@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { z } from 'zod';
 import {
   HStack,
@@ -38,6 +38,7 @@ import {
 } from '../components/EventLunchEditor';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
+import { HomeNavigationContext } from '../components/HomeLink';
 import { ScheduleFormDialog } from '../components/ScheduleFormDialog';
 
 type Draft = z.infer<typeof eventInput>;
@@ -71,8 +72,8 @@ const types = {
 const fields = {
   title: '予定名',
   eventDate: '開催日（YYYY-MM-DD）',
-  meetingTime: '集合時刻（HH:mm）',
-  startTime: '開始時刻（HH:mm）',
+  meetingTime: '集合時刻',
+  startTime: '開始時刻',
   location: '場所',
   mapUrl: '地図のURL',
   opponent: '対戦相手',
@@ -106,12 +107,12 @@ export function ManageEvent({ id }: { id?: string }) {
     `/events/${encodeURIComponent(id)}${dayContext ? `?${dayQuery}` : ''}`;
   const dayUrl = dayContext
     ? `/schedule/${dayContext}${kind ? `?${new URLSearchParams({ type: kind })}` : ''}`
-    : '/';
+    : undefined;
   const cancelLabel = id
     ? '回答に戻る'
     : dayContext
       ? `${Number(dayContext.slice(5, 7))}月${Number(dayContext.slice(8))}日の予定に戻る`
-      : '月間予定に戻る';
+      : '';
   return (
     <Layout height="fill">
       <LayoutContent padding={4}>
@@ -201,11 +202,10 @@ function Editor({
   const bulkEdit = scope !== 'single';
   const lunchEnabled =
     canEditLunch && !bulkEdit ? draft.lunchEnabled : initialDraft.lunchEnabled;
-  const [filter, setFilter] = useState(() =>
-    Array.isArray(initialValue.targetFilter)
-      ? initialValue.targetFilter.join(', ')
-      : '',
-  );
+  const initialFilter = Array.isArray(initialValue.targetFilter)
+    ? initialValue.targetFilter.join(', ')
+    : '';
+  const [filter, setFilter] = useState(initialFilter);
   const [review, setReview] = useState<
     | { kind: 'targets'; confirmation: string; answered: string[] }
     | { kind: 'prices'; choices: string[] }
@@ -214,6 +214,28 @@ function Editor({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [uncertainDate, setUncertainDate] = useState<string>();
+  const navigation = useContext(HomeNavigationContext);
+  const [discardNavigation, setDiscardNavigation] = useState<() => void>();
+  const dirty =
+    JSON.stringify(draft) !== JSON.stringify(initialDraft) ||
+    JSON.stringify(choices) !== JSON.stringify(initialChoices) ||
+    frequency !== 'none' ||
+    weekdays.length > 0 ||
+    Boolean(endDate) ||
+    filter !== initialFilter;
+  useEffect(() => {
+    if (dismiss || !navigation) return;
+    const guard = (navigate: () => void) => {
+      if (busy) return true;
+      if (!dirty) return false;
+      setDiscardNavigation(() => navigate);
+      return true;
+    };
+    navigation.current = guard;
+    return () => {
+      if (navigation.current === guard) navigation.current = null;
+    };
+  }, [dismiss, navigation, busy, dirty]);
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((old) => ({ ...old, [key]: value }));
   const delta =
@@ -393,17 +415,13 @@ function Editor({
                 />
               );
             }
-            if (key === 'meetingTime') {
+            if (key === 'meetingTime' || key === 'startTime') {
               return (
                 <TimeInput
                   key={key}
-                  label="集合時刻"
-                  value={
-                    createISOTimeString(draft.meetingTime ?? '') ?? undefined
-                  }
-                  onChange={(value) =>
-                    update('meetingTime', value?.slice(0, 5) ?? null)
-                  }
+                  label={label}
+                  value={createISOTimeString(draft[key] ?? '') ?? undefined}
+                  onChange={(value) => update(key, value?.slice(0, 5) ?? null)}
                   presentation="native"
                   hourFormat="24h"
                   hasClear
@@ -587,9 +605,9 @@ function Editor({
                 size="lg"
                 isDisabled={busy}
               />
-            ) : (
+            ) : cancelUrl ? (
               <Button label={cancelLabel} href={cancelUrl} size="lg" />
-            )}
+            ) : null}
           </HStack>
         </fieldset>
       </form>
@@ -601,6 +619,20 @@ function Editor({
         />
       )}
       {error && <output role="alert">{error}</output>}
+      {!dismiss && (
+        <AlertDialog
+          isOpen={!!discardNavigation}
+          onOpenChange={(open) => {
+            if (!open) setDiscardNavigation(undefined);
+          }}
+          title="未保存の変更を破棄しますか？"
+          description="保存していない予定の変更は失われます。"
+          actionLabel="破棄する"
+          cancelLabel="編集を続ける"
+          actionVariant="destructive"
+          onAction={() => discardNavigation?.()}
+        />
+      )}
       <AlertDialog
         isOpen={!!review}
         onOpenChange={(open) => {
@@ -655,14 +687,7 @@ function Editor({
       title="予定登録"
       dismiss={() => dismiss(uncertainDate)}
       busy={busy}
-      dirty={
-        JSON.stringify(draft) !== JSON.stringify(initialDraft) ||
-        JSON.stringify(choices) !== JSON.stringify(initialChoices) ||
-        frequency !== 'none' ||
-        weekdays.length > 0 ||
-        !!endDate ||
-        !!filter
-      }
+      dirty={dirty}
     >
       {content}
     </ScheduleFormDialog>

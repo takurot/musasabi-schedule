@@ -114,6 +114,10 @@ function Editor({
     memberId: string;
     field: AnswerField;
   }>();
+  const [focusedMember, setFocusedMember] = useState<{
+    id: string;
+    attendance: Participant['attendance'];
+  }>();
   const answersHeading = useRef<HTMLHeadingElement>(null);
   const generation = useRef(0);
   const [filters, setFilters] = useState(initialFilters);
@@ -128,12 +132,6 @@ function Editor({
   const day = params.get('day');
   const kind = params.get('kind');
   const dayContext = !!day && validScheduleDate(day);
-  const returnHref = dayContext
-    ? `/schedule/${day}${kind ? `?type=${encodeURIComponent(kind)}` : ''}`
-    : '/';
-  const returnText = dayContext
-    ? `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日の予定に戻る`
-    : '月間予定に戻る';
   const editPath = `/admin/events/${encodeURIComponent(event.id)}${dayContext ? `?${new URLSearchParams({ day, ...(kind ? { kind } : {}) })}` : ''}`;
   const response = eventResponseState(event, Date.now());
 
@@ -204,7 +202,10 @@ function Editor({
       setEditing((current) =>
         current?.memberId === memberId ? undefined : current,
       );
-      focusAnswers();
+      setFocusedMember((current) =>
+        current?.id === memberId ? undefined : current,
+      );
+      if (answerOwnsFocus(memberId)) focusAnswers();
     }
     try {
       const answers = await api.participants(event.id);
@@ -242,17 +243,25 @@ function Editor({
     answersHeading.current?.focus();
   }
 
+  function answerOwnsFocus(memberId: string) {
+    return (
+      document.activeElement
+        ?.closest('[data-answer-row]')
+        ?.getAttribute('data-answer-row') === memberId
+    );
+  }
+
   function restoreAnswerFocus(
     queue: SaveQueue,
-    button: HTMLButtonElement | null,
+    target: Pick<HTMLElement, 'focus'> | null,
     editorStaysOpen: boolean,
   ) {
-    if (
-      button &&
-      (editorStaysOpen || matchingRows([queue.draft], () => false).length)
-    )
-      button.focus();
-    else focusAnswers();
+    const remains =
+      editorStaysOpen ||
+      queue.pinned ||
+      matchingRows([queue.row], () => false).length > 0;
+    if (remains) target?.focus();
+    else if (answerOwnsFocus(queue.row.memberId)) focusAnswers();
   }
 
   const awaitingReadback = [...queues.values()].some(
@@ -274,19 +283,34 @@ function Editor({
             now: Date.now(),
           })
       : undefined;
+  // Moving a focused select in the DOM can drop keyboard focus. Apply its
+  // new position in attendance order when focus leaves the row.
+  const visibleSource =
+    filters.sort === 'attendance' && focusedMember
+      ? confirmed.map((row) =>
+          row.memberId === focusedMember.id
+            ? { ...row, attendance: focusedMember.attendance }
+            : row,
+        )
+      : confirmed;
   const visible = matchingRows(
-    confirmed,
-    (id) => id === editing?.memberId || (queues.get(id)?.pinned ?? false),
+    visibleSource,
+    (id) =>
+      id === editing?.memberId ||
+      id === focusedMember?.id ||
+      (queues.get(id)?.pinned ?? false),
   );
 
   return (
     <VStack gap={4}>
-      <a
-        className="flex min-h-tap items-center text-accent focus-visible:outline-2 focus-visible:outline-accent"
-        href={returnHref}
-      >
-        {returnText}
-      </a>
+      {dayContext && (
+        <a
+          className="flex min-h-tap items-center text-accent focus-visible:outline-2 focus-visible:outline-accent"
+          href={`/schedule/${day}${kind ? `?type=${encodeURIComponent(kind)}` : ''}`}
+        >
+          {`${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日の予定に戻る`}
+        </a>
+      )}
       <header>
         <VStack gap={1}>
           <HStack gap={2} wrap="wrap" justify="between">
@@ -409,14 +433,23 @@ function Editor({
                     editing?.memberId === memberId ? editing.field : undefined
                   }
                   onEdit={(field) => setEditing({ memberId, field })}
-                  onDone={(button) => {
+                  onFocusChange={(focused) =>
+                    setFocusedMember((current) => {
+                      if (focused)
+                        return current?.id === memberId
+                          ? current
+                          : { id: memberId, attendance: queue.row.attendance };
+                      return current?.id === memberId ? undefined : current;
+                    })
+                  }
+                  onDone={(target) => {
                     setEditing(undefined);
-                    restoreAnswerFocus(queue, button, false);
+                    restoreAnswerFocus(queue, target, false);
                   }}
-                  onDismiss={(button) =>
+                  onDismiss={(target) =>
                     restoreAnswerFocus(
                       queue,
-                      button,
+                      target,
                       editing?.memberId === memberId,
                     )
                   }

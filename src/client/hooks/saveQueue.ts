@@ -14,10 +14,25 @@ export type State =
   | 'conflict'
   | 'reconciled';
 type Change = Omit<AnswerPatch, 'version'>;
+function changedField(change: Change | undefined) {
+  if (change?.attendance !== undefined) return 'attendance';
+  if (change?.carpool !== undefined) return 'carpool';
+  if (change?.remarks !== undefined) return 'remarks';
+  if (
+    change?.lunchOrders !== undefined ||
+    change?.lunchQuantity !== undefined ||
+    change?.lunchType !== undefined
+  )
+    return 'lunch';
+}
 export class SaveQueue {
   state: State = 'idle';
   row: Participant;
   private pending: Change[] = [];
+  private failed: ReturnType<typeof changedField>;
+  get failedField() {
+    return this.failed;
+  }
   constructor(
     row: Participant,
     private save: (patch: AnswerPatch) => Promise<ConfirmedAnswer>,
@@ -88,6 +103,7 @@ export class SaveQueue {
       }
       this.state = 'saved';
     } catch (error) {
+      this.failed = changedField(this.pending[0]);
       this.pending = [];
       this.state =
         error instanceof Rejected
@@ -105,6 +121,7 @@ export class SaveQueue {
   }
   dismiss() {
     if (this.state === 'reconciled') {
+      this.failed = undefined;
       this.state = 'idle';
       this.notify();
     }

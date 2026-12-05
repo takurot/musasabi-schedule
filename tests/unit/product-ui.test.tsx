@@ -792,3 +792,15 @@ it('loads the monthly report, retries after a failure, and clears rows when the 
   await click('今月');
   expect(body()).toContain('架空 一郎');
 });
+
+it('uses independent native time inputs for meeting and start times', async () => {
+  mock(failure);
+  await render(<ManageEvent />);
+  const times = Array.from(
+    host.querySelectorAll<HTMLInputElement>('input[type=time]'),
+  );
+  expect(times.map((time) => time.labels?.[0]?.textContent)).toEqual([
+    '集合時刻',
+    '開始時刻',
+  ]);
+});

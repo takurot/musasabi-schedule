@@ -117,14 +117,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.goto(firstEvent);
     const row = page.getByRole('listitem').filter({ hasText: firstMember });
     await expect(row).toBeVisible();
-    await row.getByRole('button', { name: /の出欠を編集/ }).click();
     await row
-      .getByRole('combobox', { name: '出欠', exact: true })
+      .getByRole('combobox', { name: /の出欠$/ })
       .selectOption('present');
     await expect(row.getByText('保存済み')).toBeVisible();
     await chooseMenu(page, '設定');
     await page.goBack();
-    await expect(row.getByText('出席', { exact: true })).toBeVisible();
+    await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
+      'present',
+    );
     await chooseMenu(page, '設定');
 
     const other = await context.newPage();
@@ -132,7 +133,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const otherRow = other
       .getByRole('listitem')
       .filter({ hasText: firstMember });
-    await expect(otherRow.getByText('出席', { exact: true })).toBeVisible();
+    await expect(
+      otherRow.getByRole('combobox', { name: /の出欠$/ }),
+    ).toHaveValue('present');
     await page.bringToFront();
     await chooseMenu(page, 'ログアウト');
     await expect(page.getByRole('heading', { name: 'ログイン' })).toBeVisible();
@@ -155,11 +158,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(
       page.getByRole('heading', { name: '第二チーム予定' }),
     ).toBeVisible();
+    const secondTeamRow = page
+      .getByRole('listitem')
+      .filter({ hasText: '別組 選手' });
     await expect(
-      page
-        .getByRole('listitem')
-        .filter({ hasText: '別組 選手' })
-        .getByText('欠席', { exact: true }),
+      secondTeamRow
+        .getByText('欠席', { exact: true })
+        .filter({ visible: true })
+        .or(
+          secondTeamRow.locator('select:has(option[value="absent"]:checked)'),
+        ),
     ).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/\/events\/demo-event-01$/);
@@ -309,7 +317,7 @@ test('personal onboarding and team switching preserve membership roles', async (
         joined.getByRole('heading', { name: '管理権限が必要です' }),
       ).toBeVisible();
       await expect(
-        joined.getByRole('link', { name: '月間予定に戻る', exact: true }),
+        joined.getByRole('link', { name: 'ホームに戻る', exact: true }),
       ).toHaveAttribute('href', '/');
     }
   } finally {
@@ -347,7 +355,16 @@ for (const role of ['admin', 'general'] as const) {
     expect(bounds.width).toBeGreaterThanOrEqual(44);
     expect(bounds.height).toBeGreaterThanOrEqual(44);
     await expect(nav).toHaveCSS('background-color', 'rgb(30, 30, 30)');
-    await expect(nav.getByRole('link')).toHaveCount(0);
+    const home = nav.getByRole('link', { name: 'ホーム', exact: true });
+    await expect(home).toHaveAttribute('href', '/');
+    await expect(page.getByRole('link', { name: 'ホームに戻る' })).toHaveCount(
+      0,
+    );
+    const homeBounds = (await home.boundingBox())!;
+    expect(
+      Math.min(homeBounds.width, homeBounds.height),
+    ).toBeGreaterThanOrEqual(44);
+    expect(homeBounds.x + homeBounds.width).toBeLessThanOrEqual(bounds.x);
     const menu = nav.getByRole('button', { name: 'メニュー', exact: true });
     await expect(menu).toHaveAttribute('aria-expanded', 'false');
     const menuBounds = (await menu.boundingBox())!;
@@ -371,6 +388,16 @@ for (const role of ['admin', 'general'] as const) {
     await expect(menu).toHaveAttribute('aria-expanded', 'false');
     await expect(menu).toBeFocused();
 
+    const monthlyFixture = page.locator('a[href="/events/demo-event-01"]');
+    await expect(
+      monthlyFixture.getByText('集合未定', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      monthlyFixture.getByText('練習試合', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      monthlyFixture.getByText('09:00', { exact: true }),
+    ).toHaveCount(0);
     const calendar = page.getByRole('button', {
       name: 'カレンダー',
       exact: true,
@@ -423,6 +450,16 @@ for (const role of ['admin', 'general'] as const) {
       await expect(create).toHaveCount(0);
     }
 
+    await expect(
+      page.getByRole('link', { name: 'ホームに戻る' }),
+    ).toHaveAttribute('href', '/?month=2026-12&type=all');
+    await page.goto(firstEvent + '?day=2026-12-06&kind=practice_game');
+    await expect(
+      page.getByRole('link', { name: 'ホームに戻る' }),
+    ).toHaveAttribute('href', '/');
+    await expect(
+      page.getByRole('link', { name: '12月6日の予定に戻る' }),
+    ).toHaveAttribute('href', '/schedule/2026-12-06?type=practice_game');
     await page.goto(firstEvent);
     const filter = page.getByRole('combobox', {
       name: '出欠で絞り込み',
@@ -464,3 +501,36 @@ for (const role of ['admin', 'general'] as const) {
     ).toBeVisible();
   });
 }
+
+test('home links use the editor discard confirmation before leaving', async ({
+  page,
+}) => {
+  await page.goto('/login');
+  await expect(
+    page.getByRole('link', { name: 'ホーム', exact: true }),
+  ).toHaveCount(0);
+  await page.getByLabel('ログイン名').fill('e2e-admin');
+  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
+  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await page.getByRole('link', { name: 'ホーム', exact: true }).waitFor();
+  await page.goto('/admin/events/new');
+  const title = page.getByLabel('予定名');
+  await title.fill('架空の未保存予定');
+  const discard = page.getByRole('alertdialog', {
+    name: '未保存の変更を破棄しますか？',
+  });
+  for (const name of ['ホーム', 'ホームに戻る', 'musasabi、予定トップへ']) {
+    const link = page.getByRole('link', { name, exact: true });
+    await expect(link).toHaveAttribute('href', '/');
+    await link.click();
+    await expect(discard).toBeVisible();
+    await discard.getByRole('button', { name: '編集を続ける' }).click();
+    await expect(title).toHaveValue('架空の未保存予定');
+    await expect(link).toBeFocused();
+    await expect(page).toHaveURL(/\/admin\/events\/new$/);
+  }
+  await page.getByRole('link', { name: 'ホームに戻る' }).press('Enter');
+  await discard.getByRole('button', { name: '破棄する' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('heading', { name: /月間予定$/ })).toBeVisible();
+});
