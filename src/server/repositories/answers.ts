@@ -202,7 +202,7 @@ export async function saveAnswer(
   const latest = decision.results[0] as Decision | undefined;
   if (!latest) return { code: 'NOT_FOUND' } as const;
   if (latest.denial) return { code: latest.denial } as const;
-  if (latest.version !== patch.version)
+  if (latest.version !== patch.version || latest.version !== before?.version)
     return { code: 'VERSION_CONFLICT', latest: confirmed(latest) } as const;
   if (
     !values ||
