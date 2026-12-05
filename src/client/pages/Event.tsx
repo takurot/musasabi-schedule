@@ -28,6 +28,11 @@ import { eventKindLabels } from './Dashboard';
 
 const notFound = (error: unknown) =>
   error instanceof Rejected && error.code === 'NOT_FOUND';
+type SummaryReadback = 'updated' | 'missing' | 'failed' | 'superseded';
+type SummaryRequest = {
+  result: Promise<SummaryReadback>;
+  supersede: () => void;
+};
 const load = async (id: string) => {
   const [event, answers, summary] = await Promise.all([
     api.event(id),
@@ -120,7 +125,7 @@ function Editor({
   }>();
   const answersHeading = useRef<HTMLHeadingElement>(null);
   const focusAfterOrderClose = useRef(false);
-  const generation = useRef(0);
+  const latestSummaryRequest = useRef<SummaryRequest>(null);
   const [filters, setFilters] = useState(initialFilters);
   const [showAttendance, setShowAttendance] = useState(false);
   const online = useOnline();
@@ -164,20 +169,31 @@ function Editor({
     answersHeading.current?.focus();
   }, [editing]);
 
-  async function refreshSummary() {
-    const request = ++generation.current;
+  function refreshSummary() {
     setFreshness('loading');
-    try {
-      const latest = await api.summary(event.id);
-      if (request !== generation.current) return false;
-      setSummary(latest);
-      setFreshness('latest');
-      return true;
-    } catch (error) {
-      if (request === generation.current) setFreshness('failed');
-      if (notFound(error)) return null;
-      return false;
-    }
+    let finish!: (result: SummaryReadback) => void;
+    const request: SummaryRequest = {
+      result: new Promise((resolve) => {
+        finish = resolve;
+      }),
+      supersede: () => finish('superseded'),
+    };
+    latestSummaryRequest.current?.supersede();
+    latestSummaryRequest.current = request;
+    void api.summary(event.id).then(
+      (latest) => {
+        if (request !== latestSummaryRequest.current) return;
+        setSummary(latest);
+        setFreshness('latest');
+        finish('updated');
+      },
+      (error: unknown) => {
+        if (request !== latestSummaryRequest.current) return;
+        setFreshness('failed');
+        finish(notFound(error) ? 'missing' : 'failed');
+      },
+    );
+    return request;
   }
 
   const [queues] = useState(
@@ -255,12 +271,21 @@ function Editor({
       const latest = answers.participants.find(
         (row) => row.memberId === memberId,
       );
-      const summaryResult = await refreshSummary();
-      if (!latest || summaryResult === null) {
+      let request = refreshSummary();
+      let summaryResult = await request.result;
+      while (
+        latestSummaryRequest.current &&
+        request !== latestSummaryRequest.current
+      ) {
+        request = latestSummaryRequest.current;
+        summaryResult = await request.result;
+      }
+      if (!latest || summaryResult === 'missing') {
         markMissing();
         return;
       }
-      if (!summaryResult) throw new Error('Summary readback not confirmed');
+      if (summaryResult !== 'updated')
+        throw new Error('Summary readback not confirmed');
       queue.reconcile(latest);
     } catch (error) {
       if (!notFound(error)) throw error;
