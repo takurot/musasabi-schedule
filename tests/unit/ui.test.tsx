@@ -661,6 +661,18 @@ it('restores focus to the recovered inline ride control instead of attendance', 
     }),
   );
   await mount('/events/e');
+  const ride = select('乗合');
+  expect(
+    [...ride.options]
+      .filter((option) => !option.disabled)
+      .map((option) => option.textContent),
+  ).toEqual(['行きのみ', '帰りのみ', '往復', '不要']);
+  expect(ride.querySelector('option[value="required"]')).toBeNull();
+  expect(ride.value).toBe('unanswered');
+  expect(host.textContent).toContain('現在の回答：必要（区分未指定）');
+  expect(
+    select('乗合で絞り込み').querySelector('option[value="required"]'),
+  ).toBeNull();
   await act(async () => select('乗合').focus());
   await pick(select('乗合'), 'not_required');
   expect(select('乗合').disabled).toBe(true);

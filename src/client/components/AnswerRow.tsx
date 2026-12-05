@@ -170,6 +170,7 @@ export function AnswerRow({
   reload: () => Promise<void>;
 }) {
   const row = queue.draft;
+  const legacyRideHintId = useId();
   const rowElement = useRef<HTMLLIElement>(null);
   const attendanceInput = useRef<HTMLSelectElement>(null);
   const carpoolInput = useRef<HTMLSelectElement>(null);
@@ -302,6 +303,8 @@ export function AnswerRow({
     const isAttendance = item === 'attendance';
     const name = isAttendance ? '出欠' : '乗合';
     const available = isAttendance || attending;
+    const legacyRide =
+      row.editable && available && !isAttendance && value === 'required';
     let background = '';
     if (available) {
       if (
@@ -319,9 +322,14 @@ export function AnswerRow({
         {name}
       </Text>
     );
-    const reason = !available && (
-      <Text as="span" type="supporting" color="secondary">
-        出席時のみ
+    const reason = (!available || legacyRide) && (
+      <Text
+        as="span"
+        type="supporting"
+        color="secondary"
+        id={legacyRide ? legacyRideHintId : undefined}
+      >
+        {legacyRide ? `現在の回答：${carpoolLabels.required}` : '出席時のみ'}
       </Text>
     );
     if (!row.editable)
@@ -344,22 +352,26 @@ export function AnswerRow({
           ref={isAttendance ? attendanceInput : carpoolInput}
           className={`${selectClass} h-full w-full ${background}`}
           aria-label={`${row.name}の${name}`}
+          aria-describedby={legacyRide ? legacyRideHintId : undefined}
           disabled={disabled || !available}
-          value={available ? value : ''}
+          value={!available ? '' : legacyRide ? 'unanswered' : value}
           onChange={(event) => onChange(event.target.value)}
         >
           {available ? (
             Object.entries(options)
-              .filter(([key]) => key !== 'required' || value === key)
+              .filter(([key]) => key !== 'required')
               .map(([key, text]) => (
                 <option
                   key={key}
                   value={key}
-                  disabled={
-                    key === 'required' ||
-                    (!isAttendance && key === 'unanswered')
+                  disabled={!isAttendance && key === 'unanswered'}
+                  aria-label={
+                    key === 'unanswered'
+                      ? legacyRide
+                        ? '新しい乗合を選択'
+                        : '未回答'
+                      : undefined
                   }
-                  aria-label={key === 'unanswered' ? '未回答' : undefined}
                 >
                   {text}
                 </option>
