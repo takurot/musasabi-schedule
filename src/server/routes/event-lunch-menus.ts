@@ -143,6 +143,7 @@ export const eventMenuSnapshot = menuState('event_lunch_menus');
 export const refreshEventLunchMenus =
   (clock: () => number) => async (c: Ctx) => {
     const actor = c.get('principal');
+    if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
     const id = c.req.param('id');
     if (!id) return failure(c, 'NOT_FOUND');
     const db = c.env.DB;
@@ -196,7 +197,6 @@ export const refreshEventLunchMenus =
     ]);
     if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
     if (!decision.results[0]) return failure(c, 'NOT_FOUND');
-    if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
     if (!decision.results[0].editable) return failure(c, 'EVENT_CLOSED');
     return readEventLunchMenus(() => now)(c);
   };
