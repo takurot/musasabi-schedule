@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeAll, expect, it } from 'vitest';
 import { createApp } from '../../src/server/index';
 import { createCredential } from '../../src/server/security/password';
+import { digest } from '../../src/server/security/session';
 import { migrate, seed } from './fixtures';
 
 const origin = 'https://schedule.test';
@@ -646,6 +647,150 @@ it('does not leave an audit, promoted membership or revoked session if the promo
   ).toBeNull();
 });
 
+function beforeBatch(effect: () => Promise<void>) {
+  return new Proxy(env.DB, {
+    get(database, property) {
+      if (property === 'batch') {
+        return async (statements: D1PreparedStatement[]) => {
+          await effect();
+          return database.batch(statements);
+        };
+      }
+      const value: unknown = Reflect.get(database, property);
+      return typeof value === 'function' ? value.bind(database) : value;
+    },
+  });
+}
+
+it('audits a shared administrator removing a same-team general membership once', async () => {
+  const admin = await loginResult(
+    await request('/auth/login', 'POST', {
+      loginName: 'fixture-shared',
+      password,
+    }),
+  );
+  const targetLogin = 'fixture-removal-shared-target';
+  const target = await loginResult(
+    await signup(targetLogin, { inviteCode: await invite(admin) }),
+  );
+  const targetId = await accountId(targetLogin);
+  const path = '/admin/team-memberships/' + targetId;
+  const remove = () =>
+    request(path, 'DELETE', undefined, admin.cookie, admin.teamId);
+  expect((await remove()).status).toBe(200);
+  expect((await remove()).status).toBe(404);
+  expect((await request('/me', 'GET', undefined, target.cookie)).status).toBe(
+    401,
+  );
+  const audits = await env.DB.prepare(
+    `SELECT login_id, operator_name, action, before_json, after_json FROM audit_logs
+     WHERE team_id=? AND entity_type='team_membership' AND entity_id=?`,
+  )
+    .bind(admin.teamId, targetId)
+    .all();
+  expect(audits.results).toEqual([
+    {
+      login_id: 'fixture-shared',
+      operator_name: 'fixture-shared',
+      action: 'team_membership.remove',
+      before_json: '{"role":"general"}',
+      after_json: null,
+    },
+  ]);
+});
+
+it.each(['account_team_memberships', 'sessions'])(
+  'rolls back membership, audit and session when deletion on %s is suppressed',
+  async (table) => {
+    const admin = await loginResult(
+      await signup(`fixture-remove-${table}-admin`, {
+        teamName: '削除失敗検証チーム',
+      }),
+    );
+    const targetLogin = `fixture-remove-${table}-target`;
+    const target = await loginResult(
+      await signup(targetLogin, { inviteCode: await invite(admin) }),
+    );
+    const targetId = await accountId(targetLogin);
+    await env.DB.prepare(
+      `CREATE TRIGGER fixture_remove_write BEFORE DELETE ON ${table}
+       BEGIN SELECT RAISE(IGNORE); END`,
+    ).run();
+    try {
+      const removed = await request(
+        '/admin/team-memberships/' + targetId,
+        'DELETE',
+        undefined,
+        admin.cookie,
+        admin.teamId,
+      );
+      expect(removed.status).toBe(500);
+    } finally {
+      await env.DB.prepare('DROP TRIGGER fixture_remove_write').run();
+    }
+    expect((await request('/me', 'GET', undefined, target.cookie)).status).toBe(
+      200,
+    );
+    expect(
+      await env.DB.prepare(
+        "SELECT id FROM audit_logs WHERE team_id=? AND entity_type='team_membership' AND entity_id=?",
+      )
+        .bind(admin.teamId, targetId)
+        .first(),
+    ).toBeNull();
+  },
+);
+
+it.each(['remove', 'switch'] as const)(
+  'returns unauthorized when the acting session expires before %s commits',
+  async (action) => {
+    const admin = await loginResult(
+      await signup(`fixture-expired-${action}-admin`, {
+        teamName: '失効検証チーム',
+      }),
+    );
+    const targetLogin = `fixture-expired-${action}-target`;
+    const target = await loginResult(
+      await signup(targetLogin, { inviteCode: await invite(admin) }),
+    );
+    const targetId = await accountId(targetLogin);
+    const idHash = await digest(admin.cookie.split('=')[1]);
+    const database = beforeBatch(async () => {
+      await env.DB.prepare(
+        "UPDATE sessions SET last_used_at='2000-01-01T00:00:00.000Z' WHERE id_hash=?",
+      )
+        .bind(idHash)
+        .run();
+    });
+    const response = await request(
+      action === 'remove'
+        ? '/admin/team-memberships/' + targetId
+        : '/account/teams/switch',
+      action === 'remove' ? 'DELETE' : 'POST',
+      action === 'remove' ? undefined : { teamId: admin.teamId },
+      admin.cookie,
+      admin.teamId,
+      undefined,
+      database,
+    );
+    expect(response.status).toBe(401);
+    expect(response.headers.get('Set-Cookie')).toBeNull();
+    expect(await response.json()).toMatchObject({
+      error: { code: 'UNAUTHORIZED' },
+    });
+    expect((await request('/me', 'GET', undefined, target.cookie)).status).toBe(
+      200,
+    );
+    expect(
+      await env.DB.prepare(
+        "SELECT id FROM audit_logs WHERE team_id=? AND entity_type='team_membership' AND entity_id=?",
+      )
+        .bind(admin.teamId, targetId)
+        .first(),
+    ).toBeNull();
+  },
+);
+
 it('returns the role attached to the new session when a switch races with a promotion', async () => {
   const admin = await loginResult(
     await signup('promotion-race-admin', { teamName: '切替競合の移動先' }),
@@ -663,24 +808,15 @@ it('returns the role attached to the new session when a switch races with a prom
     await write('/account/teams/switch', member, { teamId: source.teamId }),
   );
   const targetId = await accountId(memberLogin);
-  const db = new Proxy(env.DB, {
-    get(database, property) {
-      if (property === 'batch') {
-        return async (statements: D1PreparedStatement[]) => {
-          const promoted = await request(
-            '/admin/team-memberships/' + targetId,
-            'PATCH',
-            undefined,
-            admin.cookie,
-            admin.teamId,
-          );
-          expect(promoted.status).toBe(200);
-          return database.batch(statements);
-        };
-      }
-      const value: unknown = Reflect.get(database, property);
-      return typeof value === 'function' ? value.bind(database) : value;
-    },
+  const db = beforeBatch(async () => {
+    const promoted = await request(
+      '/admin/team-memberships/' + targetId,
+      'PATCH',
+      undefined,
+      admin.cookie,
+      admin.teamId,
+    );
+    expect(promoted.status).toBe(200);
   });
   const switched = await loginResult(
     await request(

@@ -413,23 +413,28 @@ export const switchAccountTeam = (clock: () => number) => async (c: Ctx) => {
   const { teamId } = parsed.data;
   const session = await newSession(),
     now = clock();
-  const [, target] = await db.batch<{ role: Role }>([
-    activate(
-      db,
-      actor.accountId,
-      teamId,
-      session.idHash,
-      now,
-      currentSession,
-      sessionBindings(actor, now),
-    ),
-    db
-      .prepare(
-        'SELECT l.role FROM sessions s JOIN team_logins l ON l.id=s.login_id WHERE s.id_hash=?',
-      )
-      .bind(session.idHash),
-    deletePriorSession(db, actor.idHash, session.idHash),
-  ]);
+  const actorBindings = sessionBindings(actor, now);
+  const [verified, , target] = await db.batch<{ active?: number; role?: Role }>(
+    [
+      db.prepare(`SELECT ${currentSession} AS active`).bind(...actorBindings),
+      activate(
+        db,
+        actor.accountId,
+        teamId,
+        session.idHash,
+        now,
+        currentSession,
+        actorBindings,
+      ),
+      db
+        .prepare(
+          'SELECT l.role FROM sessions s JOIN team_logins l ON l.id=s.login_id WHERE s.id_hash=?',
+        )
+        .bind(session.idHash),
+      deletePriorSession(db, actor.idHash, session.idHash),
+    ],
+  );
+  if (!verified.results[0]?.active) return failure(c, 'UNAUTHORIZED');
   const role = target.results[0]?.role;
   if (!role) return failure(c, 'NOT_FOUND');
   return finishActivation(c, session.token, { teamId, role });
@@ -577,27 +582,55 @@ export const removeTeamMembership = (clock: () => number) => async (c: Ctx) => {
   if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   const account = z.uuid().safeParse(c.req.param('accountId'));
   if (!account.success) return failure(c, 'NOT_FOUND');
-  const [removed] = await db.batch([
+  const now = clock();
+  const actorBindings = sessionBindings(actor, now);
+  const auditId = crypto.randomUUID();
+  const target = [account.data, actor.teamId] as const;
+  const generalMembership = `account_id=? AND team_id=?
+    AND login_id IN (SELECT id FROM team_logins WHERE team_id=? AND role='general')`;
+  const targetSessions = `account_id=?
+    AND login_id IN (SELECT id FROM team_logins WHERE team_id=?)`;
+  const marker = 'EXISTS (SELECT 1 FROM audit_logs WHERE id=?)';
+  const [verified, audited] = await db.batch<{ active?: number }>([
+    db.prepare(`SELECT ${currentSession} AS active`).bind(...actorBindings),
     db
       .prepare(
-        `DELETE FROM account_team_memberships WHERE account_id=? AND team_id=?
-       AND login_id IN (SELECT id FROM team_logins WHERE team_id=? AND role='general')
-       AND ${currentSession}`,
+        `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
+         SELECT ?,team_id,?,?,'team_membership.remove','team_membership',account_id,
+           json_object('role','general'),NULL,?
+         FROM account_team_memberships WHERE ${generalMembership} AND ${currentSession}`,
       )
       .bind(
-        account.data,
+        auditId,
+        actor.loginId,
+        actor.loginName,
+        new Date(now).toISOString(),
+        ...target,
         actor.teamId,
-        actor.teamId,
-        ...sessionBindings(actor, clock()),
+        ...actorBindings,
       ),
     db
       .prepare(
-        `DELETE FROM sessions WHERE account_id=?
-       AND login_id IN (SELECT id FROM team_logins WHERE team_id=?) AND changes()=1`,
+        `DELETE FROM account_team_memberships WHERE ${generalMembership} AND ${marker}`,
       )
-      .bind(account.data, actor.teamId),
+      .bind(...target, actor.teamId, auditId),
+    db
+      .prepare(
+        `SELECT CASE WHEN changes()!=1 AND ${marker} THEN json('invalid') END`,
+      )
+      .bind(auditId),
+    db
+      .prepare(`DELETE FROM sessions WHERE ${targetSessions} AND ${marker}`)
+      .bind(...target, auditId),
+    db
+      .prepare(
+        `SELECT CASE WHEN EXISTS (SELECT 1 FROM sessions WHERE ${targetSessions})
+         AND ${marker} THEN json('invalid') END`,
+      )
+      .bind(...target, auditId),
   ]);
-  return removed.meta.changes === 1
+  if (!verified.results[0]?.active) return failure(c, 'UNAUTHORIZED');
+  return audited.meta.changes === 1
     ? success(c, { removed: true })
     : failure(c, 'NOT_FOUND');
 };
