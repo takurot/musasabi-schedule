@@ -9,9 +9,13 @@ import { TeamMemberships } from './Teams';
 
 export function AdminSettings({
   personal,
+  teamId,
+  teamName,
   teams,
 }: {
   personal?: true;
+  teamId?: string;
+  teamName?: string;
   teams?: ReactNode;
 }) {
   return (
@@ -22,7 +26,10 @@ export function AdminSettings({
           <Button label="選手管理" href="/admin/members" />
           {teams}
           <TeamSettings />
-          <TeamMemberships />
+          <TeamMemberships
+            teamId={teamId}
+            promotionTeamName={personal ? teamName : undefined}
+          />
           {!personal && <SharedPasswordSettings />}
         </VStack>
       </LayoutContent>

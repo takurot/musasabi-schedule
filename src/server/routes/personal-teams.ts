@@ -115,10 +115,6 @@ function provisionTeam(
   ];
 }
 
-const selectedMembership = `SELECT m.team_id AS teamId,l.role
-   FROM account_team_memberships m JOIN team_logins l ON m.team_id=l.team_id AND m.login_id=l.id
-   WHERE m.account_id=?`;
-
 function activate(
   db: D1Database,
   account: string,
@@ -415,14 +411,9 @@ export const switchAccountTeam = (clock: () => number) => async (c: Ctx) => {
   const parsed = switchInput.safeParse(await json(c));
   if (!parsed.success) return failure(c, 'INVALID_REQUEST');
   const { teamId } = parsed.data;
-  const target = await db
-    .prepare(`${selectedMembership} AND m.team_id=?`)
-    .bind(actor.accountId, teamId)
-    .first<TeamSession>();
-  if (!target) return failure(c, 'NOT_FOUND');
   const session = await newSession(),
     now = clock();
-  const [inserted] = await db.batch([
+  const [, target] = await db.batch<{ role: Role }>([
     activate(
       db,
       actor.accountId,
@@ -432,10 +423,16 @@ export const switchAccountTeam = (clock: () => number) => async (c: Ctx) => {
       currentSession,
       sessionBindings(actor, now),
     ),
+    db
+      .prepare(
+        'SELECT l.role FROM sessions s JOIN team_logins l ON l.id=s.login_id WHERE s.id_hash=?',
+      )
+      .bind(session.idHash),
     deletePriorSession(db, actor.idHash, session.idHash),
   ]);
-  if (inserted.results.length !== 1) return failure(c, 'NOT_FOUND');
-  return finishActivation(c, session.token, target);
+  const role = target.results[0]?.role;
+  if (!role) return failure(c, 'NOT_FOUND');
+  return finishActivation(c, session.token, { teamId, role });
 };
 
 export const createTeamInvite = (clock: () => number) => async (c: Ctx) => {
@@ -487,6 +484,79 @@ export async function readTeamMemberships(c: Ctx) {
     .all();
   return success(c, { members: members.results });
 }
+
+export const promoteTeamMembership =
+  (clock: () => number) => async (c: Ctx) => {
+    const actor = c.get('principal');
+    if (actor.role !== 'admin' || !actor.accountId)
+      return failure(c, 'FORBIDDEN');
+    const account = z.uuid().safeParse(c.req.param('accountId'));
+    if (!account.success) return failure(c, 'NOT_FOUND');
+    if (c.req.raw.body !== null) return failure(c, 'INVALID_REQUEST');
+
+    const db = c.env.DB;
+    const now = clock();
+    const auditId = crypto.randomUUID();
+    const personalAdminSession = `${currentSession}
+    AND EXISTS (SELECT 1 FROM sessions WHERE id_hash=? AND account_id=?)`;
+    const actorBindings = [
+      ...sessionBindings(actor, now),
+      actor.idHash,
+      actor.accountId,
+    ];
+    const target = [account.data, actor.teamId] as const;
+    const generalMembership = `account_id=? AND team_id=?
+    AND login_id IN (SELECT id FROM team_logins WHERE team_id=? AND role='general')`;
+    const targetSessions = `account_id=?
+    AND login_id IN (SELECT id FROM team_logins WHERE team_id=?)`;
+    const marker = 'EXISTS (SELECT 1 FROM audit_logs WHERE id=?)';
+
+    const [verified, audited] = await db.batch<{ active?: number }>([
+      db
+        .prepare(`SELECT (${personalAdminSession}) AS active`)
+        .bind(...actorBindings),
+      db
+        .prepare(
+          `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
+         SELECT ?,team_id,?,?,'team_membership.promote','team_membership',account_id,
+           json_object('role','general'),json_object('role','admin'),?
+         FROM account_team_memberships WHERE ${generalMembership} AND ${personalAdminSession}`,
+        )
+        .bind(
+          auditId,
+          actor.loginId,
+          actor.loginName,
+          new Date(now).toISOString(),
+          ...target,
+          actor.teamId,
+          ...actorBindings,
+        ),
+      db
+        .prepare(
+          `UPDATE account_team_memberships SET login_id=?
+         WHERE ${generalMembership} AND ${marker}`,
+        )
+        .bind(actor.loginId, ...target, actor.teamId, auditId),
+      db
+        .prepare(
+          `SELECT CASE WHEN changes()!=1 AND ${marker} THEN json('invalid') END`,
+        )
+        .bind(auditId),
+      db
+        .prepare(`DELETE FROM sessions WHERE ${targetSessions} AND ${marker}`)
+        .bind(...target, auditId),
+      db
+        .prepare(
+          `SELECT CASE WHEN EXISTS (SELECT 1 FROM sessions WHERE ${targetSessions})
+          AND ${marker} THEN json('invalid') END`,
+        )
+        .bind(...target, auditId),
+    ]);
+    if (!verified.results[0]?.active) return failure(c, 'UNAUTHORIZED');
+    return audited.meta.changes === 1
+      ? success(c, { role: 'admin' })
+      : failure(c, 'NOT_FOUND');
+  };
 
 export const removeTeamMembership = (clock: () => number) => async (c: Ctx) => {
   const actor = c.get('principal'),

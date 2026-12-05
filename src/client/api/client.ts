@@ -46,10 +46,10 @@ async function request<T extends z.ZodType>(
     body?: unknown;
     operationId?: string;
   },
+  team = activeTeamId(),
 ): Promise<z.infer<T>> {
   const generation = sessionGeneration;
   const headers: Record<string, string> = {};
-  const team = activeTeamId();
   if (team) headers['X-Team-Context'] = team;
   const requestBody =
     options?.body === undefined ? undefined : JSON.stringify(options.body);
@@ -195,10 +195,19 @@ export const api = {
       z.object({ code: z.string(), expiresAt: z.string() }),
       { method: 'POST', body: {} },
     ),
-  teamMemberships: () =>
+  teamMemberships: (teamId?: string) =>
     request(
       '/admin/team-memberships',
       z.object({ members: z.array(teamMembership) }),
+      undefined,
+      teamId || undefined,
+    ),
+  promoteMembership: (accountId: string, teamId: string) =>
+    request(
+      `/admin/team-memberships/${encodeURIComponent(accountId)}`,
+      z.object({ role: z.literal('admin') }),
+      { method: 'PATCH' },
+      teamId,
     ),
   removeMembership: (accountId: string) =>
     request(

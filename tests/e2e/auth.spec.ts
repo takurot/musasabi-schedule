@@ -320,6 +320,78 @@ test('personal onboarding and team switching preserve membership roles', async (
         joined.getByRole('link', { name: 'ホームに戻る', exact: true }),
       ).toHaveAttribute('href', '/');
     }
+    const guestName = 'e2e-guest-' + info.project.name;
+    await expect(
+      joined.getByRole('button', { name: /を管理者にする/ }),
+    ).toHaveCount(0);
+    if (info.project.name === 'mobile')
+      await page.setViewportSize({ width: 320, height: 844 });
+    await page.reload();
+    const promote = page.getByRole('button', {
+      name: guestName + ' を管理者にする',
+    });
+    const confirmation = page.getByRole('alertdialog', {
+      name: '管理者にしますか？',
+    });
+    if (info.project.name === 'mobile') {
+      await expect(promote).toBeVisible();
+      const box = await promote.boundingBox();
+      expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(320);
+    }
+    let patches = 0;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'PATCH' &&
+        new URL(request.url()).pathname.startsWith(
+          '/api/admin/team-memberships/',
+        )
+      )
+        patches++;
+    });
+    await promote.click();
+    await expect(confirmation).toContainText('架空チーム青');
+    await expect(confirmation).toContainText(guestName);
+    await confirmation.getByRole('button', { name: 'キャンセル' }).click();
+    await expect(confirmation).toHaveCount(0);
+    await expect(promote).toBeFocused();
+    await expect(
+      page.getByText(guestName + '（一般）', { exact: true }),
+    ).toBeVisible();
+    expect(patches).toBe(0);
+    expect((await joined.request.get('/api/me')).status()).toBe(200);
+
+    await promote.press('Enter');
+    await confirmation.getByRole('button', { name: '昇格を確定' }).click();
+    await expect(
+      page.getByText(guestName + '（管理）', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(guestName + ' を管理者にしました', { exact: true }),
+    ).toBeVisible();
+    await expect(promote).toHaveCount(0);
+    await expect(
+      page.getByRole('heading', { name: 'チームへの招待と所属' }),
+    ).toBeFocused();
+    expect(patches).toBe(1);
+    expect((await joined.request.get('/api/me')).status()).toBe(401);
+    await joined.goto('/settings');
+    await joined.getByLabel('ログイン名').fill(guestName);
+    await joined.getByLabel(/^パスワード/).fill('synthetic personal password');
+    await joined.getByRole('button', { name: 'ログイン', exact: true }).click();
+    await expect(
+      joined.getByRole('heading', { name: '設定', exact: true }),
+    ).toBeVisible();
+    const memberships = joined.getByRole('region', { name: '所属チーム' });
+    await expect(memberships.getByText('架空チーム青（管理）')).toBeVisible();
+    await expect(memberships.getByText(white + '（管理）')).toBeVisible();
+    await page.getByRole('link', { name: '変更履歴' }).click();
+    const audit = page.getByRole('region', { name: '操作履歴一覧' });
+    await expect(
+      audit.getByText('管理権限の付与', { exact: true }),
+    ).toBeVisible();
   } finally {
     await guest.close();
   }

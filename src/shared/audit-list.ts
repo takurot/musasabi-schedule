@@ -10,6 +10,7 @@ export const auditTargetTypes = [
   'report',
   'team_settings',
   'team_login',
+  'team_membership',
   'lunch_menu',
 ] as const;
 const safeText = (max: number) =>
