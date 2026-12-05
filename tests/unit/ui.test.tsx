@@ -877,10 +877,13 @@ it('keeps an unknown lunch menu neutral and still displays a saved order', async
         section.textContent?.endsWith('選択肢の取得待ち'),
       )!;
     expect(display('m').textContent).toContain('1番 1個');
-    expect(display('m').className).toContain('bg-schedule-order-surface!');
+    expect(
+      display('m').querySelector('[class~="bg-schedule-success-surface!"]')
+        ?.textContent,
+    ).toContain('1番 1個');
     expect(display('other').textContent).toContain('弁当—');
     expect(display('other').textContent).not.toContain('不要');
-    expect(display('other').className).not.toContain('bg-muted!');
+    expect(display('other').querySelector('[class~="bg-muted!"]')).toBeNull();
   } finally {
     await act(async () => {
       finish(ok({ menus: [], refreshAllowed: false, editAllowed: true }));

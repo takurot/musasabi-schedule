@@ -29,6 +29,8 @@ const messages = {
 };
 
 type LunchOrders = ReturnType<typeof answerLunchOrders>;
+const fieldClass = 'row-span-3 grid min-w-0 grid-rows-subgrid';
+const readOnlyValueClass = 'flex min-h-tap items-center rounded-lg px-2';
 const quantityTotal = (orders: LunchOrders) =>
   orders.reduce((sum, order) => sum + order.quantity, 0);
 
@@ -308,11 +310,11 @@ export function AnswerRow({
     );
     if (!row.editable)
       return (
-        <section className="grid min-w-0 content-start gap-1 border-s border-border ps-2">
+        <section className={`${fieldClass} border-s border-border ps-2`}>
           {heading}
           <Text
             color={available ? 'primary' : 'secondary'}
-            className={`rounded-lg px-2 ${background}`}
+            className={`${readOnlyValueClass} ${background}`}
           >
             {available ? options[value] : '—'}
           </Text>
@@ -320,11 +322,11 @@ export function AnswerRow({
         </section>
       );
     return (
-      <label className="grid min-w-0 content-start gap-1">
+      <label className={fieldClass}>
         {heading}
         <select
           ref={isAttendance ? attendanceInput : carpoolInput}
-          className={`${selectClass} w-full ${background}`}
+          className={`${selectClass} h-full w-full ${background}`}
           aria-label={`${row.name}の${name}`}
           disabled={disabled || !available}
           value={available ? value : ''}
@@ -351,28 +353,26 @@ export function AnswerRow({
       .map(({ menuNumber, quantity }) => `${menuNumber}番 ${quantity}個`)
       .join('、');
     const color = showOrder
-      ? 'bg-schedule-order-surface! text-schedule-order-text!'
+      ? 'bg-schedule-success-surface! text-primary!'
       : available
         ? 'bg-muted! text-primary!'
         : 'text-secondary';
-    const content = (
-      <Text as="span" color="inherit" className="block min-w-0 text-start">
-        <Text as="span" type="supporting" color="inherit" className="block">
-          弁当
-        </Text>
-        <Text as="span" color="inherit" className="block wrap-anywhere">
-          {available || showOrder ? <LunchValue orders={orders} /> : '—'}
-        </Text>
+    const heading = (
+      <Text as="span" type="supporting" color="secondary">
+        弁当
       </Text>
     );
     if (!row.editable || !available) {
       return (
-        <section
-          className={`min-w-0 rounded-lg border-s border-border px-2 ${color}`}
-        >
-          {content}
+        <section className={`${fieldClass} border-s border-border ps-2`}>
+          {heading}
+          <Text className={`${readOnlyValueClass} ${color}`}>
+            <Text as="span" color="inherit" className="min-w-0 wrap-anywhere">
+              {available || showOrder ? <LunchValue orders={orders} /> : '—'}
+            </Text>
+          </Text>
           {!available && (
-            <Text as="span" type="supporting" color="inherit" className="block">
+            <Text as="span" type="supporting" color="secondary">
               {present ? '選択肢の取得待ち' : '出席時のみ'}
             </Text>
           )}
@@ -380,22 +380,31 @@ export function AnswerRow({
       );
     }
     return (
-      <Button
-        label={`${row.name}の弁当を編集（${orderLabel || '不要'}）`}
-        className={`min-h-tap min-w-0 w-full whitespace-normal text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${color}`}
-        ref={lunchTrigger}
-        aria-haspopup="dialog"
-        aria-expanded={editing}
-        aria-disabled={disabled}
-        onClick={() => {
-          if (!disabled) {
-            lunchTrigger.current?.focus();
-            onEdit();
-          }
-        }}
-      >
-        {content}
-      </Button>
+      <section className={fieldClass}>
+        {heading}
+        <Button
+          label={`${row.name}の弁当を編集（${orderLabel || '不要'}）`}
+          className={`h-auto! min-h-tap min-w-0 w-full py-2! whitespace-normal text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${color}`}
+          ref={lunchTrigger}
+          aria-haspopup="dialog"
+          aria-expanded={editing}
+          aria-disabled={disabled}
+          onClick={() => {
+            if (!disabled) {
+              lunchTrigger.current?.focus();
+              onEdit();
+            }
+          }}
+        >
+          <Text
+            as="span"
+            color="inherit"
+            className="block min-w-0 whitespace-normal wrap-anywhere"
+          >
+            <LunchValue orders={orders} />
+          </Text>
+        </Button>
+      </section>
     );
   }
   const saveStatus = (
@@ -450,7 +459,7 @@ export function AnswerRow({
           {row.name}（{row.grade}年）
         </Heading>
         <section
-          className={`grid grid-cols-2 items-stretch gap-2 ${event.carpoolEnabled && event.lunchEnabled ? 'sm:grid-cols-3' : ''}`}
+          className={`grid grid-cols-2 gap-x-2 gap-y-1 ${event.carpoolEnabled && event.lunchEnabled ? 'sm:grid-cols-3' : ''}`}
         >
           {inlineChoice('attendance', label, next ?? row.attendance, (value) =>
             respond(attendance.parse(value)),
