@@ -4,7 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
 import { readMode, rememberMode } from '../../src/client/components/ThemeMenu';
-import type { EventDetail, Participant } from '../../src/shared/schemas';
+import type {
+  AnswerPatch,
+  EventDetail,
+  Participant,
+} from '../../src/shared/schemas';
 import { defaultLunchMenuNumbers } from '../../src/shared/lunch-menu';
 
 const row: Participant = {
@@ -53,6 +57,8 @@ const ok = (data: unknown) =>
   new Response(JSON.stringify({ success: true, data, error: null }));
 let root: ReturnType<typeof createRoot>;
 let host: HTMLElement;
+const hasShowModal =
+  typeof HTMLDialogElement.prototype.showModal === 'function';
 const settle = async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
 };
@@ -130,6 +136,24 @@ beforeEach(() => {
       removeEventListener: vi.fn(),
     })),
   );
+  vi.stubGlobal('CSS', {
+    escape: (value: string) => value.replace(/[^A-Za-z0-9_-]/g, '\\$&'),
+  });
+  if (!hasShowModal)
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: {
+        configurable: true,
+        value(this: HTMLDialogElement) {
+          this.open = true;
+        },
+      },
+      close: {
+        configurable: true,
+        value(this: HTMLDialogElement) {
+          this.open = false;
+        },
+      },
+    });
   host = document.createElement('main');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -138,6 +162,10 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  if (!hasShowModal) {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  }
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -190,6 +218,100 @@ it('shows the schedule, month changes, controls, filtered empty state and retrie
   await click('今月');
   expect(host.textContent).toContain('2026年12月');
 });
+it('opens all offered quantities and prevents increasing a stopped order while saving', async () => {
+  const event = { ...evt, id: 'lunch-quantity' };
+  let participant: Participant = {
+    ...row,
+    lunchType: 2,
+    lunchQuantity: 2,
+    lunchOrders: [
+      { menuNumber: 2, quantity: 2 },
+      { menuNumber: 7, quantity: 1 },
+    ],
+  };
+  const writes: AnswerPatch[] = [];
+  let finish!: () => void;
+  const firstWrite = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') {
+      const patch = JSON.parse(String(init.body)) as AnswerPatch;
+      writes.push(patch);
+      if (writes.length === 1) await firstWrite;
+      participant = {
+        ...participant,
+        ...patch,
+        version: participant.version + 1,
+      };
+      return ok({ ...participant, eventId: event.id });
+    }
+    if (path.endsWith('/participants'))
+      return ok({
+        eventId: event.id,
+        eventDate: event.eventDate,
+        title: event.title,
+        participants: [participant],
+      });
+    if (path.endsWith('/summary')) return ok(summary);
+    if (path.endsWith('/lunch-menus'))
+      return ok({
+        menus: [3, 1, 2, 4, 5].map((menuNumber) => ({
+          menuNumber,
+          name: menuNumber === 3 ? '架空メニュー' : null,
+          priceYen: null,
+          description: null,
+          enabled: menuNumber !== 2 && menuNumber !== 4,
+          imageUrl: null,
+          orderedQuantity: 0,
+        })),
+        refreshAllowed: false,
+        editAllowed: true,
+      });
+    return ok(event);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await mount('/events/lunch-quantity');
+    await click(/^架空 太郎の弁当を編集/);
+    const dialog = host.querySelector('dialog[open]');
+    expect(dialog?.textContent).toContain('弁当の注文');
+    expect(dialog?.textContent).toContain('架空 太郎');
+    expect(dialog?.textContent).toContain('架空メニュー');
+    expect(
+      [...dialog!.querySelectorAll('select')].map((input) => input.value),
+    ).toEqual(['0', '2', '0', '0', '1']);
+    expect(select('弁当の種類を追加')).toBeUndefined();
+    expect(select('4番の個数')).toBeUndefined();
+    expect([...select('1番の個数').options].at(-1)?.value).toBe('7');
+    expect([...select('7番の個数').options].at(-1)?.value).toBe('1');
+    expect(writes).toEqual([]);
+    await pick(select('2番の個数'), '2');
+    expect(writes).toEqual([]);
+    await pick(select('2番の個数'), '1');
+    expect([...select('2番の個数').options].at(-1)?.value).toBe('1');
+    expect([...select('1番の個数').options].at(-1)?.value).toBe('8');
+    await act(async () => select('2番の個数').focus());
+    await pick(select('2番の個数'), '0');
+    expect(select('2番の個数')).toBeUndefined();
+    expect(document.activeElement?.textContent).toBe('閉じる');
+    expect(writes).toHaveLength(1);
+    expect(dialog?.textContent).toContain('保存中');
+    await click('閉じる');
+    expect(host.querySelector('dialog[open]')).toBeNull();
+    expect(host.textContent).toContain('保存中');
+  } finally {
+    await act(async () => {
+      finish();
+      await settle();
+    });
+  }
+  expect(writes[1]).toEqual({
+    lunchOrders: [{ menuNumber: 7, quantity: 1 }],
+    version: 2,
+  });
+});
+
 it.each([false, true])(
   'preserves filtered recovery and restores focus with a closed editor: %s',
   async (collapsed) => {
@@ -229,11 +351,14 @@ it.each([false, true])(
     expect(host.textContent).toContain('先に保存');
     await pick(select('出欠で絞り込み'), 'absent');
     expect(select('1番の個数')).toBeTruthy();
-    if (collapsed) await click('回答編集を閉じる');
+    if (collapsed) await click('閉じる');
     await click('最新値を再取得');
     expect(host.textContent).toContain('最新値を取得しました');
     await click('確認を閉じる');
-    if (!collapsed) await click('回答編集を閉じる');
+    if (!collapsed) {
+      expect(document.activeElement).toBe(select('1番の個数'));
+      await click('閉じる');
+    }
     expect(host.textContent).toContain('絞り込み結果はありません');
     expect(document.activeElement).toBe(host.querySelector('#answers-title'));
     await click('絞り込みをリセット');
@@ -307,11 +432,10 @@ it('keeps an edited answer in a filtered list while saving and updates the full 
   expect(host.textContent).toContain('絞り込み結果はありません');
   await click('絞り込みをリセット');
   await click(/^架空 太郎の弁当を編集/);
-  await pick(select('弁当の種類を追加'), '2');
   await pick(select('2番の個数'), '1');
   expect(select('2番の個数').value).toBe('1');
   await pick(filter, 'unanswered');
-  await click('回答編集を閉じる');
+  await click('閉じる');
   expect(host.textContent).toContain('絞り込み結果はありません');
   expect(document.activeElement).toBe(answers);
   expect([...summarySection.querySelectorAll('dd')][0].textContent).toBe('1');
@@ -898,27 +1022,6 @@ it('opens attendance for all participants in server order and shows the last con
     return ok(evt);
   });
   vi.stubGlobal('fetch', fetcher);
-  vi.stubGlobal('CSS', {
-    escape: (value: string) => value.replace(/[^A-Za-z0-9_-]/g, '\\$&'),
-  });
-  const prototype = HTMLDialogElement.prototype;
-  const hasShowModal = typeof prototype.showModal === 'function';
-  if (!hasShowModal)
-    Object.defineProperties(prototype, {
-      showModal: {
-        configurable: true,
-        value(this: HTMLDialogElement) {
-          this.open = true;
-        },
-      },
-      close: {
-        configurable: true,
-        value(this: HTMLDialogElement) {
-          this.open = false;
-        },
-      },
-    });
-
   try {
     await mount('/events/e');
     const filter = select('出欠で絞り込み');
@@ -952,9 +1055,5 @@ it('opens attendance for all participants in server order and shows the last con
       complete(ok({ ...row, eventId: 'e', attendance: 'present', version: 2 }));
       await settle();
     });
-    if (!hasShowModal) {
-      Reflect.deleteProperty(prototype, 'showModal');
-      Reflect.deleteProperty(prototype, 'close');
-    }
   }
 });
