@@ -492,7 +492,20 @@ export const promoteTeamMembership =
       return failure(c, 'FORBIDDEN');
     const account = z.uuid().safeParse(c.req.param('accountId'));
     if (!account.success) return failure(c, 'NOT_FOUND');
-    if (c.req.raw.body !== null) return failure(c, 'INVALID_REQUEST');
+    // A bodyless HTTP PATCH can arrive as an empty stream.
+    const body = c.req.raw.body?.getReader();
+    if (body) {
+      for (
+        let chunk = await body.read();
+        !chunk.done;
+        chunk = await body.read()
+      ) {
+        if (chunk.value.byteLength) {
+          await body.cancel();
+          return failure(c, 'INVALID_REQUEST');
+        }
+      }
+    }
 
     const db = c.env.DB;
     const now = clock();
