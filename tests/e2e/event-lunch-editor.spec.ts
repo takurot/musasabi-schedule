@@ -205,3 +205,53 @@ test('reconciles an unknown registration against the submitted month before reop
   await page.getByRole('link', { name: /1月2日.*の予定/ }).click();
   await expect(page.getByRole('link', { name: title })).toBeVisible();
 });
+
+test('scrolls expanded lunch fields and actions inside a short registration dialog', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 550 });
+  await page.goto('/login');
+  await page.getByLabel('ログイン名').fill('e2e-admin');
+  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
+  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await page.getByRole('button', { name: '予定を登録', exact: true }).click();
+
+  const dialog = page.getByRole('dialog', { name: '予定登録' });
+  await dialog.getByLabel('予定名').fill('短い画面で登録する架空予定');
+  await dialog.getByLabel('開催日').fill('2026-12-13');
+  // Expand the option without Playwright auto-scrolling its button into view.
+  await dialog.getByRole('button', { name: /^番号5/ }).evaluate((button) => {
+    (button as HTMLButtonElement).click();
+  });
+  const menuName = dialog.getByRole('textbox', { name: 'メニュー名（任意）' });
+  const save = dialog.getByRole('button', { name: '予定を保存' });
+
+  const scrollPosition = () =>
+    dialog.evaluate((node) =>
+      Math.max(
+        node.scrollTop,
+        ...[...node.querySelectorAll('*')].map((item) => item.scrollTop),
+      ),
+    );
+  const initialPosition = await scrollPosition();
+  await dialog.hover();
+  await page.mouse.wheel(0, 2300);
+  await expect.poll(scrollPosition).toBeGreaterThan(initialPosition);
+  await menuName.scrollIntoViewIfNeeded();
+  await expect(menuName).toBeInViewport({ ratio: 1 });
+  await expect(
+    dialog.getByRole('heading', { name: '予定登録' }),
+  ).toBeInViewport();
+
+  await menuName.fill('架空の弁当');
+  await menuName.press('Tab');
+  await expect(
+    dialog.getByRole('textbox', { name: '価格（円・任意）' }),
+  ).toBeFocused();
+  await save.scrollIntoViewIfNeeded();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('link', { name: '登録した予定を開く' }).click();
+  await expect(page.getByText(/5番.*架空の弁当/)).toBeVisible();
+});
