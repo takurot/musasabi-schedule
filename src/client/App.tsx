@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type SVGProps } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -32,6 +32,18 @@ import {
 } from './components/HomeLink';
 import { PwaUpdate } from './pwa/PwaUpdate';
 import { validScheduleDate } from '../shared/jst';
+
+function HomeIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor">
+      <path
+        d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 export function App() {
   const [mode, setMode] = useState(readMode);
@@ -213,7 +225,9 @@ function AuthenticatedContent({
               onClick={navigateHome}
               aria-current={path === '/' ? 'page' : undefined}
               variant="ghost"
-              className="min-h-tap min-w-tap whitespace-nowrap"
+              isIconOnly
+              icon={<Icon icon={HomeIcon} />}
+              className="min-h-tap min-w-tap"
             />
             <ThemeMenu
               mode={mode}

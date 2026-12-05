@@ -10,6 +10,27 @@ test.use({
   launchOptions: { ignoreDefaultArgs: ['--disable-back-forward-cache'] },
 });
 
+test('login and direct event URLs declare a public favicon', async ({
+  page,
+}) => {
+  const iconPath = '/icons/musasabi-192.png';
+  for (const path of ['/login', '/events/demo-event-01']) {
+    expect((await page.goto(path))?.status()).toBe(200);
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(page.getByRole('heading', { name: 'ログイン' })).toBeVisible();
+    const favicon = page.locator('head link[rel="icon"]');
+    await expect(favicon).toHaveAttribute('href', iconPath);
+    await expect(favicon).toHaveAttribute('type', 'image/png');
+    await expect(favicon).toHaveAttribute('sizes', '192x192');
+  }
+  const response = await page.request.get(iconPath);
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/^image\/png(?:;|$)/);
+  const png = await response.body();
+  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([192, 192]);
+});
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`TC-023/036 ${colorScheme} real browser cookie and logout`, async ({
     page,
@@ -429,6 +450,11 @@ for (const role of ['admin', 'general'] as const) {
     await expect(nav).toHaveCSS('background-color', 'rgb(30, 30, 30)');
     const home = nav.getByRole('link', { name: 'ホーム', exact: true });
     await expect(home).toHaveAttribute('href', '/');
+    await expect(home).toHaveAttribute('aria-current', 'page');
+    await expect(home).toHaveText('');
+    const homeIcon = home.locator('svg');
+    await expect(homeIcon).toBeVisible();
+    await expect(homeIcon).toHaveAttribute('aria-hidden', 'true');
     await expect(page.getByRole('link', { name: 'ホームに戻る' })).toHaveCount(
       0,
     );
@@ -569,6 +595,18 @@ for (const role of ['admin', 'general'] as const) {
     await expect(nav).toHaveCSS('background-color', 'rgb(30, 30, 30)');
     await page.reload();
     await expect(theme).toHaveAccessibleName('表示テーマ（端末に合わせる）');
+    await expect(home).not.toHaveAttribute('aria-current');
+    if (role === 'general') {
+      if (info.project.name === 'mobile') await home.tap();
+      else {
+        await home.focus();
+        await expect(home).toBeFocused();
+        await home.press('Enter');
+      }
+      await expect(page).toHaveURL(/\/$/);
+      await expect(home).toHaveAttribute('aria-current', 'page');
+      return;
+    }
     const header = page.getByRole('banner');
     await expect(
       header.getByText('架空むささびチーム', { exact: true }),
