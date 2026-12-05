@@ -683,10 +683,12 @@ it.each([
         return ok(evt);
       }),
     );
-    const attendance = (name: string) =>
-      host.querySelector<HTMLSelectElement>(
-        `select[aria-label="${name}の出欠"]`,
-      )!;
+    const attendance = (name: string) => {
+      const input = host.querySelector(`select[aria-label="${name}の出欠"]`);
+      if (!(input instanceof HTMLSelectElement))
+        throw new Error(`Missing attendance selector for ${name}`);
+      return input;
+    };
     await mount('/events/e');
     await pick(attendance(row.name), 'early');
     recovering = true;
