@@ -6,7 +6,10 @@ import { Login } from '../../src/client/pages/Login';
 import { AdminSettings } from '../../src/client/pages/AdminSettings';
 import { TeamMemberships } from '../../src/client/pages/Teams';
 import { AuditLogs } from '../../src/client/pages/AuditLogs';
-import { ManageEvent } from '../../src/client/pages/ManageEvent';
+import {
+  ManageEvent,
+  ScheduleRegistration,
+} from '../../src/client/pages/ManageEvent';
 import { ManageMembers } from '../../src/client/pages/ManageMembers';
 import { App } from '../../src/client/App';
 import { api } from '../../src/client/api/client';
@@ -466,6 +469,71 @@ it('shows an unavailable event and blocks repeat creation after an unknown save'
   ).toHaveLength(1);
 });
 
+it.each([
+  { modal: false, selected: [1, 3] },
+  { modal: true, selected: [] },
+])(
+  'submits only the chosen registration lunch numbers ($modal)',
+  async ({ modal, selected }) => {
+    const requests = vi.fn();
+    mock((path, init) => {
+      requests(path, init);
+      return denied();
+    });
+    if (modal) {
+      await render(
+        <ScheduleRegistration
+          date="2026-12-20"
+          onSaved={vi.fn()}
+          dismiss={vi.fn()}
+        />,
+      );
+    } else {
+      await render(<ManageEvent />);
+      await fill(1, '2026-12-20');
+    }
+    const numbers = [
+      ...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]'),
+    ].filter((input) =>
+      [...(input.labels ?? [])].some((label) =>
+        /^#[1-5]$/.test(label.textContent?.trim() ?? ''),
+      ),
+    );
+    expect(
+      numbers.map((input) => input.labels?.[0]?.textContent?.trim()),
+    ).toEqual(['#1', '#2', '#3', '#4', '#5']);
+    expect(numbers.every(({ checked }) => checked)).toBe(true);
+    expect(body()).not.toContain('弁当を有効にする');
+    expect(body()).not.toContain('選択肢を追加');
+    expect(body()).not.toContain('メニュー名（任意）');
+    expect(body()).not.toContain('価格（円・任意）');
+    for (const [index, input] of numbers.entries()) {
+      if (!selected.includes(index + 1)) await act(async () => input.click());
+    }
+    await fill(0, '架空の予定');
+    await submit();
+    expect(requests).toHaveBeenCalledTimes(1);
+    const [[path, options]] = requests.mock.calls;
+    expect(path).toBe('/api/events');
+    expect(options.method).toBe('POST');
+    const payload = JSON.parse(options.body);
+    expect(payload.lunchEnabled).toBe(selected.length > 0);
+    if (selected.length) {
+      expect(payload.eventLunchMenus).toEqual(
+        numbers.map((_, index) => ({
+          menuNumber: index + 1,
+          enabled: selected.includes(index + 1),
+          name: null,
+          priceYen: null,
+          description: null,
+        })),
+      );
+    } else {
+      expect(payload).not.toHaveProperty('eventLunchMenus');
+    }
+  },
+);
+
 it('requires the recurring inputs and sends the selected interval and weekdays', async () => {
   const calls = vi.fn();
   mock((path, init) => {
@@ -511,6 +579,14 @@ it('requires the recurring inputs and sends the selected interval and weekdays',
   expect(options.method).toBe('POST');
   expect(JSON.parse(options.body)).toMatchObject({
     eventDate: '2026-12-20',
+    lunchEnabled: true,
+    eventLunchMenus: [1, 2, 3, 4, 5].map((menuNumber) => ({
+      menuNumber,
+      enabled: true,
+      name: null,
+      priceYen: null,
+      description: null,
+    })),
     recurrence: {
       frequency: 'monthly',
       weekdays: [0, 1],

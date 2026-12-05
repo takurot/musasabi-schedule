@@ -46,6 +46,7 @@ const responseLabels = {
 };
 
 function MenuDetails({ menus }: { menus: LunchMenu[] }) {
+  if (!menus.length) return <Text>注文できる弁当はありません。</Text>;
   return (
     <ul className="divide-y divide-border">
       {menus.map((menu) => (
@@ -201,6 +202,36 @@ function Editor({
   const confirmed = Array.from(queues.values(), (q) => q.row).filter(
     (row) => !missing.includes(row.memberId),
   );
+  const visibleLunchNumbers = new Set(
+    eventMenus
+      ?.filter(({ enabled }) => enabled)
+      .map(({ menuNumber }) => menuNumber),
+  );
+  // Use the same last confirmed aggregate as the summary cards while refreshing.
+  summary.lunch?.byType.forEach((count, index) => {
+    if (count > 0) visibleLunchNumbers.add(index + 1);
+  });
+  const visibleMenus = eventMenus?.filter(({ menuNumber }) =>
+    visibleLunchNumbers.has(menuNumber),
+  );
+  const unavailableLunchFilter =
+    visibleMenus !== undefined &&
+    Number(filters.lunch) > 0 &&
+    !visibleMenus.some(
+      ({ menuNumber }) => String(menuNumber) === filters.lunch,
+    );
+  const currentFilters = unavailableLunchFilter
+    ? { ...filters, lunch: 'all' }
+    : filters;
+  useEffect(() => {
+    if (unavailableLunchFilter)
+      setFilters((current) =>
+        current.lunch === filters.lunch
+          ? { ...current, lunch: 'all' }
+          : current,
+      );
+  }, [unavailableLunchFilter, filters.lunch]);
+
   async function recover(memberId: string, queue: SaveQueue) {
     function markMissing() {
       setMissing((prev) =>
@@ -244,7 +275,7 @@ function Editor({
   ) {
     return visibleRows(
       source,
-      filters,
+      currentFilters,
       event.carpoolEnabled,
       event.lunchEnabled,
       pinned,
@@ -413,10 +444,10 @@ function Editor({
             </Text>
           </HStack>
           <AnswerFilters
-            value={filters}
+            value={currentFilters}
             carpool={event.carpoolEnabled}
             lunch={event.lunchEnabled}
-            menus={eventMenus}
+            menus={visibleMenus}
             onChange={setFilters}
             onOpenAttendance={() => setShowAttendance(true)}
           />
@@ -519,7 +550,7 @@ function Editor({
                 />
               )}
             </HStack>
-            {eventMenus && <MenuDetails menus={eventMenus} />}
+            {visibleMenus && <MenuDetails menus={visibleMenus} />}
             {editingLunch && menuResource.data && (
               <EventLunchDialog
                 eventId={event.id}
@@ -555,6 +586,7 @@ function Editor({
       )}
       <Summary
         data={summary}
+        visibleLunchNumbers={visibleLunchNumbers}
         rows={confirmed.toSorted((a, b) =>
           a.memberId < b.memberId ? -1 : a.memberId > b.memberId ? 1 : 0,
         )}
