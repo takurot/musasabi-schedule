@@ -66,28 +66,29 @@ async function request<T extends z.ZodType>(
         }
       : {}),
   });
-  const body: unknown = await response.json();
+  const body: unknown = await response.json().catch(() => undefined);
+  const sessionBound = path !== '/me' && !path.startsWith('/auth/');
   if (response.ok) {
-    if (
-      generation !== sessionGeneration &&
-      path !== '/me' &&
-      !path.startsWith('/auth/')
-    )
+    if (generation !== sessionGeneration && sessionBound)
       throw new Error('ログイン状態が変わりました');
-    return (successEnvelope(schema).parse(body) as { data: z.infer<T> }).data;
+    const result = successEnvelope(schema).safeParse(body);
+    if (result.success) return (result.data as { data: z.infer<T> }).data;
   }
   const failure = failedEnvelope.safeParse(body);
-  if (response.status >= 400 && response.status < 500 && failure.success) {
-    const { code, details, message } = failure.data.error;
-    if (
-      code === 'UNAUTHORIZED' &&
-      generation === sessionGeneration &&
-      path !== '/me' &&
-      !path.startsWith('/auth/')
-    )
-      window.dispatchEvent(new Event('musasabi:unauthorized'));
-    throw new Rejected(code, details, message);
-  }
+  const error =
+    response.status >= 400 && response.status < 500 && failure.success
+      ? failure.data.error
+      : undefined;
+  const unusable401 = response.status === 401 && !error;
+  if (
+    (unusable401 || error?.code === 'UNAUTHORIZED') &&
+    generation === sessionGeneration &&
+    sessionBound
+  )
+    window.dispatchEvent(new Event('musasabi:unauthorized'));
+  if (unusable401)
+    throw new Rejected('UNAUTHORIZED', undefined, 'ログインしてください');
+  if (error) throw new Rejected(error.code, error.details, error.message);
   throw new Error('応答を確認できませんでした');
 }
 export async function downloadCsv(path: string) {
@@ -136,11 +137,12 @@ async function tracked<T extends z.ZodType>(
   try {
     return await request(path, schema, { ...options, operationId });
   } catch (error) {
-    if (error instanceof Rejected) throw error;
+    if (error instanceof Rejected || generation !== sessionGeneration)
+      throw error;
     try {
-      if (generation !== sessionGeneration) throw error;
       return await request(`/admin/operations/${operationId}`, schema);
     } catch {
+      if (generation !== sessionGeneration) throw error;
       throw new Error(
         '操作結果を確認できません。再送せず、一覧を再取得してください。',
       );
