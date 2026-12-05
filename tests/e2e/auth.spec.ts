@@ -605,7 +605,7 @@ for (const role of ['admin', 'general'] as const) {
       }
       await expect(page).toHaveURL(/\/$/);
       await expect(home).toHaveAttribute('aria-current', 'page');
-      return;
+      await page.goto(firstEvent);
     }
     const header = page.getByRole('banner');
     await expect(
