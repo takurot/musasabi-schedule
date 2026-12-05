@@ -121,7 +121,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     expect(first).not.toBe(second);
 
     await page.getByText('絞り込み・並び替え', { exact: true }).click();
-    const sort = page.getByLabel('並び順', { exact: true });
+    const sort = page.getByRole('combobox', { name: '並び順', exact: true });
     await sort.selectOption('name');
     await expect.poll(backgrounds).toEqual([first, second, first, second]);
     await sort.selectOption('attendance');
