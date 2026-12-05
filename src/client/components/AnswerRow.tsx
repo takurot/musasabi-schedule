@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -24,8 +17,6 @@ import { selectClass } from './AnswerFilters';
 
 const label = { present: '出席', absent: '欠席', unanswered: '未回答' };
 const ride = { required: '必要', not_required: '不要', unanswered: '未回答' };
-const fields = { lunch: '弁当', remarks: '備考' };
-export type AnswerField = keyof typeof fields;
 const messages = {
   idle: '',
   saving: '保存中…',
@@ -47,6 +38,7 @@ function LunchValue({ orders }: { orders: LunchOrders }) {
       {orders.map(({ menuNumber, quantity }, index) => (
         <Text
           as="span"
+          color="inherit"
           className="inline-block whitespace-nowrap"
           key={menuNumber}
         >
@@ -55,7 +47,11 @@ function LunchValue({ orders }: { orders: LunchOrders }) {
         </Text>
       ))}
       {orders.length > 1 && (
-        <Text as="span" className="inline-block whitespace-nowrap">
+        <Text
+          as="span"
+          color="inherit"
+          className="inline-block whitespace-nowrap"
+        >
           （計{quantityTotal(orders)}個）
         </Text>
       )}
@@ -159,35 +155,6 @@ function LunchOrderInput({
   );
 }
 
-function RemarksInput({
-  existing,
-  disabled,
-  save,
-}: {
-  existing: string;
-  disabled: boolean;
-  save: (value: string | null) => void;
-}) {
-  const [draft, setDraft] = useState(existing);
-  return (
-    <VStack gap={2}>
-      <TextArea
-        label="備考"
-        value={draft}
-        onChange={setDraft}
-        htmlMaxLength={maxAnswerRemarksLength}
-        isDisabled={disabled}
-        description="この予定の回答を閲覧できるチームのメンバーに表示されます。"
-      />
-      <Button
-        label="備考を保存"
-        isDisabled={disabled || draft.trim() === existing}
-        onClick={() => save(draft.trim() || null)}
-      />
-    </VStack>
-  );
-}
-
 export function AnswerRow({
   queue,
   event,
@@ -196,6 +163,7 @@ export function AnswerRow({
   editing,
   onEdit,
   onFocusChange,
+  onRemarksDirty,
   onDone,
   onDismiss,
   reload,
@@ -204,9 +172,10 @@ export function AnswerRow({
   event: EventDetail;
   menus: LunchMenu[] | undefined;
   online: boolean;
-  editing?: AnswerField;
-  onEdit: (field: AnswerField) => void;
+  editing: boolean;
+  onEdit: () => void;
   onFocusChange: (focused: boolean) => void;
+  onRemarksDirty: (dirty: boolean) => void;
   onDone: (target: Pick<HTMLElement, 'focus'> | null) => void;
   onDismiss: (target: Pick<HTMLElement, 'focus'> | null) => void;
   reload: () => Promise<void>;
@@ -217,23 +186,23 @@ export function AnswerRow({
   const carpoolInput = useRef<HTMLSelectElement>(null);
   const waitingForDismissFocus = useRef<SaveQueue['failedField']>(undefined);
   const editorId = useId();
-  const triggers = useRef<
-    Partial<Record<AnswerField, HTMLButtonElement | null>>
-  >({});
+  const lunchTrigger = useRef<HTMLButtonElement>(null);
+  const remarksInput = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [next, setNext] = useState<AnswerValues['attendance']>();
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
-  const [remarksReadback, setRemarksReadback] = useState(0);
+
   const disabled = !online || queue.blocked || !row.editable;
   const present = row.attendance === 'present';
   const orders = answerLunchOrders(row);
   const remarks = row.remarks ?? '';
+  const [remarksDraft, setRemarksDraft] = useState(remarks);
   useEffect(() => {
     if (!editing) return;
     const first = panel.current?.querySelector<HTMLElement>(
-      'select:not(:disabled), textarea:not(:disabled)',
+      'select:not(:disabled)',
     );
     (first ?? panel.current)?.focus();
   }, [editing]);
@@ -250,7 +219,9 @@ export function AnswerRow({
         ? attendanceInput.current
         : field === 'carpool'
           ? carpoolInput.current
-          : triggers.current[field];
+          : field === 'remarks'
+            ? remarksInput.current
+            : lunchTrigger.current;
     onDismiss(target && !target.disabled ? target : rowElement.current);
   }, [queue.state, onDismiss]);
 
@@ -269,11 +240,18 @@ export function AnswerRow({
     }
   }
   async function reconcile() {
+    const keepDraft =
+      queue.failedField !== 'remarks' &&
+      remarksDraft.trim() !== (queue.row.remarks ?? '');
     setRefreshing(true);
     setRefreshFailed(false);
     try {
       await reload();
-      setRemarksReadback((revision) => revision + 1);
+      if (queue.state === 'reconciled') {
+        const latestRemarks = queue.row.remarks ?? '';
+        if (!keepDraft) setRemarksDraft(latestRemarks);
+        onRemarksDirty(keepDraft && remarksDraft.trim() !== latestRemarks);
+      }
     } catch {
       setRefreshFailed(true);
     } finally {
@@ -281,7 +259,7 @@ export function AnswerRow({
     }
   }
   function closeEditor() {
-    onDone(editing ? (triggers.current[editing] ?? null) : null);
+    onDone(lunchTrigger.current);
   }
   function inlineChoice(
     item: 'attendance' | 'carpool',
@@ -292,6 +270,13 @@ export function AnswerRow({
     const isAttendance = item === 'attendance';
     const name = isAttendance ? '出欠' : '乗合';
     const available = isAttendance || present;
+    let background = '';
+    if (available) {
+      if (value === 'present' || value === 'required')
+        background = 'bg-schedule-success-surface!';
+      else if (value === 'absent') background = 'bg-schedule-danger-surface!';
+      else if (value === 'not_required') background = 'bg-muted!';
+    }
     const heading = (
       <Text as="span" type="supporting" color="secondary">
         {name}
@@ -306,7 +291,10 @@ export function AnswerRow({
       return (
         <section className="grid min-w-0 content-start gap-1 border-s border-border ps-2">
           {heading}
-          <Text color={available ? 'primary' : 'secondary'}>
+          <Text
+            color={available ? 'primary' : 'secondary'}
+            className={`rounded-lg px-2 ${background}`}
+          >
             {available ? options[value] : '—'}
           </Text>
           {reason}
@@ -317,7 +305,7 @@ export function AnswerRow({
         {heading}
         <select
           ref={isAttendance ? attendanceInput : carpoolInput}
-          className={`${selectClass} w-full`}
+          className={`${selectClass} w-full ${background}`}
           aria-label={`${row.name}の${name}`}
           disabled={disabled || !available}
           value={available ? value : ''}
@@ -337,36 +325,35 @@ export function AnswerRow({
       </label>
     );
   }
-  function field(
-    item: AnswerField,
-    value: ReactNode,
-    accessibleValue: string,
-    available = true,
-  ) {
-    const name = fields[item];
-    const isAddRemarks = item === 'remarks' && !remarks;
-    const title = isAddRemarks ? '備考を追加' : name;
-    const action = isAddRemarks ? title : `${title}を編集`;
+  function lunchField() {
+    const available = present && !!menus;
+    const showOrder = present && orders.length > 0;
+    const orderLabel = orders
+      .map(({ menuNumber, quantity }) => `${menuNumber}番 ${quantity}個`)
+      .join('、');
+    const color = showOrder
+      ? 'bg-schedule-order-surface! text-schedule-order-text!'
+      : available
+        ? 'bg-muted! text-primary!'
+        : 'text-secondary';
     const content = (
-      <>
-        <Text as="span" type="supporting" color="secondary" className="block">
-          {title}
+      <Text as="span" color="inherit" className="block min-w-0 text-start">
+        <Text as="span" type="supporting" color="inherit" className="block">
+          弁当
         </Text>
-        <Text
-          as="span"
-          color={available ? 'primary' : 'secondary'}
-          className="block whitespace-pre-wrap wrap-anywhere"
-        >
-          {value}
+        <Text as="span" color="inherit" className="block wrap-anywhere">
+          {available || showOrder ? <LunchValue orders={orders} /> : '—'}
         </Text>
-      </>
+      </Text>
     );
     if (!row.editable || !available) {
       return (
-        <section className="min-w-0 border-s border-border ps-2">
+        <section
+          className={`min-w-0 rounded-lg border-s border-border px-2 ${color}`}
+        >
           {content}
           {!available && (
-            <Text type="supporting" color="secondary">
+            <Text as="span" type="supporting" color="inherit" className="block">
               {present ? '選択肢の取得待ち' : '出席時のみ'}
             </Text>
           )}
@@ -375,24 +362,18 @@ export function AnswerRow({
     }
     return (
       <Button
-        label={`${row.name}の${action}${accessibleValue ? `（${accessibleValue}）` : ''}`}
-        variant={isAddRemarks ? 'ghost' : 'secondary'}
-        className={`min-h-tap min-w-0 whitespace-normal text-start ${isAddRemarks ? 'self-start' : 'w-full'}`}
-        aria-description={item === 'remarks' && remarks ? remarks : undefined}
-        ref={(button) => {
-          triggers.current[item] = button;
-        }}
-        aria-expanded={editing === item}
-        aria-controls={editing === item ? editorId : undefined}
-        aria-disabled={disabled && editing !== item}
+        label={`${row.name}の弁当を編集（${orderLabel || '不要'}）`}
+        className={`min-h-tap min-w-0 w-full whitespace-normal text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${color}`}
+        ref={lunchTrigger}
+        aria-expanded={editing}
+        aria-controls={editing ? editorId : undefined}
+        aria-disabled={disabled && !editing}
         onClick={() => {
-          if (editing === item) closeEditor();
-          else if (!disabled) onEdit(item);
+          if (editing) closeEditor();
+          else if (!disabled) onEdit();
         }}
       >
-        <Text as="span" className="block min-w-0 text-start">
-          {content}
-        </Text>
+        {content}
       </Button>
     );
   }
@@ -422,29 +403,56 @@ export function AnswerRow({
             inlineChoice('carpool', ride, row.carpool, (value) =>
               queue.enqueue({ carpool: carpool.parse(value) }),
             )}
-          {event.lunchEnabled &&
-            field(
-              'lunch',
-              present ? <LunchValue orders={orders} /> : '—',
-              orders.length
-                ? orders
-                    .map(
-                      ({ menuNumber, quantity }) =>
-                        `${menuNumber}番 ${quantity}個`,
-                    )
-                    .join('、')
-                : '不要',
-              present && !!menus,
-            )}
+          {event.lunchEnabled && lunchField()}
         </section>
-        {(remarks || row.editable) &&
-          field('remarks', remarks, remarks ? '入力あり' : '')}
+        {row.editable ? (
+          <section className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+            <TextArea
+              ref={remarksInput}
+              label={`${row.name}の備考`}
+              description="チーム内で共有されます。"
+              rows={1}
+              size="sm"
+              containerClassName="min-w-0 wrap-anywhere"
+              value={remarksDraft}
+              htmlMaxLength={maxAnswerRemarksLength}
+              isDisabled={disabled}
+              onChange={(value) => {
+                setRemarksDraft(value);
+                onRemarksDirty(value.trim() !== remarks);
+              }}
+            />
+            <Button
+              label="備考を保存"
+              isDisabled={disabled || remarksDraft.trim() === remarks}
+              onClick={(event) => {
+                const value = remarksDraft.trim();
+                if (document.activeElement === event.currentTarget)
+                  remarksInput.current?.focus();
+                setRemarksDraft(value);
+                queue.enqueue({ remarks: value || null });
+                onRemarksDirty(false);
+              }}
+            />
+          </section>
+        ) : (
+          remarks && (
+            <section>
+              <Text type="supporting" color="secondary">
+                備考
+              </Text>
+              <Text className="whitespace-pre-wrap wrap-anywhere">
+                {remarks}
+              </Text>
+            </section>
+          )
+        )}
         {editing && row.editable && (
           <section
             id={editorId}
             ref={panel}
             tabIndex={-1}
-            aria-label={`${fields[editing]}の入力`}
+            aria-label="弁当の入力"
             className="rounded-lg border border-border p-2"
             onKeyDown={(event) => {
               if (event.key === 'Escape' && !dialog.current?.open)
@@ -452,22 +460,12 @@ export function AnswerRow({
             }}
           >
             <VStack gap={2}>
-              {editing === 'lunch' && (
-                <LunchOrderInput
-                  orders={orders}
-                  menus={menus ?? []}
-                  disabled={disabled || !present || !menus}
-                  onChange={(lunchOrders) => queue.enqueue({ lunchOrders })}
-                />
-              )}
-              {editing === 'remarks' && (
-                <RemarksInput
-                  key={remarksReadback}
-                  existing={remarks}
-                  disabled={disabled}
-                  save={(remarks) => queue.enqueue({ remarks })}
-                />
-              )}
+              <LunchOrderInput
+                orders={orders}
+                menus={menus ?? []}
+                disabled={disabled || !present || !menus}
+                onChange={(lunchOrders) => queue.enqueue({ lunchOrders })}
+              />
               <Button label="回答編集を閉じる" onClick={closeEditor} />
             </VStack>
           </section>
@@ -484,7 +482,7 @@ export function AnswerRow({
               label="確認を閉じる"
               onClick={() => {
                 waitingForDismissFocus.current =
-                  queue.failedField ?? editing ?? 'attendance';
+                  queue.failedField ?? (editing ? 'lunch' : 'attendance');
                 if (rowElement.current?.contains(document.activeElement))
                   rowElement.current.focus();
                 queue.dismiss();

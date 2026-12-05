@@ -441,6 +441,127 @@ it('restores focus to the recovered inline ride control instead of attendance', 
   expect(document.activeElement).toBe(select('乗合'));
 });
 
+async function fillRemarks(textarea: HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    setValue!.call(textarea, value);
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('keeps an inline remarks draft in a filtered row and only sends an explicit save', async () => {
+  let current: Participant = {
+    ...row,
+    attendance: 'unanswered',
+    carpool: 'unanswered',
+    lunchType: 0,
+    lunchQuantity: 0,
+    remarks: '保存済み',
+  };
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        const patch = JSON.parse(String(init.body));
+        writes.push(patch);
+        current = { ...current, ...patch, version: current.version + 1 };
+        return ok({ ...current, eventId: 'e' });
+      }
+      if (url.endsWith('/participants'))
+        return ok({
+          eventId: 'e',
+          eventDate: evt.eventDate,
+          title: evt.title,
+          participants: [current],
+        });
+      if (url.endsWith('/summary')) return ok(summary);
+      return ok(evt);
+    }),
+  );
+  await mount('/events/e');
+  const filter = select('出欠で絞り込み');
+  await pick(filter, 'unanswered');
+  const textarea = host.querySelector('textarea');
+  expect(textarea).not.toBeNull();
+  expect(textarea?.value).toBe('保存済み');
+  await act(async () => textarea?.focus());
+  await fillRemarks(textarea!, '編集した備考\n二行目');
+  expect(writes).toEqual([]);
+  await act(async () => select('出欠').focus());
+  await pick(select('出欠'), 'present');
+  await act(async () => filter.focus());
+  expect(host.querySelector('textarea')?.value).toBe('編集した備考\n二行目');
+  expect(writes).toEqual([{ attendance: 'present', version: 1 }]);
+  await click('備考を保存');
+  expect(writes[1]).toEqual({ remarks: '編集した備考\n二行目', version: 2 });
+  expect(host.querySelector('textarea')).toBeNull();
+  expect(document.activeElement).toBe(filter);
+});
+
+it('keeps unsent remarks through readback after an unrelated answer conflict', async () => {
+  let current = { ...row, remarks: '元の備考' };
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        const patch = JSON.parse(String(init.body));
+        writes.push(patch);
+        if (patch.carpool) {
+          current = {
+            ...current,
+            attendance: 'absent',
+            carpool: 'unanswered',
+            lunchType: 0,
+            lunchQuantity: 0,
+            remarks: '他の担当者の備考',
+            version: 2,
+          };
+          return new Response(
+            JSON.stringify({
+              success: false,
+              data: null,
+              error: {
+                code: 'VERSION_CONFLICT',
+                message: 'conflict',
+                details: null,
+              },
+            }),
+            { status: 409 },
+          );
+        }
+        current = { ...current, ...patch, version: current.version + 1 };
+        return ok({ ...current, eventId: 'e' });
+      }
+      if (url.endsWith('/participants'))
+        return ok({
+          eventId: 'e',
+          eventDate: evt.eventDate,
+          title: evt.title,
+          participants: [current],
+        });
+      if (url.endsWith('/summary')) return ok(summary);
+      return ok(evt);
+    }),
+  );
+  await mount('/events/e');
+  const filter = select('出欠で絞り込み');
+  await pick(filter, 'present');
+  await fillRemarks(host.querySelector('textarea')!, '送信前の下書き');
+  await pick(select('乗合'), 'not_required');
+  await click('最新値を再取得');
+  await click('確認を閉じる');
+  expect(select('出欠').value).toBe('absent');
+  expect(host.querySelector('textarea')?.value).toBe('送信前の下書き');
+  expect(writes).toEqual([{ carpool: 'not_required', version: 1 }]);
+  await click('備考を保存');
+  expect(writes[1]).toEqual({ remarks: '送信前の下書き', version: 2 });
+});
+
 it('uses read-back remarks after a conflict before allowing another save', async () => {
   let current = { ...row, remarks: '元の備考' };
   let patches = 0;
@@ -479,16 +600,9 @@ it('uses read-back remarks after a conflict before allowing another save', async
     }),
   );
   await mount('/events/e');
-  await click(/^架空 太郎の備考を編集/);
   const textarea = () => host.querySelector('textarea')!;
-  await act(async () => {
-    const setValue = Object.getOwnPropertyDescriptor(
-      HTMLTextAreaElement.prototype,
-      'value',
-    )?.set;
-    setValue!.call(textarea(), '競合した入力');
-    textarea().dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await act(async () => textarea().focus());
+  await fillRemarks(textarea(), '競合した入力');
   await click('備考を保存');
   expect(textarea().value).toBe('競合した入力');
   await click('最新値を再取得');
@@ -496,6 +610,49 @@ it('uses read-back remarks after a conflict before allowing another save', async
   expect(textarea().value).toBe('他の担当者が保存した備考');
   await click('備考を保存');
   expect(patches).toBe(1);
+});
+
+it('keeps an unknown lunch menu neutral and still displays a saved order', async () => {
+  let finish!: (response: Response) => void;
+  const waiting = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const event = { ...evt, id: 'waiting-lunch' };
+  const noOrder = { ...row, memberId: 'other', lunchType: 0, lunchQuantity: 0 };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/participants'))
+        return ok({
+          eventId: event.id,
+          eventDate: event.eventDate,
+          title: event.title,
+          participants: [row, noOrder],
+        });
+      if (url.endsWith('/lunch-menus')) return waiting;
+      if (url.endsWith('/summary')) return ok(summary);
+      return ok(event);
+    }),
+  );
+  try {
+    await mount('/events/waiting-lunch');
+    const display = (memberId: string) =>
+      [
+        ...host.querySelectorAll(`[data-answer-row="${memberId}"] section`),
+      ].findLast((section) =>
+        section.textContent?.endsWith('選択肢の取得待ち'),
+      )!;
+    expect(display('m').textContent).toContain('1番 1個');
+    expect(display('m').className).toContain('bg-schedule-order-surface!');
+    expect(display('other').textContent).toContain('弁当—');
+    expect(display('other').textContent).not.toContain('不要');
+    expect(display('other').className).not.toContain('bg-muted!');
+  } finally {
+    await act(async () => {
+      finish(ok({ menus: [], refreshAllowed: false, editAllowed: true }));
+      await settle();
+    });
+  }
 });
 
 it('MVP-OVERVIEW shows event kind and hides unspecified ending times', async () => {
@@ -545,12 +702,16 @@ it('MVP-SUMMARY preserves successful save while summary loads, fails and manuall
           title: evt.title,
           participants: [row],
         });
-      if (url.endsWith('/summary'))
-        return ++summaryReads === 2 ? delayed : ok(summary);
+      if (url.endsWith('/summary')) {
+        summaryReads++;
+        if (summaryReads === 2) return delayed;
+        return ok(summaryReads === 1 ? summary : { ...summary, present: 2 });
+      }
       return ok(evt);
     }),
   );
   await mount('/events/e');
+  expect(host.textContent).not.toContain('最新の集計');
   await click(/^架空 太郎の弁当を編集/);
   await pick(select('1番の個数'), '2');
   expect(host.textContent).toContain('保存済み');
@@ -563,7 +724,8 @@ it('MVP-SUMMARY preserves successful save while summary loads, fails and manuall
   expect(host.textContent).toContain('保存済み');
   expect(host.textContent).toContain('集計の最新値を取得できませんでした');
   await click('集計を再取得');
-  expect(host.textContent).toContain('最新の集計');
+  expect(host.querySelector('#summary')?.textContent).toMatch(/出席\s*2/);
+  expect(host.textContent).not.toContain('最新の集計');
   expect(host.textContent).toContain('保存済み');
   expect(host.textContent).not.toContain('集計の最新値を取得できませんでした');
 });
@@ -705,4 +867,94 @@ it('F4 a late old month response cannot replace the selected month', async () =>
   expect(host.textContent).toContain('2027年1月');
   expect(host.textContent).toContain('翌月の予定');
   expect(host.textContent).not.toContain('古い応答');
+});
+
+it('opens attendance for all participants in server order and shows the last confirmed value while saving', async () => {
+  const attendees = [
+    {
+      ...row,
+      attendance: 'unanswered',
+      carpool: 'unanswered',
+      lunchType: 0,
+      lunchQuantity: 0,
+    },
+    { ...row, memberId: 'z', name: '架空 花子', attendance: 'absent' },
+    { ...row, memberId: 'a', name: '架空 二郎', attendance: 'present' },
+  ];
+  let complete!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    complete = resolve;
+  });
+  const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH') return pending;
+    if (path.endsWith('/participants'))
+      return ok({
+        eventId: 'e',
+        eventDate: evt.eventDate,
+        title: evt.title,
+        participants: attendees,
+      });
+    if (path.endsWith('/summary')) return ok(summary);
+    return ok(evt);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('CSS', {
+    escape: (value: string) => value.replace(/[^A-Za-z0-9_-]/g, '\\$&'),
+  });
+  const prototype = HTMLDialogElement.prototype;
+  const hasShowModal = typeof prototype.showModal === 'function';
+  if (!hasShowModal)
+    Object.defineProperties(prototype, {
+      showModal: {
+        configurable: true,
+        value(this: HTMLDialogElement) {
+          this.open = true;
+        },
+      },
+      close: {
+        configurable: true,
+        value(this: HTMLDialogElement) {
+          this.open = false;
+        },
+      },
+    });
+
+  try {
+    await mount('/events/e');
+    const filter = select('出欠で絞り込み');
+    await pick(filter, 'unanswered');
+    expect(host.querySelectorAll('[data-answer-row]')).toHaveLength(1);
+    await pick(select('出欠'), 'present');
+    expect(host.textContent).toContain('保存中');
+    const requestCount = fetcher.mock.calls.length;
+    await click('出欠リスト');
+    const dialog = host.querySelector('dialog[open]');
+    expect(dialog?.textContent).toContain('対象者全員');
+    expect(
+      [...dialog!.querySelectorAll('th')].map((cell) => cell.textContent),
+    ).toEqual(['選手名', '出欠']);
+    expect(
+      [...dialog!.querySelectorAll('tbody tr')].map((entry) =>
+        [...entry.querySelectorAll('td')].map((cell) => cell.textContent),
+      ),
+    ).toEqual([
+      ['架空 太郎', '未回答（確定済み）'],
+      ['架空 花子', '欠席'],
+      ['架空 二郎', '出席'],
+    ]);
+    expect(dialog?.querySelectorAll('input,textarea,select')).toHaveLength(0);
+    await click('閉じる');
+    expect(host.querySelector('dialog[open]')).toBeNull();
+    expect(filter.value).toBe('unanswered');
+    expect(fetcher).toHaveBeenCalledTimes(requestCount);
+  } finally {
+    await act(async () => {
+      complete(ok({ ...row, eventId: 'e', attendance: 'present', version: 2 }));
+      await settle();
+    });
+    if (!hasShowModal) {
+      Reflect.deleteProperty(prototype, 'showModal');
+      Reflect.deleteProperty(prototype, 'close');
+    }
+  }
 });

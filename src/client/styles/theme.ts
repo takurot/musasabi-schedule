@@ -10,6 +10,7 @@ export const palette = {
   accent: ['#00778C', '#00E5FF'],
   onAccent: ['#FFFFFF', '#121212'],
   success: ['#1B7F34', '#32D74B'],
+  successSurface: ['#E6F5E9', '#15351E'],
   danger: ['#C62828', '#FF453A'],
   dangerSurface: ['#FDECEA', '#3A1C1C'],
   warning: ['#8A5A00', '#FFD60A'],
@@ -31,6 +32,9 @@ export const musasabiTheme = defineTheme({
   },
   localTokens: {
     '--musasabi-success': palette.success,
+    '--musasabi-success-surface': palette.successSurface,
+    '--musasabi-order-surface': palette.surface[0],
+    '--musasabi-order-text': palette.text[0],
     '--musasabi-danger': palette.danger,
     '--musasabi-danger-surface': palette.dangerSurface,
     '--musasabi-warning': palette.warning,
