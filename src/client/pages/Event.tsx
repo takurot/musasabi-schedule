@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import {
   HStack,
@@ -20,6 +21,10 @@ import { AttendanceList } from '../components/AttendanceList';
 import { AnswerRow } from '../components/AnswerRow';
 import { Summary } from '../components/Summary';
 import { EventLunchDialog } from '../components/EventLunchDialog';
+import {
+  HomeNavigationContext,
+  type HomeNavigationGuard,
+} from '../components/HomeLink';
 import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
@@ -114,6 +119,9 @@ function Editor({
   const [missing, setMissing] = useState<string[]>([]);
   const [editing, setEditing] = useState<string>();
   const [dirtyRemarks, setDirtyRemarks] = useState(new Set<string>());
+  const navigation = useContext(HomeNavigationContext);
+  const [discardForHelp, setDiscardForHelp] = useState<() => void>();
+  const [helpWaiting, setHelpWaiting] = useState(false);
   const [focusedMember, setFocusedMember] = useState<{
     id: string;
     attendance: Participant['attendance'];
@@ -327,6 +335,31 @@ function Editor({
   const hasUnconfirmedChange = [...queues.values()].some(
     (queue) => queue.state === 'saving' || queue.state === 'conflict',
   );
+  const answerSaving = [...queues.values()].some(
+    (queue) => queue.state === 'saving',
+  );
+  const hasDirtyRemarks = dirtyRemarks.size > 0;
+  const needsAnswerReadback = awaitingReadback || hasUnconfirmedChange;
+  useEffect(() => {
+    if (!answerSaving) setHelpWaiting(false);
+  }, [answerSaving]);
+  useEffect(() => {
+    if (!navigation) return;
+    const guard: HomeNavigationGuard = (navigate, pathname) => {
+      if (pathname !== '/help') return false;
+      if ([...queues.values()].some((queue) => queue.state === 'saving')) {
+        setHelpWaiting(true);
+        return true;
+      }
+      if (!hasDirtyRemarks && !needsAnswerReadback) return false;
+      setDiscardForHelp(() => navigate);
+      return true;
+    };
+    navigation.current = guard;
+    return () => {
+      if (navigation.current === guard) navigation.current = null;
+    };
+  }, [navigation, queues, hasDirtyRemarks, needsAnswerReadback]);
   const shareText =
     online &&
     freshness === 'latest' &&
@@ -360,6 +393,31 @@ function Editor({
 
   return (
     <VStack gap={4}>
+      {helpWaiting && answerSaving && (
+        <Text as="p" role="status">
+          回答の保存が終わってから、ヘルプを開いてください。
+        </Text>
+      )}
+      <AlertDialog
+        isOpen={!!discardForHelp}
+        onOpenChange={(open) => {
+          if (!open) setDiscardForHelp(undefined);
+        }}
+        title={
+          hasDirtyRemarks
+            ? '未保存の変更を破棄しますか？'
+            : '回答を確認せずに移動しますか？'
+        }
+        description={
+          hasDirtyRemarks
+            ? '保存していない備考の変更は失われます。'
+            : '保存結果を確認していない回答があります。移動すると確認を終了します。'
+        }
+        actionLabel={hasDirtyRemarks ? '破棄する' : 'ヘルプを開く'}
+        cancelLabel="編集を続ける"
+        actionVariant="destructive"
+        onAction={() => discardForHelp?.()}
+      />
       {dayContext && (
         <a
           className="flex min-h-tap items-center text-accent focus-visible:outline-2 focus-visible:outline-accent"
