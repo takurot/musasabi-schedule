@@ -17,6 +17,7 @@ import { Heading, Text } from '@astryxdesign/core/Text';
 import { musasabiTheme } from './styles/musasabi.js';
 import { Dashboard } from './pages/Dashboard';
 import { Event } from './pages/Event';
+import { Help } from './pages/Help';
 import { MonthlyReport } from './pages/MonthlyReport';
 import {
   type Mode,
@@ -161,7 +162,9 @@ function AuthenticatedContent({
     />
   );
   const subpage =
-    (settings || path.startsWith('/admin/')) && !admin ? (
+    path === '/help' ? (
+      <Help />
+    ) : (settings || path.startsWith('/admin/')) && !admin ? (
       <Heading level={1}>管理権限が必要です</Heading>
     ) : path === '/admin/events/new' || edit ? (
       <ManageEvent id={path.endsWith('/new') ? undefined : edit?.[1]} />
@@ -235,6 +238,24 @@ function AuthenticatedContent({
                 setMode(next);
                 rememberMode(next);
               }}
+            />
+            <Button
+              label="ヘルプ"
+              tooltip="ヘルプ"
+              href="/help"
+              onClick={navigateHome}
+              aria-current={path === '/help' ? 'page' : undefined}
+              variant={path === '/help' ? 'secondary' : 'ghost'}
+              isIconOnly
+              icon={
+                <strong
+                  aria-hidden="true"
+                  className="grid size-5 place-items-center rounded-full border border-current text-xs leading-none"
+                >
+                  ?
+                </strong>
+              }
+              className="min-h-tap min-w-tap"
             />
             <DropdownMenu
               alignment="end"

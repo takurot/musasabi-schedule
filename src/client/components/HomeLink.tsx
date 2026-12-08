@@ -5,7 +5,10 @@ import {
   type RefObject,
 } from 'react';
 
-export type HomeNavigationGuard = (navigate: () => void) => boolean;
+export type HomeNavigationGuard = (
+  navigate: () => void,
+  pathname: string,
+) => boolean;
 
 export const HomeNavigationContext =
   createContext<RefObject<HomeNavigationGuard | null> | null>(null);
@@ -25,7 +28,7 @@ export function useHomeNavigation() {
     const link = event.currentTarget;
     if (!(link instanceof HTMLAnchorElement)) return;
     const href = link.href;
-    if (navigation?.current?.(() => location.assign(href)))
+    if (navigation?.current?.(() => location.assign(href), link.pathname))
       event.preventDefault();
   };
 }
