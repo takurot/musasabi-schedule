@@ -520,21 +520,22 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await general.goto('/events/demo-event-01');
         await expect(rows).toHaveCount(30);
         const summary = general.locator('#summary');
-        const totals = summary.locator('dd');
-        await expect(summary.locator('dt')).toHaveText([
-          '遅刻',
-          '早退',
-          '欠席',
-        ]);
-        await expect(totals).toHaveCount(3);
-        const baseline = await totals.allTextContents();
+        const totals = summary.getByText(
+          /^遅刻 \d+人 ／ 早退 \d+人 ／ 欠席 \d+人$/,
+        );
+        await expect(totals).toBeVisible();
+        const unanswered = summary.getByText(/^未回答 \d+人$/);
+        await expect(unanswered).toBeVisible();
+        const baseline = await totals.innerText();
+        const unansweredBaseline = await unanswered.innerText();
         await answers.getByText('絞り込み・並び替え', { exact: true }).click();
         await answers
           .getByRole('combobox', { name: '学年で絞り込み' })
           .selectOption('4');
         await expect(rows.filter({ hasText: /^架空 選手10/ })).toBeVisible();
         await expect(rows.filter({ hasText: /^架空 選手12/ })).toHaveCount(0);
-        expect(await totals.allTextContents()).toEqual(baseline);
+        await expect(totals).toHaveText(baseline);
+        await expect(unanswered).toHaveText(unansweredBaseline);
       });
     } finally {
       await context.close();

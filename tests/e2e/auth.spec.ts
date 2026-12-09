@@ -180,7 +180,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       page.getByRole('heading', { name: '第二チーム予定' }),
     ).toBeVisible();
     const secondTeamRow = page
-      .getByRole('listitem')
+      .locator('[data-answer-row]')
       .filter({ hasText: '別組 選手' });
     await expect(
       secondTeamRow
