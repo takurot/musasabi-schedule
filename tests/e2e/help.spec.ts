@@ -121,11 +121,12 @@ test('a guest Help deep link presents sign-in first', async ({ page }) => {
 
 test('Help keeps an inline remark until its automatic save confirms', async ({
   page,
-}) => {
+}, info) => {
   await page.clock.setFixedTime(new Date(e2eNow));
   await login(page, 'general');
   await page.goto('/events/demo-event-01');
   const remarks = page.getByRole('textbox', { name: /の備考$/ }).first();
+  const note = `架空の自動保存備考 ${info.project.name}`;
   const help = page.getByRole('link', { name: 'ヘルプ', exact: true });
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
@@ -139,7 +140,9 @@ test('Help keeps an inline remark until its automatic save confirms', async ({
     },
   );
   try {
-    await remarks.fill('架空の自動保存備考');
+    await remarks.fill(note);
+    await remarks.blur();
+    await expect(page.getByText('保存中…', { exact: true })).toBeVisible();
     await help.click();
     await expect(
       page.getByText('回答の保存が終わってから、ヘルプを開いてください。'),
@@ -154,7 +157,7 @@ test('Help keeps an inline remark until its automatic save confirms', async ({
   await help.click();
   await expect(page).toHaveURL(/\/help$/);
   await page.goto('/events/demo-event-01');
-  await expect(remarks).toHaveValue('架空の自動保存備考');
+  await expect(remarks).toHaveValue(note);
 });
 
 test('Help waits until a submitted answer has finished saving', async ({
