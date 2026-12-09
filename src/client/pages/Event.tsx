@@ -18,9 +18,20 @@ import type {
 import { api, Rejected } from '../api/client';
 import { AnswerFilters } from '../components/AnswerFilters';
 import { AttendanceList } from '../components/AttendanceList';
-import { AnswerRow } from '../components/AnswerRow';
+import {
+  answerColumns,
+  answerRowGrid,
+  AnswerRow,
+} from '../components/AnswerRow';
+import {
+  EventDuty,
+  EventLunchLock,
+  EventPhotoEditor,
+  EventPhotoPreviews,
+} from '../components/EventDisplaySettings';
 import { Summary } from '../components/Summary';
 import { EventLunchDialog } from '../components/EventLunchDialog';
+import { EventLunchSettings } from '../components/EventLunchSettings';
 import {
   HomeNavigationContext,
   type HomeNavigationGuard,
@@ -43,6 +54,10 @@ const load = async (id: string) => {
 };
 const loadMenus = (id: string) =>
   id ? api.eventLunchMenus(id) : Promise.resolve(null);
+function blockUnload(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = '';
+}
 const responseLabels = {
   open: '受付中',
   deadline: '受付終了',
@@ -51,7 +66,7 @@ const responseLabels = {
 };
 
 function MenuDetails({ menus }: { menus: LunchMenu[] }) {
-  if (!menus.length) return <Text>注文できる弁当はありません。</Text>;
+  if (!menus.length) return <Text>注文できるお弁当はありません。</Text>;
   return (
     <ul className="divide-y divide-border">
       {menus.map((menu) => (
@@ -74,7 +89,7 @@ function MenuDetails({ menus }: { menus: LunchMenu[] }) {
             {menu.imageUrl && (
               <img
                 src={menu.imageUrl}
-                alt={`${menu.name ?? `種類 ${menu.menuNumber}`}の弁当`}
+                alt={`${menu.name ?? `種類 ${menu.menuNumber}`}のお弁当`}
                 loading="lazy"
                 className="w-full max-w-sm rounded-lg"
               />
@@ -112,7 +127,9 @@ function Editor({
   canExport?: boolean;
 }) {
   const [, render] = useState(0);
-  const [summary, setSummary] = useState(initial);
+  const [{ summary, participants: summaryRows }, setSummaryReadback] = useState(
+    { summary: initial, participants: rows },
+  );
   const [freshness, setFreshness] = useState<'latest' | 'loading' | 'failed'>(
     'latest',
   );
@@ -136,8 +153,57 @@ function Editor({
     event.lunchEnabled ? event.id : '',
     loadMenus,
   );
-  const eventMenus = menuResource.data?.menus;
-  const [editingLunch, setEditingLunch] = useState(false);
+  const [menuReadback, setMenuReadback] =
+    useState<Awaited<ReturnType<typeof api.eventLunchMenus>>>();
+  const menuData = menuReadback ?? menuResource.data;
+  const eventMenus = menuData?.menus;
+  const menuRequestVersion = useRef(0);
+  async function refreshMenuReadback() {
+    if (!canExport || !event.lunchEnabled) return;
+    const version = ++menuRequestVersion.current;
+    try {
+      const latest = await api.eventLunchMenus(event.id);
+      if (version === menuRequestVersion.current) setMenuReadback(latest);
+    } catch {
+      // Existing confirmed settings remain usable; the write CAS still checks the server.
+    }
+  }
+  const [menuLocked, setMenuLocked] = useState(true);
+  const menuUnlocked = useRef(false);
+  const [menuDirty, setMenuDirty] = useState(false);
+  const [advancedLunch, setAdvancedLunch] = useState(false);
+  const displayResource = useResource(event.id, api.eventDisplay, {
+    retainOnRetry: true,
+  });
+  const [displayReadback, setDisplayReadback] =
+    useState<Awaited<ReturnType<typeof api.eventDisplay>>>();
+  const display = displayReadback ?? displayResource.data;
+  const displayPending = useRef(false);
+  const [displayBusy, setDisplayBusy] = useState(false);
+  const [displayError, setDisplayError] = useState<string>();
+  async function updateDisplay(write: () => Promise<unknown>) {
+    if (displayPending.current || !online) return;
+    displayPending.current = true;
+    setDisplayBusy(true);
+    setDisplayError(undefined);
+    try {
+      await write();
+      setDisplayReadback(await api.eventDisplay(event.id));
+    } catch (error) {
+      setDisplayError(
+        error instanceof Rejected && error.code === 'VERSION_CONFLICT'
+          ? 'ほかの変更がありました。最新の内容を確認してから変更してください。'
+          : error instanceof Rejected
+            ? error.message
+            : '保存結果を確認できませんでした。最新の内容を確認してください。',
+      );
+      setDisplayReadback(undefined);
+      displayResource.retry();
+    } finally {
+      setDisplayBusy(false);
+      displayPending.current = false;
+    }
+  }
   const params = new URLSearchParams(window.location.search);
   const day = params.get('day');
   const kind = params.get('kind');
@@ -172,13 +238,17 @@ function Editor({
     answersHeading.current?.focus();
   }, [editing]);
 
-  async function refreshSummary() {
+  async function refreshSummary(participants?: Participant[]) {
     const request = ++generation.current;
     setFreshness('loading');
     try {
-      const latest = await api.summary(event.id);
+      const [latest, answers] = await Promise.all([
+        api.summary(event.id),
+        participants ??
+          api.participants(event.id).then((result) => result.participants),
+      ]);
       if (request !== generation.current) return false;
-      setSummary(latest);
+      setSummaryReadback({ summary: latest, participants: answers });
       setFreshness('latest');
       return true;
     } catch (error) {
@@ -202,7 +272,10 @@ function Editor({
               return saved;
             },
             () => render((r) => r + 1),
-            () => void refreshSummary(),
+            () => {
+              void refreshSummary();
+              if (menuUnlocked.current) void refreshMenuReadback();
+            },
           ),
         ]),
       ),
@@ -263,7 +336,7 @@ function Editor({
       const latest = answers.participants.find(
         (row) => row.memberId === memberId,
       );
-      const summaryResult = await refreshSummary();
+      const summaryResult = await refreshSummary(answers.participants);
       if (!latest || summaryResult === null) {
         markMissing();
         return;
@@ -346,20 +419,42 @@ function Editor({
   useEffect(() => {
     if (!navigation) return;
     const guard: HomeNavigationGuard = (navigate, pathname) => {
-      if (pathname !== '/help') return false;
+      if (pathname !== '/help' && !menuDirty && !displayBusy) return false;
       if ([...queues.values()].some((queue) => queue.state === 'saving')) {
         setHelpWaiting(true);
         return true;
       }
-      if (!hasDirtyRemarks && !needsAnswerReadback) return false;
-      setDiscardForHelp(() => navigate);
+      if (
+        !hasDirtyRemarks &&
+        !menuDirty &&
+        !displayBusy &&
+        !needsAnswerReadback
+      )
+        return false;
+      setDiscardForHelp(() => () => {
+        window.removeEventListener('beforeunload', blockUnload);
+        navigate();
+      });
       return true;
     };
     navigation.current = guard;
     return () => {
       if (navigation.current === guard) navigation.current = null;
     };
-  }, [navigation, queues, hasDirtyRemarks, needsAnswerReadback]);
+  }, [
+    navigation,
+    queues,
+    hasDirtyRemarks,
+    menuDirty,
+    displayBusy,
+    needsAnswerReadback,
+  ]);
+  useEffect(() => {
+    if (!hasDirtyRemarks && !menuDirty && !displayBusy && !needsAnswerReadback)
+      return;
+    window.addEventListener('beforeunload', blockUnload);
+    return () => window.removeEventListener('beforeunload', blockUnload);
+  }, [hasDirtyRemarks, menuDirty, displayBusy, needsAnswerReadback]);
   const shareText =
     online &&
     freshness === 'latest' &&
@@ -404,16 +499,16 @@ function Editor({
           if (!open) setDiscardForHelp(undefined);
         }}
         title={
-          hasDirtyRemarks
+          hasDirtyRemarks || menuDirty
             ? '未保存の変更を破棄しますか？'
             : '回答を確認せずに移動しますか？'
         }
         description={
-          hasDirtyRemarks
-            ? '保存していない備考の変更は失われます。'
-            : '保存結果を確認していない回答があります。移動すると確認を終了します。'
+          hasDirtyRemarks || menuDirty
+            ? '保存していない変更は失われます。'
+            : '保存結果を確認していない変更があります。移動すると確認を終了します。'
         }
-        actionLabel={hasDirtyRemarks ? '破棄する' : 'ヘルプを開く'}
+        actionLabel={hasDirtyRemarks || menuDirty ? '破棄する' : '移動する'}
         cancelLabel="編集を続ける"
         actionVariant="destructive"
         onAction={() => discardForHelp?.()}
@@ -455,6 +550,36 @@ function Editor({
               <Text className="min-w-0 wrap-anywhere">{event.location}</Text>
             )}
           </HStack>
+          {display && (
+            <EventDuty
+              surname={display.dutySurname}
+              options={display.dutyOptions ?? []}
+              editable={display.editableDuty}
+              busy={
+                !online ||
+                displayBusy ||
+                displayResource.pending ||
+                displayResource.failed
+              }
+              onChange={(surname) =>
+                void updateDisplay(() =>
+                  api.writeEventDuty(event.id, surname, display.dutySurname),
+                )
+              }
+            />
+          )}
+          {displayError && (
+            <Text as="p" role="alert">
+              {displayError}
+            </Text>
+          )}
+          {displayResource.failed && (
+            <Button
+              label="当番・お弁当の写真を再取得"
+              onClick={displayResource.retry}
+              isDisabled={!online}
+            />
+          )}
           <HStack gap={2} wrap="wrap">
             <Text
               className={`whitespace-nowrap font-semibold ${response === 'open' ? 'text-schedule-success' : 'text-schedule-danger'}`}
@@ -550,6 +675,17 @@ function Editor({
               />
             </section>
           ))}
+          {visible.length > 0 && (
+            <header
+              className={`${answerRowGrid} ${answerColumns(event)} text-xs font-semibold text-secondary`}
+            >
+              <Text as="span">選手</Text>
+              <Text as="span">出欠</Text>
+              {event.carpoolEnabled && <Text as="span">乗合</Text>}
+              {event.lunchEnabled && <Text as="span">お弁当</Text>}
+              <Text as="span">備考</Text>
+            </header>
+          )}
           <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
             {visible.map(({ memberId }) => {
               const queue = queues.get(memberId)!;
@@ -559,6 +695,9 @@ function Editor({
                   queue={queue}
                   event={event}
                   menus={eventMenus}
+                  lunchPhotos={
+                    display && <EventPhotoPreviews photos={display.photos} />
+                  }
                   online={online}
                   editing={editing === memberId}
                   onEdit={() => setEditing(memberId)}
@@ -594,35 +733,97 @@ function Editor({
           <VStack gap={2}>
             <HStack gap={2} wrap="wrap" justify="between">
               <Heading level={2} id="lunch-title">
-                弁当の選択肢
+                お弁当の選択肢
               </Heading>
-              {canExport && (
-                <Button
-                  label="弁当を編集"
-                  variant="secondary"
-                  className="min-h-tap"
-                  aria-haspopup="dialog"
-                  aria-disabled={!menuResource.data}
-                  onClick={() => {
-                    if (menuResource.data) setEditingLunch(true);
-                  }}
-                />
-              )}
+              {canExport &&
+                (menuData?.editAllowed || display?.editablePhotos) && (
+                  <EventLunchLock
+                    locked={menuLocked}
+                    onToggle={() => {
+                      menuUnlocked.current = menuLocked;
+                      setMenuLocked(!menuLocked);
+                      if (menuLocked) void refreshMenuReadback();
+                    }}
+                  />
+                )}
             </HStack>
-            {visibleMenus && <MenuDetails menus={visibleMenus} />}
-            {editingLunch && menuResource.data && (
+            {display &&
+              (display.editablePhotos ? (
+                <EventPhotoEditor
+                  photos={display.photos}
+                  disabled={
+                    menuLocked ||
+                    !online ||
+                    displayBusy ||
+                    displayResource.pending ||
+                    displayResource.failed
+                  }
+                  onChange={(photo, file) =>
+                    void updateDisplay(() =>
+                      api.writeEventPhoto(
+                        event.id,
+                        photo.slot,
+                        photo.revision,
+                        file,
+                      ),
+                    )
+                  }
+                />
+              ) : (
+                <EventPhotoPreviews photos={display.photos} />
+              ))}
+            {canExport && menuData ? (
+              <EventLunchSettings
+                eventId={event.id}
+                initial={menuData}
+                online={online}
+                locked={menuLocked}
+                onDirtyChange={setMenuDirty}
+                onSaved={(latest) => {
+                  menuRequestVersion.current++;
+                  setMenuReadback(latest);
+                  void refreshSummary();
+                }}
+              />
+            ) : (
+              visibleMenus && <MenuDetails menus={visibleMenus} />
+            )}
+            {canExport &&
+              visibleMenus?.some(
+                (menu) => menu.imageUrl || menu.description,
+              ) && (
+                <details>
+                  <summary>従来のお弁当の写真・説明</summary>
+                  <MenuDetails
+                    menus={visibleMenus.filter(
+                      (menu) => menu.imageUrl || menu.description,
+                    )}
+                  />
+                </details>
+              )}
+            {canExport && menuData?.editAllowed && !menuLocked && (
+              <Button
+                label="お弁当の説明・受付停止を設定"
+                aria-haspopup="dialog"
+                isDisabled={!online || menuDirty}
+                onClick={() => setAdvancedLunch(true)}
+              />
+            )}
+            {advancedLunch && menuData && (
               <EventLunchDialog
                 eventId={event.id}
-                initial={menuResource.data}
+                initial={menuData}
                 dismiss={(refreshNeeded) => {
-                  setEditingLunch(false);
+                  setAdvancedLunch(false);
                   if (refreshNeeded) {
+                    setMenuReadback(undefined);
                     menuResource.retry();
                     void refreshSummary();
                   }
                 }}
                 onSaved={() => {
-                  setEditingLunch(false);
+                  setAdvancedLunch(false);
+                  setMenuReadback(undefined);
                   menuResource.retry();
                   void refreshSummary();
                 }}
@@ -631,11 +832,14 @@ function Editor({
             {menuResource.failed && (
               <>
                 <p role="alert" className="text-schedule-danger">
-                  ⚠ 弁当メニューを取得できませんでした
+                  お弁当の選択肢を取得できませんでした
                 </p>
                 <Button
-                  label="弁当メニューを再読み込み"
-                  onClick={menuResource.retry}
+                  label="お弁当の選択肢を再取得"
+                  onClick={() => {
+                    setMenuReadback(undefined);
+                    menuResource.retry();
+                  }}
                   isDisabled={!online}
                 />
               </>
@@ -646,9 +850,7 @@ function Editor({
       <Summary
         data={summary}
         visibleLunchNumbers={visibleLunchNumbers}
-        rows={confirmed.toSorted((a, b) =>
-          a.memberId < b.memberId ? -1 : a.memberId > b.memberId ? 1 : 0,
-        )}
+        rows={summaryRows}
         stale={freshness === 'failed'}
         shareText={shareText}
         canExport={canExport && online}

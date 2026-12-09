@@ -5,6 +5,11 @@ import {
   managedEventInput,
   type recurrenceScope,
 } from '../../shared/event-input';
+import {
+  eventDisplay,
+  eventDuty,
+  eventPhoto,
+} from '../../shared/event-display';
 import { csvIntentHeader } from '../../shared/csv-export';
 import { auditPage } from '../../shared/audit-list';
 import {
@@ -44,6 +49,8 @@ async function request<T extends z.ZodType>(
   options?: {
     method: string;
     body?: unknown;
+    file?: File;
+    ifMatch?: string;
     operationId?: string;
   },
   team = activeTeamId(),
@@ -52,8 +59,11 @@ async function request<T extends z.ZodType>(
   const headers: Record<string, string> = {};
   if (team) headers['X-Team-Context'] = team;
   const requestBody =
-    options?.body === undefined ? undefined : JSON.stringify(options.body);
-  if (requestBody !== undefined) headers['Content-Type'] = 'application/json';
+    options?.file ??
+    (options?.body === undefined ? undefined : JSON.stringify(options.body));
+  if (requestBody !== undefined)
+    headers['Content-Type'] = options?.file?.type ?? 'application/json';
+  if (options?.ifMatch) headers['If-Match'] = options.ifMatch;
   if (options?.operationId) headers['X-Operation-Id'] = options.operationId;
   const response = await fetch(`/api${path}`, {
     cache: 'no-store',
@@ -215,6 +225,28 @@ export const api = {
       z.object({ removed: z.literal(true) }),
       { method: 'DELETE' },
     ),
+  eventDisplay: (id: string) =>
+    request(`${eventPath(id)}/display`, eventDisplay),
+  writeEventDuty: (
+    id: string,
+    surname: string | null,
+    baseline: string | null,
+  ) =>
+    request(`${eventPath(id)}/display/duty`, eventDuty, {
+      method: 'PATCH',
+      body: { surname, baseline },
+    }),
+  writeEventPhoto: (
+    id: string,
+    slot: 1 | 2,
+    revision: string | null,
+    file: File | null,
+  ) =>
+    request(`${eventPath(id)}/display/photos/${slot}`, eventPhoto, {
+      method: file ? 'PUT' : 'DELETE',
+      ...(file ? { file } : {}),
+      ifMatch: `"${revision ?? 'empty'}"`,
+    }),
   eventLunchMenus: (id: string) =>
     request(`${eventPath(id)}/lunch-menus`, eventLunchMenuList),
   writeEventLunchMenus: (id: string, value: EventLunchMenuEdit) =>

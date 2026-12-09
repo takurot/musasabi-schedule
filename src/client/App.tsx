@@ -174,7 +174,7 @@ function AuthenticatedContent({
       <section className="grid gap-3">
         <Heading level={1}>弁当は予定から編集できます</Heading>
         <Text>
-          月間予定から該当の予定を開き、「弁当を編集」を選んでください。
+          月間予定から該当の予定を開き、「お弁当の選択肢」の鍵を解除してください。
         </Text>
       </section>
     ) : path === '/admin/audit-logs' ? (

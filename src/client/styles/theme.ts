@@ -14,6 +14,9 @@ export const palette = {
   danger: ['#C62828', '#FF453A'],
   dangerSurface: ['#FDECEA', '#3A1C1C'],
   warning: ['#8A5A00', '#FFD60A'],
+  answerPresent: ['#1E56A0', '#244E90'],
+  answerAbsent: ['#A1202B', '#9B2733'],
+  answerLunch: ['#DBF2FA', '#204152'],
 } satisfies Record<string, [string, string]>;
 
 export const musasabiTheme = defineTheme({
@@ -36,6 +39,9 @@ export const musasabiTheme = defineTheme({
     '--musasabi-danger': palette.danger,
     '--musasabi-danger-surface': palette.dangerSurface,
     '--musasabi-warning': palette.warning,
+    '--musasabi-answer-present': palette.answerPresent,
+    '--musasabi-answer-absent': palette.answerAbsent,
+    '--musasabi-answer-lunch': palette.answerLunch,
     '--musasabi-tap': '2.75rem',
     '--musasabi-kpi': '"JetBrains Mono", ui-monospace, monospace',
   },

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
   HStack,
@@ -8,6 +8,7 @@ import {
 } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { DateInput } from '@astryxdesign/core/DateInput';
@@ -30,12 +31,19 @@ import {
   type recurrenceScope,
 } from '../../shared/event-input';
 import { validScheduleDate } from '../../shared/jst';
+import {
+  defaultLunchMenuNumbers,
+  lunchMenuNumbers,
+} from '../../shared/lunch-menu';
 import { dayDifference, previewDeadlines } from '../../shared/recurrence';
 import {
+  emptyLunchChoice,
   EventLunchEditor,
   lunchChoices,
   prepareLunchChoices,
+  type LunchChoice,
 } from '../components/EventLunchEditor';
+import { TrashIcon } from '../components/EventDisplaySettings';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
 import { HomeNavigationContext } from '../components/HomeLink';
@@ -168,6 +176,91 @@ export function ScheduleRegistration({
       dismiss={dismiss}
       cancelLabel="キャンセル"
     />
+  );
+}
+
+function RegistrationLunchChoices({
+  choices,
+  onChange,
+}: {
+  choices: LunchChoice[];
+  onChange: (choices: LunchChoice[]) => void;
+}) {
+  const [removed, setRemoved] = useState<number[]>([]);
+  const add = useRef<HTMLButtonElement>(null);
+  const visible = choices.filter(
+    ({ menuNumber }) => !removed.includes(menuNumber),
+  );
+  const nextNumber = lunchMenuNumbers.find(
+    (number) => !visible.some(({ menuNumber }) => menuNumber === number),
+  );
+
+  function remove(number: number) {
+    const lastNumber = Math.max(
+      defaultLunchMenuNumbers.length,
+      ...visible
+        .filter(({ menuNumber }) => menuNumber !== number)
+        .map(({ menuNumber }) => menuNumber),
+    );
+    setRemoved([...removed, number]);
+    onChange(
+      choices
+        .slice(0, lastNumber)
+        .map((choice) =>
+          choice.menuNumber === number ? { ...choice, enabled: false } : choice,
+        ),
+    );
+    add.current?.focus();
+  }
+
+  return (
+    <VStack gap={2}>
+      <CheckboxList
+        label="お弁当の受付番号"
+        density="compact"
+        value={visible
+          .filter(({ enabled }) => enabled)
+          .map(({ menuNumber }) => String(menuNumber))}
+        onChange={(selected) =>
+          onChange(
+            choices.map((choice) => ({
+              ...choice,
+              enabled: selected.includes(String(choice.menuNumber)),
+            })),
+          )
+        }
+      >
+        {visible.map(({ menuNumber }) => (
+          <CheckboxListItem
+            key={menuNumber}
+            label={`#${menuNumber}`}
+            value={String(menuNumber)}
+            endContent={
+              <Button
+                label={`お弁当 #${menuNumber} の行を削除`}
+                icon={<Icon icon={TrashIcon} />}
+                isIconOnly
+                variant="ghost"
+                className="min-h-tap min-w-11"
+                onClick={() => remove(menuNumber)}
+              />
+            }
+          />
+        ))}
+      </CheckboxList>
+      <Button
+        ref={add}
+        label="お弁当の行を追加"
+        aria-disabled={nextNumber === undefined}
+        onClick={() => {
+          if (nextNumber === undefined) return;
+          setRemoved(removed.filter((number) => number !== nextNumber));
+          const next = choices.slice();
+          next[nextNumber - 1] = emptyLunchChoice(nextNumber);
+          onChange(next);
+        }}
+      />
+    </VStack>
   );
 }
 
@@ -514,29 +607,7 @@ function Editor({
             onChange={(value) => update('carpoolEnabled', value)}
           />
           {!id ? (
-            <CheckboxList
-              label="弁当の受付番号"
-              density="compact"
-              value={choices
-                .filter((choice) => choice.enabled)
-                .map((choice) => String(choice.menuNumber))}
-              onChange={(selected) =>
-                setChoices((current) =>
-                  current.map((choice) => ({
-                    ...choice,
-                    enabled: selected.includes(String(choice.menuNumber)),
-                  })),
-                )
-              }
-            >
-              {choices.map(({ menuNumber }) => (
-                <CheckboxListItem
-                  key={menuNumber}
-                  label={`#${menuNumber}`}
-                  value={String(menuNumber)}
-                />
-              ))}
-            </CheckboxList>
+            <RegistrationLunchChoices choices={choices} onChange={setChoices} />
           ) : bulkEdit ? (
             <Text type="supporting">
               弁当を編集する場合は「この予定のみ」を選んでください。

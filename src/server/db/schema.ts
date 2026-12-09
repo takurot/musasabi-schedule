@@ -105,6 +105,9 @@ export const events = sqliteTable(
     responseDeadline: text('response_deadline'),
     carpoolEnabled: flag('carpool_enabled'),
     lunchEnabled: flag('lunch_enabled'),
+    dutySurname: text('duty_surname'),
+    lunchPhoto1Key: text('lunch_photo_1_key'),
+    lunchPhoto2Key: text('lunch_photo_2_key'),
     lunchMenuCustom: integer('lunch_menu_custom', { mode: 'boolean' })
       .notNull()
       .default(false),
