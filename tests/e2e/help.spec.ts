@@ -119,24 +119,45 @@ test('a guest Help deep link presents sign-in first', async ({ page }) => {
   ).toHaveCount(0);
 });
 
-test('Help does not discard an inline remarks draft without confirmation', async ({
+test('Help keeps an inline remark until its automatic save confirms', async ({
   page,
-}) => {
+}, info) => {
   await page.clock.setFixedTime(new Date(e2eNow));
   await login(page, 'general');
   await page.goto('/events/demo-event-01');
   const remarks = page.getByRole('textbox', { name: /の備考$/ }).first();
-  await remarks.fill('架空の未保存備考');
+  const note = `架空の自動保存備考 ${info.project.name}`;
   const help = page.getByRole('link', { name: 'ヘルプ', exact: true });
-  await help.click();
-  const confirm = page.getByRole('alertdialog', {
-    name: '未保存の変更を破棄しますか？',
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
   });
-  await confirm.getByRole('button', { name: '編集を続ける' }).click();
-  await expect(remarks).toHaveValue('架空の未保存備考');
+  await page.route(
+    '**/api/events/demo-event-01/participants/*',
+    async (route) => {
+      if (route.request().method() === 'PATCH') await pending;
+      await route.continue();
+    },
+  );
+  try {
+    await remarks.fill(note);
+    await remarks.blur();
+    await expect(page.getByText('保存中…', { exact: true })).toBeVisible();
+    await help.click();
+    await expect(
+      page.getByText('回答の保存が終わってから、ヘルプを開いてください。'),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/events\/demo-event-01$/);
+  } finally {
+    release();
+  }
+  await expect(
+    page.getByText('保存済み', { exact: true }).first(),
+  ).toBeVisible();
   await help.click();
-  await confirm.getByRole('button', { name: '破棄する' }).click();
   await expect(page).toHaveURL(/\/help$/);
+  await page.goto('/events/demo-event-01');
+  await expect(remarks).toHaveValue(note);
 });
 
 test('Help waits until a submitted answer has finished saving', async ({

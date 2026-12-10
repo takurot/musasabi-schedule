@@ -23,6 +23,11 @@ const presetValues =
   'n.value,m.name,m.price_yen,m.description,m.image_key,coalesce(m.enabled,1)';
 const preset = `CROSS JOIN json_each(?) n LEFT JOIN lunch_menus m ON m.team_id=e.team_id AND m.menu_number=n.value`;
 
+// Excluded answers can be restored when the event target changes.
+export const savedLunchQuantity = (menu: string) =>
+  `(SELECT coalesce(sum(${lunchQuantityForMenu(menu)}),0) FROM event_participants p
+    WHERE p.team_id=e.team_id AND p.event_id=e.id)`;
+
 export function saveEventLunchMenus(
   db: D1Database,
   teamId: string,
@@ -93,7 +98,8 @@ export const readEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
        (e.lunch_enabled=1 AND e.lunch_menu_custom=0) AS legacyRefresh,
        (SELECT coalesce(sum(${lunchQuantityForMenu('n.value')}),0) FROM event_participants p
         WHERE p.team_id=e.team_id AND p.event_id=e.id AND p.excluded_at IS NULL
-        AND p.attendance='present') AS orderedQuantity
+        AND p.attendance='present') AS orderedQuantity,
+       ${actor.role === 'admin' ? savedLunchQuantity('n.value') : '0'} AS protectedOrderQuantity
      FROM events e CROSS JOIN json_each(?) n
      LEFT JOIN event_lunch_menus m ON m.team_id=e.team_id AND m.event_id=e.id AND m.menu_number=n.value
      WHERE ${visible} AND (n.value<=? OR m.menu_number IS NOT NULL) ORDER BY n.value`,
@@ -112,6 +118,7 @@ export const readEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
         menuSnapshot: string;
         legacyRefresh: 0 | 1;
         orderedQuantity: number;
+        protectedOrderQuantity: number;
       }
     >();
   if (!results.length) return failure(c, 'NOT_FOUND');
@@ -129,6 +136,9 @@ export const readEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
         `/api/events/${encodeURIComponent(id)}/lunch-menus/${row.menuNumber}/image`,
       ),
       orderedQuantity: row.orderedQuantity,
+      ...(actor.role === 'admin' && {
+        protectedOrderQuantity: row.protectedOrderQuantity,
+      }),
     })),
   });
 };

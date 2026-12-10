@@ -40,23 +40,25 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
     ),
   );
 
-  const open = page.getByRole('button', { name: '弁当を編集', exact: true });
+  const unlock = page.getByRole('button', { name: 'お弁当の編集ロックを解除' });
+  const open = page.getByRole('button', {
+    name: 'お弁当の説明・受付停止を設定',
+  });
   const editor = page.getByRole('dialog', { name: 'この予定の弁当' });
   const save = editor.getByRole('button', { name: '弁当を保存' });
-  await open.click();
-  const add = editor.getByRole('button', { name: '選択肢を追加' });
+  await unlock.click();
+  const add = page.getByRole('button', { name: 'お弁当の行を追加' });
   await add.click();
   await add.click();
   await expect(add).toBeDisabled();
-  await save.click();
-  await expect(editor).toHaveCount(0);
-  const expanded = await page.request.get(menusPath);
-  expect(expanded.status()).toBe(200);
-  expect(
-    (await expanded.json()).data.menus.map(
-      ({ menuNumber }: { menuNumber: number }) => menuNumber,
-    ),
-  ).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  await expect
+    .poll(async () => {
+      const expanded = await page.request.get(menusPath);
+      return (await expanded.json()).data.menus.map(
+        ({ menuNumber }: { menuNumber: number }) => menuNumber,
+      );
+    })
+    .toEqual([1, 2, 3, 4, 5, 6, 7]);
 
   const answer = await page.request.patch(
     `/api${eventPath}/participants/demo-member-01`,
@@ -73,34 +75,39 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
   expect(answer.ok()).toBeTruthy();
 
   await page.reload();
-  await open.click();
+  await unlock.click();
   await expect(page).toHaveURL(detailUrl);
-  await editor.getByRole('button', { name: /番号7.*注文3個/ }).click();
-  await editor
-    .getByRole('textbox', { name: 'メニュー名（任意）' })
-    .fill('架空の弁当');
-  await editor.getByRole('textbox', { name: '価格（円・任意）' }).fill('650');
-  await save.click();
-  const confirmation = editor.getByRole('alert');
-  await expect(confirmation).toContainText('番号7');
-  await editor.getByRole('button', { name: '価格変更を取り消す' }).click();
-
+  const inlineName = page.getByRole('textbox', {
+    name: 'お弁当 #7 のメニュー名',
+  });
+  const inlinePrice = page.getByRole('textbox', { name: 'お弁当 #7 の価格' });
+  await inlineName.fill('架空の弁当');
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(menusPath)).json()).data.menus[6].name,
+    )
+    .toBe('架空の弁当');
+  await inlinePrice.fill('650');
+  await expect(page.getByText(/#7の注文済み分/)).toBeVisible();
+  await page.getByRole('button', { name: '価格変更を取り消す' }).click();
   const unchanged = await page.request.get(menusPath);
   expect((await unchanged.json()).data.menus[6]).toMatchObject({
     priceYen: null,
     orderedQuantity: 3,
   });
-  await save.click();
-  await editor.getByRole('button', { name: '価格変更を確定' }).click();
-  await expect(editor).toHaveCount(0);
-  await expect(page).toHaveURL(detailUrl);
-  await expect(open).toBeFocused();
+  await inlinePrice.fill('650');
+  await page.getByRole('button', { name: '価格変更を確定' }).click();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(menusPath)).json()).data.menus[6]
+          .priceYen,
+    )
+    .toBe(650);
   await expect(
-    page
-      .getByRole('region', { name: '弁当の選択肢' })
-      .getByText(/7番.*架空の弁当/),
-  ).toBeVisible();
-
+    page.getByRole('button', { name: 'お弁当 #7 の行を削除' }),
+  ).toBeDisabled();
   await open.click();
   await editor.getByRole('button', { name: /番号7.*注文3個/ }).click();
   await expect(
@@ -121,9 +128,9 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
   await editor.getByRole('checkbox', { name: '注文を受け付ける' }).uncheck();
   await save.click();
   await expect(editor).toHaveCount(0);
-  const stoppedChoice = page
-    .getByRole('region', { name: '弁当の選択肢' })
-    .getByText(/^7番.*架空の弁当/);
+  const stoppedChoice = page.getByRole('textbox', {
+    name: 'お弁当 #7 のメニュー名',
+  });
   const stoppedSummary = page.locator('#summary').getByText(/^7番.*架空の弁当/);
   await expect(stoppedChoice).toBeVisible();
   await expect(stoppedSummary).toContainText('3 個');
@@ -133,8 +140,8 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
   const filter = page.getByRole('combobox', { name: '弁当で絞り込み' });
   await filter.selectOption('ordered');
   const row = page.locator('[data-answer-row="demo-member-01"]');
-  await row.getByRole('button', { name: /の弁当を編集/ }).click();
-  const order = page.getByRole('dialog', { name: '弁当の注文', exact: true });
+  await row.getByRole('button', { name: /のお弁当を編集/ }).click();
+  const order = page.getByRole('dialog', { name: 'お弁当の注文', exact: true });
   const close = order.getByRole('button', { name: '閉じる', exact: true });
   await expect(order.getByRole('combobox')).toHaveCount(7);
   if (info.project.name === 'mobile') {
@@ -234,15 +241,15 @@ test('registers without leaving the calendar and guards unsaved input', async ({
   const event = await page.request.get('/api' + eventPath);
   expect(event.status()).toBe(200);
   expect((await event.json()).data.lunchEnabled).toBe(false);
-  const alternatives = page.getByRole('region', { name: '弁当の選択肢' });
+  const alternatives = page.getByRole('region', { name: 'お弁当の選択肢' });
   await expect(alternatives).toHaveCount(0);
   await expect(
-    page.locator('#summary').getByRole('heading', { name: '弁当集計' }),
+    page.locator('#summary').getByRole('heading', { name: 'お弁当集計' }),
   ).toHaveCount(0);
   const row = page.locator('[data-answer-row="demo-member-01"]');
   await row.getByRole('combobox', { name: /の出欠$/ }).selectOption('present');
   await expect(row.getByText('保存済み', { exact: true })).toBeVisible();
-  await expect(row.getByRole('button', { name: /の弁当を編集/ })).toHaveCount(
+  await expect(row.getByRole('button', { name: /のお弁当を編集/ })).toHaveCount(
     0,
   );
   await page.getByRole('link', { name: '予定を編集' }).click();
@@ -258,8 +265,12 @@ test('registers without leaving the calendar and guards unsaved input', async ({
   await page.getByRole('button', { name: '予定を保存' }).click();
   await expect(page.getByText('集合：09:15')).toBeVisible();
   await expect(page.getByText('開始：未設定')).toBeVisible();
-  await expect(alternatives.getByText('3番', { exact: true })).toBeVisible();
-  await expect(row.getByRole('button', { name: /の弁当を編集/ })).toBeVisible();
+  await expect(
+    alternatives.getByRole('textbox', { name: 'お弁当 #3 のメニュー名' }),
+  ).toBeVisible();
+  await expect(
+    row.getByRole('button', { name: /のお弁当を編集/ }),
+  ).toBeVisible();
 });
 
 test('reconciles an unknown registration against the submitted month before reopening', async ({
@@ -338,9 +349,10 @@ test('registers only checked lunch numbers and reflects them in answers and tota
   await expect(
     dialog.getByRole('textbox', { name: /^(メニュー名|価格|説明)/ }),
   ).toHaveCount(0);
-  await expect(
-    dialog.getByRole('button', { name: '選択肢を追加' }),
-  ).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'お弁当の行を追加' }).click();
+  await expect(checkbox(6)).toBeChecked();
+  await dialog.getByRole('button', { name: 'お弁当 #6 の行を削除' }).click();
+  await expect(checkbox(6)).toHaveCount(0);
 
   if (mobile) {
     const scrollPosition = () =>
@@ -374,24 +386,30 @@ test('registers only checked lunch numbers and reflects them in answers and tota
     }),
   ).toBeVisible();
 
-  const menu = page.getByRole('region', { name: '弁当の選択肢' });
-  await expect(menu.getByRole('listitem')).toHaveCount(2);
-  await expect(menu.getByRole('listitem').nth(0)).toContainText('1番');
-  await expect(menu.getByRole('listitem').nth(1)).toContainText('3番');
+  const menu = page.getByRole('region', { name: 'お弁当の選択肢' });
+  await expect(menu.getByRole('textbox', { name: /のメニュー名/ })).toHaveCount(
+    2,
+  );
+  await expect(
+    menu.getByRole('textbox', { name: 'お弁当 #1 のメニュー名' }),
+  ).toBeVisible();
+  await expect(
+    menu.getByRole('textbox', { name: 'お弁当 #3 のメニュー名' }),
+  ).toBeVisible();
   await page.getByText('絞り込み・並び替え', { exact: true }).click();
   await expect(
     page.getByRole('combobox', { name: '弁当で絞り込み' }).locator('option'),
   ).toHaveText(['すべて', '注文あり', '不要', '種類 1', '種類 3']);
   const summary = page.locator('#summary');
-  await expect(summary.getByText(/^種類 1:.*0 個$/)).toBeVisible();
-  await expect(summary.getByText(/^種類 3:.*0 個$/)).toBeVisible();
-  await expect(summary.getByText(/^種類 [245]:/)).toHaveCount(0);
+  await expect(summary.getByText(/^1番:.*0 個$/)).toBeVisible();
+  await expect(summary.getByText(/^3番:.*0 個$/)).toBeVisible();
+  await expect(summary.getByText(/^[245]番:/)).toHaveCount(0);
 
   const row = page.locator('[data-answer-row="demo-member-01"]');
   await row.getByRole('combobox', { name: /の出欠$/ }).selectOption('present');
   await expect(row.getByText('保存済み', { exact: true })).toBeVisible();
-  await row.getByRole('button', { name: /の弁当を編集/ }).click();
-  const order = page.getByRole('dialog', { name: '弁当の注文', exact: true });
+  await row.getByRole('button', { name: /のお弁当を編集/ }).click();
+  const order = page.getByRole('dialog', { name: 'お弁当の注文', exact: true });
   await expect(order.getByRole('combobox')).toHaveCount(2);
   await expect(order.getByRole('combobox').nth(0)).toHaveAccessibleName(
     '1番の個数',
@@ -401,6 +419,87 @@ test('registers only checked lunch numbers and reflects them in answers and tota
   await third.selectOption('2');
   await expect(order.getByText('保存済み', { exact: true })).toBeVisible();
   await order.getByRole('button', { name: '閉じる', exact: true }).click();
-  await expect(summary.getByText(/^種類 3:.*2 個$/)).toBeVisible();
-  await expect(summary.getByText(/^種類 [245]:/)).toHaveCount(0);
+  await expect(summary.getByText(/^3番:.*2 個$/)).toBeVisible();
+  await expect(summary.getByText(/^[245]番:/)).toHaveCount(0);
+});
+
+test('persists duty and both shared photos with the compact answer layout', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({
+    width: info.project.name === 'mobile' ? 320 : 1280,
+    height: 750,
+  });
+  await page.goto('/login');
+  await page.getByLabel('ログイン名').fill('e2e-admin');
+  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
+  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await page.goto('/admin/events/new?date=2026-12-10&kind=practice');
+  await page.getByLabel('予定名').fill('当番と写真を確認する架空予定');
+  await page.getByRole('button', { name: '予定を保存' }).click();
+  const duty = page.getByRole('combobox', { name: '当番', exact: true });
+  await expect(duty).toBeEnabled();
+  const selected = await duty.locator('option').nth(1).getAttribute('value');
+  expect(selected).toBeTruthy();
+  await duty.selectOption(selected!);
+  await expect(duty).toHaveValue(selected!);
+  const unlock = page.getByRole('button', { name: 'お弁当の編集ロックを解除' });
+  await expect(
+    page.getByRole('button', { name: '写真1を選ぶ' }),
+  ).toBeDisabled();
+  await unlock.click();
+  const photo = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaPgPAAIDAYAkYfWXAAAAAElFTkSuQmCC',
+    'base64',
+  );
+  for (const slot of [1, 2]) {
+    const file = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: `写真${slot}を選ぶ` }).click();
+    await (
+      await file
+    ).setFiles({
+      name: '架空のお弁当.png',
+      mimeType: 'image/png',
+      buffer: photo,
+    });
+    await expect(
+      page.getByRole('button', { name: `写真${slot}を拡大` }),
+    ).toBeVisible();
+  }
+  await page.reload();
+  await expect(duty).toHaveValue(selected!);
+  const answer = page.locator('[data-answer-row="demo-member-01"]');
+  await answer
+    .getByRole('combobox', { name: /の出欠$/ })
+    .selectOption('present');
+  await expect(answer.getByText('保存済み', { exact: true })).toBeVisible();
+  await answer.getByRole('button', { name: /のお弁当を編集/ }).click();
+  const order = page.getByRole('dialog', { name: 'お弁当の注文', exact: true });
+  await order.getByRole('button', { name: '写真2を拡大' }).click();
+  const photoDialog = page.getByRole('dialog', {
+    name: 'お弁当の写真 2',
+    exact: true,
+  });
+  const enlarged = photoDialog.getByRole('img');
+  await expect
+    .poll(() =>
+      enlarged.evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBe(1);
+  await photoDialog
+    .getByRole('button', { name: '閉じる', exact: true })
+    .click();
+  await expect(
+    order.getByRole('button', { name: '写真2を拡大' }),
+  ).toBeFocused();
+  await order.getByRole('button', { name: '閉じる', exact: true }).click();
+  await unlock.click();
+  await page.getByRole('button', { name: '写真1を削除' }).click();
+  await expect(page.getByRole('button', { name: '写真1を拡大' })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole('button', { name: '写真2を拡大' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    info.project.name === 'mobile' ? 320 : 1280,
+  );
 });

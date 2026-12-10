@@ -5,22 +5,43 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import {
   attendanceBreakdown,
-  attendanceBreakdownKeys,
   carpoolBreakdown,
-  carpoolBreakdownKeys,
 } from '../../shared/answer-counts';
 import {
   attendanceLabels,
-  carpoolLabels,
   isAttending,
   isRideRequested,
 } from '../../shared/answer-options';
-import type { Participant, Summary as Data } from '../../shared/schemas';
+import {
+  answerLunchOrders,
+  type Participant,
+  type Summary as Data,
+} from '../../shared/schemas';
+import { compactCarpoolLabels } from './answer-presentation';
 import { LineShare } from './LineShare';
 import { CsvExport } from './CsvExport';
-const rate = (n: number | null) =>
-  n === null ? '―' : `${Math.round(n * 100)}%`;
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
+const exceptionStatuses = ['late', 'early', 'absent'] as const;
+const rideDirections = ['outbound', 'return', 'round_trip'] as const;
+function payment(
+  orders: ReturnType<typeof answerLunchOrders>,
+  prices: ReadonlyMap<number, number | null>,
+) {
+  let known = 0;
+  let knownCount = 0;
+  let hasUnpriced = false;
+  for (const { menuNumber, quantity } of orders) {
+    const price = prices.get(menuNumber);
+    if (price == null) {
+      hasUnpriced = true;
+    } else {
+      known += price * quantity;
+      knownCount += quantity;
+    }
+  }
+  if (!hasUnpriced) return yen(known);
+  return knownCount ? `未確定（確定分 ${yen(known)}）` : '未確定';
+}
 export function Summary({
   data,
   rows,
@@ -44,14 +65,20 @@ export function Summary({
   }, [outputOpen]);
   const attendance = attendanceBreakdown(data);
   const rides = data.carpool && carpoolBreakdown(data.carpool);
-  const values = [
-    ...attendanceBreakdownKeys.map((key) => [
-      attendanceLabels[key],
-      attendance[key],
+  const rideRequests = rows.filter(
+    (row) => isAttending(row.attendance) && isRideRequested(row.carpool),
+  );
+  const lunch = data.lunch;
+  const orderedLunches = rows
+    .filter(({ attendance }) => isAttending(attendance))
+    .map((row) => ({ row, orders: answerLunchOrders(row) }))
+    .filter(({ orders }) => orders.length > 0);
+  const menuPrices = new Map(
+    lunch?.pricing?.menus.map(({ menuNumber, priceYen }) => [
+      menuNumber,
+      priceYen,
     ]),
-    ['回答率', rate(data.responseRate)],
-    ['出席予定率', rate(data.attendanceRate)],
-  ];
+  );
   return (
     <section
       id="summary"
@@ -113,84 +140,135 @@ export function Summary({
           )}
         </dialog>
         {stale && <p role="status">集計の最新値を取得できませんでした</p>}
-        <dl className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-5">
-          {values.map(([name, count]) => (
-            <Card key={name}>
-              <dt>{name}</dt>
-              <dd className="font-kpi text-2xl font-bold tabular-nums">
-                {count}
-              </dd>
-            </Card>
-          ))}
-        </dl>
-        {data.unanswered > 0 && (
-          <p className="rounded-lg bg-surface p-2 text-schedule-warning">
-            ⓘ 未回答が {data.unanswered} 人います
-          </p>
-        )}
+        <Card>
+          <VStack gap={1}>
+            <Heading level={3}>遅刻・早退・欠席</Heading>
+            <Text>
+              {exceptionStatuses
+                .map(
+                  (status) =>
+                    `${attendanceLabels[status]} ${attendance[status]}人`,
+                )
+                .join(' ／ ')}
+            </Text>
+            <ul>
+              {exceptionStatuses.flatMap((status) =>
+                rows
+                  .filter((row) => row.attendance === status)
+                  .map((row) => (
+                    <li key={row.memberId}>
+                      <Text as="span">{row.name} </Text>
+                      <Text
+                        as="span"
+                        className={
+                          status === 'absent'
+                            ? 'bg-answer-absent text-white!'
+                            : 'bg-schedule-warning/15 text-schedule-warning!'
+                        }
+                      >
+                        {attendanceLabels[status]}
+                      </Text>
+                      {row.remarks?.trim() && (
+                        <Text
+                          as="p"
+                          type="supporting"
+                          className="whitespace-pre-wrap wrap-anywhere"
+                        >
+                          {row.remarks}
+                        </Text>
+                      )}
+                    </li>
+                  )),
+              )}
+            </ul>
+            <Text as="p" type="supporting">
+              未回答 {data.unanswered}人
+            </Text>
+          </VStack>
+        </Card>
         {rides && (
           <Card>
             <VStack gap={1}>
               <Heading level={3}>乗合集計</Heading>
               <Text>
-                {carpoolBreakdownKeys
-                  .map((key) => `${carpoolLabels[key]} ${rides[key]}`)
+                {rideDirections
+                  .map((key) => `${compactCarpoolLabels[key]} ${rides[key]}`)
                   .join(' ／ ')}
+                {rides.required > 0 &&
+                  ` ／ ${compactCarpoolLabels.required} ${rides.required}`}
               </Text>
               <Text>乗合希望者</Text>
-              <ul>
-                {rows
-                  .filter(
-                    (r) =>
-                      isAttending(r.attendance) && isRideRequested(r.carpool),
-                  )
-                  .map((r) => (
-                    <li key={r.memberId}>
-                      {r.name}（{carpoolLabels[r.carpool]}）
+              {rideRequests.length ? (
+                <ul>
+                  {rideRequests.map((row) => (
+                    <li key={row.memberId}>
+                      {row.name}（{compactCarpoolLabels[row.carpool]}）
                     </li>
                   ))}
-              </ul>
+                </ul>
+              ) : (
+                <Text type="supporting">乗合希望者はいません。</Text>
+              )}
             </VStack>
           </Card>
         )}
-        {data.lunch && (
+        {lunch && (
           <Card>
             <VStack gap={1}>
-              <Heading level={3}>弁当集計</Heading>
-              <Text>総数 {data.lunch.total}</Text>
+              <Heading level={3}>お弁当集計</Heading>
+              <Text>
+                合計 {lunch.total}個 ·{' '}
+                {lunch.pricing?.totalYen != null
+                  ? yen(lunch.pricing.totalYen)
+                  : payment(
+                      lunch.byType.flatMap((quantity, index) =>
+                        quantity ? [{ menuNumber: index + 1, quantity }] : [],
+                      ),
+                      menuPrices,
+                    )}
+              </Text>
               <ul>
-                {data.lunch.byType.map((n, i) => {
-                  if (!visibleLunchNumbers.has(i + 1)) return null;
-                  const menu = data.lunch?.pricing?.menus.find(
-                    (menu) => menu.menuNumber === i + 1,
+                {lunch.byType.map((quantity, index) => {
+                  const menuNumber = index + 1;
+                  if (!visibleLunchNumbers.has(menuNumber) && quantity === 0)
+                    return null;
+                  const menu = lunch.pricing?.menus.find(
+                    (item) => item.menuNumber === menuNumber,
                   );
                   return (
-                    <li key={i}>
+                    <li key={menuNumber}>
                       <Text>
-                        {menu?.name
-                          ? `${i + 1}番 ${menu.name}`
-                          : `種類 ${i + 1}`}
-                        : {n} 個
+                        {menuNumber}番{menu?.name && ` ${menu.name}`}:{' '}
+                        {quantity} 個
                       </Text>
-                      {menu && (n > 0 || menu.priceYen !== null) && (
-                        <Text>
-                          小計{' '}
-                          {menu.subtotalYen === null
-                            ? '算出不可'
-                            : yen(menu.subtotalYen)}
-                        </Text>
-                      )}
                     </li>
                   );
                 })}
               </ul>
-              {data.lunch.pricing && (
-                <Text>
-                  総額{' '}
-                  {data.lunch.pricing.totalYen === null
-                    ? '算出不可（単価未設定）'
-                    : yen(data.lunch.pricing.totalYen)}
-                </Text>
+              {orderedLunches.length > 0 && (
+                <details>
+                  <summary className="min-h-tap cursor-pointer py-2 text-accent focus-visible:outline-2 focus-visible:outline-accent">
+                    選手別の注文内訳
+                  </summary>
+                  <ul>
+                    {orderedLunches.map(({ row, orders }) => (
+                      <li key={row.memberId}>
+                        <Text className="wrap-anywhere">
+                          {row.name} ·{' '}
+                          {orders
+                            .map(
+                              ({ menuNumber, quantity }) =>
+                                `#${menuNumber} × ${quantity}`,
+                            )
+                            .join('、')}
+                        </Text>
+                        <Text type="supporting">
+                          合計 {payment(orders, menuPrices)}
+                        </Text>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
             </VStack>
           </Card>

@@ -5,6 +5,7 @@ import {
   eventMenuSnapshot,
   lunchMenuEditOpen,
   saveEventLunchMenus,
+  savedLunchQuantity,
 } from './event-lunch-menus';
 import { operation, withOperation } from './operation-receipt';
 
@@ -13,6 +14,23 @@ const marker = 'EXISTS(SELECT 1 FROM audit_logs WHERE id=?)';
 const editable = `e.lunch_enabled=1 AND ${lunchMenuEditOpen('?')}`;
 const menuNumbersRetained = `NOT EXISTS(SELECT 1 FROM event_lunch_menus l
   WHERE l.team_id=e.team_id AND l.event_id=e.id AND l.menu_number>?)`;
+const inlineOrdersProtected = `NOT EXISTS(
+  SELECT 1 FROM (
+    SELECT d.value->>'$.menuNumber' AS number,d.value->>'$.enabled' AS enabled,
+      d.value->>'$.priceYen' AS price,old.enabled AS oldEnabled,old.price_yen AS oldPrice,
+      ${savedLunchQuantity("(d.value->>'$.menuNumber')")} AS quantity
+    FROM json_each(?) d LEFT JOIN event_lunch_menus old
+      ON old.team_id=e.team_id AND old.event_id=e.id
+      AND old.menu_number=d.value->>'$.menuNumber'
+  ) proposed WHERE
+    (proposed.quantity>0 AND (
+      proposed.enabled IS NOT coalesce(proposed.oldEnabled,1)
+      OR proposed.number IN (SELECT value FROM json_each(?))
+    ))
+    OR (proposed.price IS NOT proposed.oldPrice AND proposed.quantity IS NOT
+      coalesce((SELECT value->>'$.quantity' FROM json_each(?)
+        WHERE value->>'$.menuNumber'=proposed.number),0))
+)`;
 
 export const editEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
   const actor = c.get('principal');
@@ -23,7 +41,14 @@ export const editEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
     await c.req.json().catch(() => null),
   );
   if (!parsed.success) return failure(c, 'INVALID_REQUEST');
-  const { editBaseline, menus } = parsed.data;
+  const { editBaseline, menus, inlineProtection } = parsed.data;
+  const inlineBindings = inlineProtection
+    ? [
+        JSON.stringify(menus),
+        JSON.stringify(inlineProtection.removed),
+        JSON.stringify(inlineProtection.priceConfirmations),
+      ]
+    : [];
   const pending = await operation(c, parsed.data);
   if (pending.error) return pending.error;
   const { auditId, operationKey, fingerprint } = pending;
@@ -60,7 +85,9 @@ export const editEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
           `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,created_at,operation_key)
           SELECT ?,e.team_id,?,?,'update_lunch_menus','event',e.id,${eventMenuSnapshot},?,?
           FROM events e WHERE ${visible} AND ${editable}
-          AND (${eventMenuSnapshot})=? AND ${menuNumbersRetained} AND ${currentSession}`,
+          AND (${eventMenuSnapshot})=? AND ${menuNumbersRetained}
+          ${inlineProtection ? `AND ${inlineOrdersProtected}` : ''}
+          AND ${currentSession}`,
         )
         .bind(
           auditId,
@@ -72,6 +99,7 @@ export const editEventLunchMenus = (clock: () => number) => async (c: Ctx) => {
           now,
           previous,
           menus.length,
+          ...inlineBindings,
           ...identity,
         ),
       db

@@ -55,7 +55,7 @@ const businessSnapshot = async () => {
   );
 };
 
-it('upgrades populated 0000 preserving old business data and adding nullable member fields', async () => {
+it('upgrades populated 0000 preserving old business data and adding nullable member and event fields', async () => {
   const db = env.DB;
   await migrate(db, 'initial');
   await seed(db);
@@ -113,6 +113,9 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
       ...row,
       recurrence_id: null,
       lunch_menu_custom: 0,
+      duty_surname: null,
+      lunch_photo_1_key: null,
+      lunch_photo_2_key: null,
     })),
   );
   expect(participantRows).toEqual(
@@ -153,6 +156,9 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
   expect(eventSchema?.sql).toContain(addedColumn);
   const newMenuFlag = ', `lunch_menu_custom` integer DEFAULT false NOT NULL';
   expect(eventSchema?.sql).toContain(newMenuFlag);
+  const eventDisplayColumns =
+    ', `duty_surname` text, `lunch_photo_1_key` text, `lunch_photo_2_key` text';
+  expect(eventSchema?.sql).toContain(eventDisplayColumns);
   const menuColumns =
     ', `price_yen` integer, `description` text, `image_key` text, `enabled` integer DEFAULT true NOT NULL';
   const normalizedSchema = afterSchema
@@ -163,7 +169,8 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
           ...row,
           sql: String(row.sql)
             .replace(addedColumn, '')
-            .replace(newMenuFlag, ''),
+            .replace(newMenuFlag, '')
+            .replace(eventDisplayColumns, ''),
         };
       if (row.name === 'teams') {
         const disabledAt = ', `shared_login_disabled_at` text';
