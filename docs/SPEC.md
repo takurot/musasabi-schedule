@@ -740,7 +740,10 @@ WHERE event_id = ? AND member_id = ? AND version = ?;
 | GET | `/api/admin/settings` | チーム設定取得 |
 | PATCH | `/api/admin/settings` | チーム設定更新 |
 | PATCH | `/api/admin/team-memberships/:accountId` | 現在のチームの一般所属に管理権限を付与（個人管理者、本文なし） |
+| DELETE | `/api/admin/team-memberships/:accountId` | 現在のチームの一般所属を解除（管理者、本文なし） |
 | GET | `/api/admin/audit-logs` | 操作履歴取得 |
+
+一般所属の解除、対象チームのセッション失効、変更履歴への記録（`team_membership.remove`）は同じトランザクションで確定する。チーム切替または所属解除の確定時に操作者のセッションが失効している場合は `401 UNAUTHORIZED` を返す。
 
 状態を変更するリクエスト（POST/PATCH/PUT/DELETE）は、`Origin`ヘッダーの検証を必須とする。旧クライアントの `X-Operator-Name` は無視し、新規の履歴に認証済みログイン名を記録する。
 
