@@ -158,18 +158,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
       version: committedVersion,
       attendance: 'present',
     });
-    const summaryValue = (label: RegExp) =>
+    await expect(
       page
-        .locator('#summary dt')
-        .filter({ hasText: label })
-        .locator('..')
-        .locator('dd');
-    await expect(summaryValue(/^出席$/)).toHaveText(
-      String(initialSummary.present + 1),
-    );
-    await expect(summaryValue(/^未回答$/)).toHaveText(
-      String(initialSummary.unanswered - 1),
-    );
+        .locator('#summary')
+        .getByText(`未回答 ${initialSummary.unanswered - 1}人`, {
+          exact: true,
+        }),
+    ).toBeVisible();
     await expect(
       row.getByText('最新値を取得しました。内容を確認してください'),
     ).toBeVisible();
@@ -361,7 +356,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         'cancelled alert',
       );
       await assertRenderedContrast(
-        page.getByText(/ⓘ 未回答が/),
+        page.locator('#summary').getByText(/^未回答 \d+人$/),
         'warning alert',
       );
       const row = page.getByRole('listitem').filter({

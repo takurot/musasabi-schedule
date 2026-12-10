@@ -122,7 +122,11 @@ const select = (text: string) =>
     .find(
       (el) =>
         el.firstChild?.textContent === text ||
-        el.querySelector('select')?.getAttribute('aria-label') === text,
+        el.querySelector('select')?.getAttribute('aria-label') === text ||
+        el
+          .querySelector('select')
+          ?.getAttribute('aria-label')
+          ?.endsWith(`の${text}`),
     )
     ?.querySelector('select') as HTMLSelectElement;
 
@@ -273,9 +277,9 @@ it('opens all offered quantities and prevents increasing a stopped order while s
   vi.stubGlobal('fetch', fetcher);
   try {
     await mount('/events/lunch-quantity');
-    await click(/^架空 太郎の弁当を編集/);
+    await click(/^架空 太郎のお弁当を編集/);
     const dialog = host.querySelector('dialog[open]');
-    expect(dialog?.textContent).toContain('弁当の注文');
+    expect(dialog?.textContent).toContain('お弁当の注文');
     expect(dialog?.textContent).toContain('架空 太郎');
     expect(dialog?.textContent).toContain('架空メニュー');
     expect(
@@ -384,23 +388,22 @@ it('uses the last confirmed summary for stopped menus and keeps the filter durin
   try {
     await mount('/events/active-lunch-slots');
     expect(filterOptions()).toEqual(['all', 'ordered', '0', '1', '2', '3']);
-    expect(menuText()).toContain('2番');
-    expect(menuText()).toContain('注文停止');
-    expect(menuText()).not.toContain('4番');
-    expect(menuText()).not.toContain('5番');
-    expect(summaryText()).toContain('種類 2: 1 個');
-    expect(summaryText()).not.toContain('種類 4');
-    expect(summaryText()).not.toContain('種類 5');
+    expect(menuText()).toContain('#5');
+    expect(menuText()).toContain('受付停止');
+    expect(menuText()).not.toContain('#4');
+    expect(summaryText()).toContain('2番: 1 個');
+    expect(summaryText()).not.toContain('4番');
+    expect(summaryText()).not.toContain('5番');
 
     await pick(filter(), '2');
-    await click(/^架空 太郎の弁当を編集/);
+    await click(/^架空 太郎のお弁当を編集/);
     await pick(select('2番の個数'), '0');
     expect(writes).toBe(1);
     expect(host.textContent).toContain('集計を更新中');
     expect(filterOptions()).toEqual(['all', 'ordered', '0', '1', '2', '3']);
     expect(filter().value).toBe('2');
-    expect(menuText()).toContain('2番');
-    expect(summaryText()).toContain('種類 2: 1 個');
+    expect(menuText()).toContain('#5');
+    expect(summaryText()).toContain('2番: 1 個');
     await click('閉じる');
     expect(filter().value).toBe('2');
     expect(
@@ -412,11 +415,11 @@ it('uses the last confirmed summary for stopped menus and keeps the filter durin
       await settle();
     });
   }
-  expect(summaryText()).toContain('種類 4: 1 個');
-  expect(menuText()).toContain('4番');
-  expect(menuText()).not.toContain('2番');
-  expect(summaryText()).not.toContain('種類 2');
-  expect(summaryText()).not.toContain('種類 5');
+  expect(summaryText()).toContain('4番: 1 個');
+  expect(menuText()).toContain('#5');
+  expect(menuText()).not.toContain('#2');
+  expect(summaryText()).not.toContain('2番');
+  expect(summaryText()).not.toContain('5番');
   expect(filterOptions()).toEqual(['all', 'ordered', '0', '1', '3', '4']);
   expect(filter().value).toBe('all');
   expect(host.querySelectorAll('[data-answer-row]')).toHaveLength(2);
@@ -456,7 +459,7 @@ it.each([false, true])(
     await mount('/events/e');
     expect(host.textContent).toContain('乗合希望者');
     expect(host.textContent).toContain('回答期限');
-    await click(/^架空 太郎の弁当を編集/);
+    await click(/^架空 太郎のお弁当を編集/);
     await pick(select('1番の個数'), '2');
     expect(host.textContent).toContain('先に保存');
     await pick(select('出欠で絞り込み'), 'absent');
@@ -473,7 +476,7 @@ it.each([false, true])(
     expect(document.activeElement).toBe(host.querySelector('#answers-title'));
     await click('絞り込みをリセット');
     fail = false;
-    await click(/^架空 太郎の弁当を編集/);
+    await click(/^架空 太郎のお弁当を編集/);
     await pick(select('1番の個数'), '2');
     expect(host.textContent).toContain('保存済み');
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
@@ -541,14 +544,61 @@ it('keeps an edited answer in a filtered list while saving and updates the full 
   expect(document.activeElement).toBe(filter);
   expect(host.textContent).toContain('絞り込み結果はありません');
   await click('絞り込みをリセット');
-  await click(/^架空 太郎の弁当を編集/);
+  await click(/^架空 太郎のお弁当を編集/);
   await pick(select('2番の個数'), '1');
   expect(select('2番の個数').value).toBe('1');
   await pick(filter, 'unanswered');
   await click('閉じる');
   expect(host.textContent).toContain('絞り込み結果はありません');
   expect(document.activeElement).toBe(answers);
-  expect([...summarySection.querySelectorAll('dd')][0].textContent).toBe('1');
+  expect(summarySection.textContent).toContain('未回答 0人');
+});
+
+it('retries summary counts and the exception names and remarks together without resetting the answer editor', async () => {
+  let current: Participant = {
+    ...row,
+    attendance: 'late',
+    remarks: '先の備考',
+  };
+  let refresh = false;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        current = {
+          ...current,
+          attendance: 'early',
+          remarks: '他の担当者の備考',
+          version: 3,
+        };
+        refresh = true;
+        return ok({ ...row, eventId: 'e', attendance: 'present', version: 2 });
+      }
+      if (url.endsWith('/participants'))
+        return ok({
+          eventId: 'e',
+          eventDate: evt.eventDate,
+          title: evt.title,
+          participants: [current],
+        });
+      if (url.endsWith('/summary'))
+        return ok({
+          ...summary,
+          total: 1,
+          present: 0,
+          late: refresh ? 0 : 1,
+          early: refresh ? 1 : 0,
+        });
+      return ok(evt);
+    }),
+  );
+  await mount('/events/e');
+  const summarySection = host.querySelector('#summary')!;
+  expect(summarySection.textContent).toContain('先の備考');
+  await pick(select('出欠'), 'present');
+  expect(summarySection.textContent).toContain('他の担当者の備考');
+  expect(summarySection.textContent).not.toContain('先の備考');
+  expect(select('出欠').value).toBe('present');
 });
 
 it('uses memory when storage is blocked and keeps navigation hints and settings', async () => {
@@ -601,7 +651,7 @@ it('MVP-RECOVERY keeps a row blocked until both readbacks succeed and can close 
   });
   vi.stubGlobal('fetch', requests);
   await mount('/events/e');
-  await click(/^架空 太郎の弁当を編集/);
+  await click(/^架空 太郎のお弁当を編集/);
   await pick(select('1番の個数'), '2');
   expect(host.textContent).toContain('保存結果を確認できません');
   summaryFails = true;
@@ -666,9 +716,9 @@ it('restores focus to the recovered inline ride control instead of attendance', 
     [...ride.options]
       .filter((option) => !option.disabled)
       .map((option) => option.textContent),
-  ).toEqual(['行きのみ', '帰りのみ', '往復', '不要']);
+  ).toEqual(['行き', '帰り', '往復', '-']);
   expect(ride.querySelector('option[value="required"]')).toBeNull();
-  expect(ride.selectedOptions[0]?.textContent).toBe('区分を選択');
+  expect(ride.selectedOptions[0]?.textContent).toBe('未指定');
   expect(host.textContent).toContain('現在の回答：必要（区分未指定）');
   expect(
     select('乗合で絞り込み').querySelector('option[value="required"]'),
@@ -698,7 +748,7 @@ async function fillRemarks(textarea: HTMLTextAreaElement, value: string) {
   });
 }
 
-it('keeps an inline remarks draft in a filtered row and only sends an explicit save', async () => {
+it('flushes a remarks draft on blur before changing attendance in a filtered row', async () => {
   let current: Participant = {
     ...row,
     attendance: 'unanswered',
@@ -738,18 +788,16 @@ it('keeps an inline remarks draft in a filtered row and only sends an explicit s
   await fillRemarks(textarea!, '編集した備考\n二行目');
   expect(writes).toEqual([]);
   await act(async () => select('出欠').focus());
+  expect(writes[0]).toEqual({ remarks: '編集した備考\n二行目', version: 1 });
   await pick(select('出欠'), 'present');
   await act(async () => filter.focus());
-  expect(host.querySelector('textarea')?.value).toBe('編集した備考\n二行目');
-  expect(writes).toEqual([{ attendance: 'present', version: 1 }]);
-  await click('備考を保存');
-  expect(writes[1]).toEqual({ remarks: '編集した備考\n二行目', version: 2 });
+  expect(writes[1]).toEqual({ attendance: 'present', version: 2 });
   expect(host.querySelector('textarea')).toBeNull();
   expect(document.activeElement).toBe(filter);
 });
 
 it('keeps unsent remarks through readback after an unrelated answer conflict', async () => {
-  let current = { ...row, remarks: '元の備考' };
+  let current: Participant = { ...row, remarks: '元の備考' };
   const writes: unknown[] = [];
   vi.stubGlobal(
     'fetch',
@@ -804,12 +852,16 @@ it('keeps unsent remarks through readback after an unrelated answer conflict', a
   expect(select('出欠').value).toBe('absent');
   expect(host.querySelector('textarea')?.value).toBe('送信前の下書き');
   expect(writes).toEqual([{ carpool: 'not_required', version: 1 }]);
-  await click('備考を保存');
+  await act(async () => {
+    host.querySelector('textarea')?.focus();
+    filter.focus();
+    await settle();
+  });
   expect(writes[1]).toEqual({ remarks: '送信前の下書き', version: 2 });
 });
 
 it('uses read-back remarks after a conflict before allowing another save', async () => {
-  let current = { ...row, remarks: '元の備考' };
+  let current: Participant = { ...row, remarks: '元の備考' };
   let patches = 0;
   vi.stubGlobal(
     'fetch',
@@ -849,13 +901,89 @@ it('uses read-back remarks after a conflict before allowing another save', async
   const textarea = () => host.querySelector('textarea')!;
   await act(async () => textarea().focus());
   await fillRemarks(textarea(), '競合した入力');
-  await click('備考を保存');
+  await act(async () => {
+    select('出欠').focus();
+    await settle();
+  });
   expect(textarea().value).toBe('競合した入力');
   await click('最新値を再取得');
   await click('確認を閉じる');
   expect(textarea().value).toBe('他の担当者が保存した備考');
-  await click('備考を保存');
+  await act(async () => {
+    textarea().focus();
+    select('出欠').focus();
+    await settle();
+  });
   expect(patches).toBe(1);
+});
+
+it('retains a newer unsent remarks draft when an earlier automatic save conflicts', async () => {
+  let current: Participant = { ...row, remarks: '元の備考' };
+  const writes: AnswerPatch[] = [];
+  let releaseConflict!: (response: Response) => void;
+  const firstSave = new Promise<Response>((resolve) => {
+    releaseConflict = resolve;
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        const patch = JSON.parse(String(init.body)) as AnswerPatch;
+        writes.push(patch);
+        if (writes.length === 1) return firstSave;
+        current = { ...current, ...patch, version: current.version + 1 };
+        return ok({ ...current, eventId: 'e' });
+      }
+      if (url.endsWith('/participants'))
+        return ok({
+          eventId: 'e',
+          eventDate: evt.eventDate,
+          title: evt.title,
+          participants: [current],
+        });
+      if (url.endsWith('/summary')) return ok(summary);
+      return ok(evt);
+    }),
+  );
+  await mount('/events/e');
+  const input = () => host.querySelector('textarea')!;
+  const enter = async (value: string) => {
+    await act(async () => input().focus());
+    await fillRemarks(input(), value);
+    await act(async () => select('出欠').focus());
+  };
+  await enter('先に送った備考');
+  await enter('送信前の新しい備考');
+  expect(writes).toEqual([{ remarks: '先に送った備考', version: 1 }]);
+
+  await act(async () => {
+    current = { ...current, remarks: '他の担当者の備考', version: 2 };
+    releaseConflict(
+      new Response(
+        JSON.stringify({
+          success: false,
+          data: null,
+          error: {
+            code: 'VERSION_CONFLICT',
+            message: 'conflict',
+            details: null,
+          },
+        }),
+        { status: 409 },
+      ),
+    );
+    await settle();
+  });
+  await click('最新値を再取得');
+  await click('確認を閉じる');
+  expect(input().value).toBe('送信前の新しい備考');
+  expect(writes).toHaveLength(1);
+  await act(async () => {
+    input().focus();
+    select('出欠').focus();
+    await settle();
+  });
+  expect(writes[1]).toEqual({ remarks: '送信前の新しい備考', version: 2 });
 });
 
 it('keeps an unknown lunch menu neutral and still displays a saved order', async () => {
@@ -882,20 +1010,17 @@ it('keeps an unknown lunch menu neutral and still displays a saved order', async
   );
   try {
     await mount('/events/waiting-lunch');
-    const display = (memberId: string) =>
-      [
-        ...host.querySelectorAll(`[data-answer-row="${memberId}"] section`),
-      ].findLast((section) =>
-        section.textContent?.endsWith('選択肢の取得待ち'),
-      )!;
-    expect(display('m').textContent).toContain('1番 1個');
+    const answerStatus = (memberId: string, background: string) =>
+      host.querySelector(
+        `[data-answer-row="${memberId}"] [class~="${background}"]`,
+      )?.textContent;
+    expect(answerStatus('m', 'bg-answer-lunch!')).toBe('あり');
+    expect(answerStatus('other', 'bg-muted!')).toBe('-');
     expect(
-      display('m').querySelector('[class~="bg-schedule-success-surface!"]')
-        ?.textContent,
-    ).toContain('1番 1個');
-    expect(display('other').textContent).toContain('弁当—');
-    expect(display('other').textContent).not.toContain('不要');
-    expect(display('other').querySelector('[class~="bg-muted!"]')).toBeNull();
+      host.querySelector(
+        '[data-answer-row="other"] button[aria-haspopup="dialog"]',
+      ),
+    ).toBeNull();
   } finally {
     await act(async () => {
       finish(ok({ menus: [], refreshAllowed: false, editAllowed: true }));
@@ -954,14 +1079,18 @@ it('MVP-SUMMARY preserves successful save while summary loads, fails and manuall
       if (url.endsWith('/summary')) {
         summaryReads++;
         if (summaryReads === 2) return delayed;
-        return ok(summaryReads === 1 ? summary : { ...summary, present: 2 });
+        return ok(
+          summaryReads === 1
+            ? summary
+            : { ...summary, present: 2, unanswered: 0 },
+        );
       }
       return ok(evt);
     }),
   );
   await mount('/events/e');
   expect(host.textContent).not.toContain('最新の集計');
-  await click(/^架空 太郎の弁当を編集/);
+  await click(/^架空 太郎のお弁当を編集/);
   await pick(select('1番の個数'), '2');
   expect(host.textContent).toContain('保存済み');
   expect(host.textContent).toContain('集計を更新中…');
@@ -973,7 +1102,7 @@ it('MVP-SUMMARY preserves successful save while summary loads, fails and manuall
   expect(host.textContent).toContain('保存済み');
   expect(host.textContent).toContain('集計の最新値を取得できませんでした');
   await click('集計を再取得');
-  expect(host.querySelector('#summary')?.textContent).toMatch(/出席\s*2/);
+  expect(host.querySelector('#summary')?.textContent).toContain('未回答 0人');
   expect(host.textContent).not.toContain('最新の集計');
   expect(host.textContent).toContain('保存済み');
   expect(host.textContent).not.toContain('集計の最新値を取得できませんでした');
@@ -1015,7 +1144,7 @@ it.each(['not found', 'malformed success', 'skipped version'])(
       }),
     );
     await mount('/events/e');
-    await click(/^架空 太郎の弁当を編集/);
+    await click(/^架空 太郎のお弁当を編集/);
     await pick(select('1番の個数'), '2');
     expect(host.textContent).toContain('保存結果を確認できません');
     removed = mode === 'not found';

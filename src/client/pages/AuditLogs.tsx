@@ -55,8 +55,11 @@ const columns = [
   {
     key: 'action',
     header: '操作',
-    renderCell: (row: AuditEntry) =>
-      row.action === 'team_membership.promote' ? '管理権限の付与' : row.action,
+    renderCell: (row: AuditEntry) => {
+      if (row.action === 'team_membership.promote') return '管理権限の付与';
+      if (row.action === 'team_membership.remove') return 'チーム所属の解除';
+      return row.action;
+    },
   },
   {
     key: 'target',
