@@ -523,9 +523,14 @@ test('compresses a large photo and keeps the saved preview after a failed replac
     .locator('img');
   const endpoint = '**/display/photos/1*';
   let puts = 0;
+  let interruptedReadbacks = 0;
   let rejectWrite = false;
   let photosReadOnly = false;
   await page.route('**/display', async (route) => {
+    if (puts === 1 && interruptedReadbacks === 0) {
+      interruptedReadbacks++;
+      return route.abort();
+    }
     if (!photosReadOnly) return route.continue();
     const response = await route.fetch();
     const body = await response.json();
@@ -587,6 +592,8 @@ test('compresses a large photo and keeps the saved preview after a failed replac
   await expect(preview).toBeVisible();
   await expect.poll(thumbnailWidth).toBeGreaterThan(0);
   expect(puts).toBe(1);
+  expect(interruptedReadbacks).toBe(1);
+  await expect(photoArea.getByRole('alert')).toHaveCount(0);
   const savedSource = await preview.getAttribute('src');
 
   await selectPhoto('変更', {

@@ -223,9 +223,11 @@ function Editor({
     setDisplayBusy(true);
     if (slot) setPhotoFeedback({ slot });
     else setDisplayError(undefined);
+    let writeConfirmed = false;
     try {
       await write(current);
       if (!current()) return;
+      writeConfirmed = true;
       const latest = await api.eventDisplay(event.id);
       if (current()) {
         setDisplayReadback(latest);
@@ -250,7 +252,10 @@ function Editor({
         if (!(error instanceof PhotoPreparationError)) {
           try {
             const latest = await api.eventDisplay(event.id);
-            if (current()) setDisplayReadback(latest);
+            if (current()) {
+              setDisplayReadback(latest);
+              if (writeConfirmed) setPhotoFeedback(undefined);
+            }
           } catch {
             // Retain the last confirmed photo if the readback is unavailable.
           }
