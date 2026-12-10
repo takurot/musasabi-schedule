@@ -375,6 +375,7 @@ async function createSeries(
 
 export const deleteEvent = (clock: () => number) => async (c: Ctx) => {
   const actor = c.get('principal');
+  if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   const id = c.req.param('id');
   const db = c.env.DB;
   if (!id) return failure(c, 'INVALID_REQUEST');
@@ -422,7 +423,6 @@ export const deleteEvent = (clock: () => number) => async (c: Ctx) => {
   ]);
   if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
   if (!exists.results[0]?.found) return failure(c, 'NOT_FOUND');
-  if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   if (write.meta.changes !== 1) throw new Error('Event write not committed');
   return success(c, { id });
 };
@@ -430,6 +430,7 @@ export const deleteEvent = (clock: () => number) => async (c: Ctx) => {
 export async function eventEditData(c: Ctx) {
   const actor = c.get('principal'),
     id = c.req.param('id');
+  if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   const includeRecurrence = c.req.query('includeRecurrence') === '1';
   const recurrenceField = includeRecurrence
     ? `, (SELECT r.id FROM event_recurrences r WHERE r.team_id=e.team_id AND r.id=e.recurrence_id) AS recurrenceId,
@@ -450,7 +451,6 @@ export async function eventEditData(c: Ctx) {
       recurrenceDeadlines?: string;
     }>();
   if (!row) return failure(c, 'NOT_FOUND');
-  if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   const {
     id: _id,
     deletedAt: _deleted,
