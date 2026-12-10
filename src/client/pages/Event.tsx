@@ -24,7 +24,6 @@ import type {
 } from '../../shared/schemas';
 import { api, currentSessionGeneration, Rejected } from '../api/client';
 import { AnswerFilters } from '../components/AnswerFilters';
-import { AttendanceList } from '../components/AttendanceList';
 import {
   answerColumns,
   answerRowGrid,
@@ -46,7 +45,7 @@ import {
 import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
-import { eventResponseState, formatLineShare } from '../lib/line-share';
+import { eventResponseState } from '../lib/event-response';
 import { eventKindLabels } from './Dashboard';
 import {
   PhotoPreparationError,
@@ -165,7 +164,6 @@ function Editor({
   const focusAfterOrderClose = useRef(false);
   const latestSummaryRequest = useRef<SummaryRequest>(null);
   const [filters, setFilters] = useState(initialFilters);
-  const [showAttendance, setShowAttendance] = useState(false);
   const online = useOnline();
   const menuResource = useResource(
     event.lunchEnabled ? event.id : '',
@@ -535,18 +533,6 @@ function Editor({
     window.addEventListener('beforeunload', blockUnload);
     return () => window.removeEventListener('beforeunload', blockUnload);
   }, [hasDirtyRemarks, menuDirty, displayBusy, needsAnswerReadback]);
-  const shareText =
-    online &&
-    freshness === 'latest' &&
-    (!event.lunchEnabled || !!eventMenus) &&
-    !awaitingReadback &&
-    !hasUnconfirmedChange
-      ? () =>
-          formatLineShare(event, summary, {
-            menus: eventMenus ?? [],
-            now: Date.now(),
-          })
-      : undefined;
   // Moving a focused select in the DOM can drop keyboard focus. Apply its
   // new position in attendance order when focus leaves the row.
   const visibleSource =
@@ -712,23 +698,7 @@ function Editor({
             lunch={event.lunchEnabled}
             menus={visibleMenus}
             onChange={setFilters}
-            onOpenAttendance={() => setShowAttendance(true)}
           />
-          {showAttendance && (
-            <AttendanceList
-              rows={confirmed}
-              carpoolEnabled={event.carpoolEnabled}
-              isUnconfirmed={(memberId) => {
-                const state = queues.get(memberId)?.state;
-                return (
-                  state === 'saving' ||
-                  state === 'conflict' ||
-                  state === 'uncertain'
-                );
-              }}
-              onClose={() => setShowAttendance(false)}
-            />
-          )}
           {visible.length === 0 && (
             <Text>
               {confirmed.length
@@ -757,16 +727,33 @@ function Editor({
           ))}
           {visible.length > 0 && (
             <header
-              className={`${answerRowGrid} ${answerColumns(event)} text-xs font-semibold text-secondary`}
+              className={`${answerRowGrid} ${answerColumns(event)} border border-transparent text-xs font-semibold text-secondary`}
             >
-              <Text as="span">選手</Text>
-              <Text as="span">出欠</Text>
-              {event.carpoolEnabled && <Text as="span">乗合</Text>}
-              {event.lunchEnabled && <Text as="span">お弁当</Text>}
-              <Text as="span">備考</Text>
+              <Text as="span" type="inherit">
+                選手
+              </Text>
+              <Text as="span" type="inherit">
+                出欠
+              </Text>
+              {event.carpoolEnabled && (
+                <Text as="span" type="inherit">
+                  乗合
+                </Text>
+              )}
+              {event.lunchEnabled && (
+                <Text as="span" type="inherit">
+                  お弁当
+                </Text>
+              )}
+              <Text as="span" type="inherit">
+                備考
+              </Text>
             </header>
           )}
-          <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
+          <ul
+            role="list"
+            className="divide-y divide-border rounded-lg border border-border bg-surface"
+          >
             {visible.map(({ memberId }) => {
               const queue = queues.get(memberId)!;
               return (
@@ -938,8 +925,6 @@ function Editor({
         visibleLunchNumbers={visibleLunchNumbers}
         rows={summaryRows}
         stale={freshness === 'failed'}
-        shareText={shareText}
-        canExport={canExport && online}
       />
       {freshness === 'loading' && <p role="status">集計を更新中…</p>}
       {freshness === 'latest' && awaitingReadback && (

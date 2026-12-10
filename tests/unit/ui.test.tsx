@@ -1376,7 +1376,7 @@ it('F4 a late old month response cannot replace the selected month', async () =>
   expect(host.textContent).not.toContain('古い応答');
 });
 
-it('opens attendance for all participants in server order and shows the last confirmed value while saving', async () => {
+it('resets the answer list to all participants in display order while an answer is saving', async () => {
   const attendees = [
     {
       ...row,
@@ -1413,28 +1413,15 @@ it('opens attendance for all participants in server order and shows the last con
     await pick(select('出欠'), 'present');
     expect(host.textContent).toContain('保存中');
     const requestCount = fetcher.mock.calls.length;
-    await click('出欠リスト');
-    const dialog = host.querySelector('dialog[open]');
-    expect(dialog?.textContent).toContain('対象者全員');
+    await click('絞り込みをリセット');
+    expect(filter.value).toBe('all');
     expect(
-      [...dialog!.querySelectorAll('th')].map((cell) => cell.textContent),
-    ).toEqual(['選手名', '出欠', '乗合', '備考']);
-    expect(
-      [...dialog!.querySelectorAll('tbody tr')].map((entry) =>
-        [...entry.querySelectorAll('td')].map((cell) => cell.textContent),
+      [...host.querySelectorAll('[data-answer-row]')].map((entry) =>
+        entry.getAttribute('data-answer-row'),
       ),
-    ).toEqual([
-      ['架空 太郎', '', '—', ''],
-      ['架空 花子', '欠席', '—', ''],
-      ['架空 二郎', '出席', '必要（区分未指定）', ''],
-    ]);
-    expect(
-      dialog?.querySelector('[aria-label="未回答（確定済み）"]'),
-    ).toBeTruthy();
-    expect(dialog?.querySelectorAll('input,textarea,select')).toHaveLength(0);
-    await click('閉じる');
-    expect(host.querySelector('dialog[open]')).toBeNull();
-    expect(filter.value).toBe('unanswered');
+    ).toEqual(['m', 'z', 'a']);
+    expect(select('架空 太郎の出欠').value).toBe('present');
+    expect(host.textContent).toContain('保存中');
     expect(fetcher).toHaveBeenCalledTimes(requestCount);
   } finally {
     await act(async () => {
