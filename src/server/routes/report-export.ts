@@ -56,7 +56,7 @@ async function eventRows(
         report.carpoolEnabled && isAttending(row.attendance)
           ? carpoolLabels[row.carpool]
           : '—',
-        orders.length > 1
+        orders.length > 1 || (orders[0]?.quantity ?? 0) > 1
           ? orders
               .map(
                 ({ menuNumber, quantity }) => `${menuNumber}番 ${quantity}個`,
