@@ -162,7 +162,7 @@ function createApp({
   events.put('/:id/display/photos/:slot', writeEventPhoto(now, 'put'));
   events.delete('/:id/display/photos/:slot', writeEventPhoto(now, 'delete'));
   app.get('/api/account/teams', protect, readAccountTeams);
-  app.post('/api/account/teams', protect, createAccountTeam(now));
+  app.post('/api/account/teams', protect, createAccountTeam(now, ip));
   app.post('/api/account/teams/join', protect, joinAccountTeam(now));
   app.post('/api/account/teams/switch', protect, switchAccountTeam(now));
   app.post('/api/admin/team-invites', protect, createTeamInvite(now));

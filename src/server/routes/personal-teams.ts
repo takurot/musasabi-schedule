@@ -17,6 +17,7 @@ import {
   type Role,
 } from '../security/session';
 import { recordFailure } from '../security/failure-limit';
+import { reserveTeamCreation } from '../security/team-creation-limit';
 import {
   clearLoginFailures,
   loginHandler,
@@ -56,6 +57,9 @@ const teamInput = z.strictObject({ teamName });
 const inviteInput = z.strictObject({ inviteCode });
 const switchInput = z.strictObject({ teamId });
 const emptyInput = z.strictObject({});
+const accountBelowTeamLimit = `NOT EXISTS (
+  SELECT 1 FROM account_team_memberships WHERE account_id=? LIMIT 1 OFFSET 9
+)`;
 export type TeamSession = { teamId: string; role: Role; personal?: true };
 const json = (c: Ctx) => c.req.json().catch(() => null);
 
@@ -181,6 +185,15 @@ export const signupPersonal =
     const input = parsed.data,
       db = c.env.DB;
     const now = clock();
+    if ('teamName' in input) {
+      const retryAt = await reserveTeamCreation(
+        db,
+        ip(c.req.raw),
+        'signup',
+        now,
+      );
+      if (retryAt !== null) return rateLimited(c, (retryAt - now) / 1000);
+    }
     const target =
       'teamName' in input
         ? {
@@ -337,30 +350,52 @@ export async function readAccountTeams(c: Ctx) {
   return success(c, { teams: (await query.all()).results });
 }
 
-export const createAccountTeam = (clock: () => number) => async (c: Ctx) => {
-  const actor = c.get('principal'),
-    db = c.env.DB;
-  if (!actor.accountId) return failure(c, 'FORBIDDEN');
-  const parsed = teamInput.safeParse(await json(c));
-  if (!parsed.success) return failure(c, 'INVALID_REQUEST');
-  const team = crypto.randomUUID(),
-    session = await newSession(),
-    now = clock();
-  const writes = await db.batch([
-    ...provisionTeam(
+export const createAccountTeam =
+  (clock: () => number, ip: (request: Request) => string | null) =>
+  async (c: Ctx) => {
+    const actor = c.get('principal'),
+      db = c.env.DB;
+    if (!actor.accountId) return failure(c, 'FORBIDDEN');
+    const parsed = teamInput.safeParse(await json(c));
+    if (!parsed.success) return failure(c, 'INVALID_REQUEST');
+    const now = clock();
+    const retryAt = await reserveTeamCreation(
       db,
-      actor.accountId,
-      team,
-      parsed.data.teamName,
-      currentSession,
-      sessionBindings(actor, now),
-    ),
-    activate(db, actor.accountId, team, session.idHash, now),
-    deletePriorSession(db, actor.idHash, session.idHash),
-  ]);
-  if (writes[0].meta.changes !== 1) return failure(c, 'UNAUTHORIZED');
-  return finishActivation(c, session.token, { teamId: team, role: 'admin' });
-};
+      ip(c.req.raw),
+      'account',
+      now,
+    );
+    if (retryAt !== null) return rateLimited(c, (retryAt - now) / 1000);
+
+    const team = crypto.randomUUID(),
+      session = await newSession();
+    const identity = [...sessionBindings(actor, now), actor.accountId];
+    const [decision, created] = await db.batch<{
+      active: number;
+      underLimit: number;
+    }>([
+      db
+        .prepare(
+          `SELECT ${currentSession} AS active, ${accountBelowTeamLimit} AS underLimit`,
+        )
+        .bind(...identity),
+      ...provisionTeam(
+        db,
+        actor.accountId,
+        team,
+        parsed.data.teamName,
+        `${currentSession} AND ${accountBelowTeamLimit}`,
+        identity,
+      ),
+      activate(db, actor.accountId, team, session.idHash, now),
+      deletePriorSession(db, actor.idHash, session.idHash),
+    ]);
+    if (!decision.results[0]?.active) return failure(c, 'UNAUTHORIZED');
+    if (!decision.results[0].underLimit) return failure(c, 'FORBIDDEN');
+    if (created.meta.changes !== 1)
+      throw new Error('Team creation did not commit');
+    return finishActivation(c, session.token, { teamId: team, role: 'admin' });
+  };
 
 export const joinAccountTeam = (clock: () => number) => async (c: Ctx) => {
   const actor = c.get('principal'),
