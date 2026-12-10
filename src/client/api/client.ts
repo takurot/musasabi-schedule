@@ -39,6 +39,7 @@ export class Rejected extends Error {
   }
 }
 let sessionGeneration = 0;
+export const currentSessionGeneration = () => sessionGeneration;
 export const advanceSessionGeneration = () => {
   ++sessionGeneration;
 };

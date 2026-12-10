@@ -1,4 +1,10 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import {
@@ -9,13 +15,14 @@ import {
 } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { validScheduleDate } from '../../shared/jst';
+import type { EventPhotoSlot } from '../../shared/event-display';
 import type { LunchMenu } from '../../shared/lunch-menu';
 import type {
   EventDetail,
   Participant,
   Summary as SummaryData,
 } from '../../shared/schemas';
-import { api, Rejected } from '../api/client';
+import { api, currentSessionGeneration, Rejected } from '../api/client';
 import { AnswerFilters } from '../components/AnswerFilters';
 import { AttendanceList } from '../components/AttendanceList';
 import {
@@ -41,6 +48,10 @@ import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
 import { eventResponseState, formatLineShare } from '../lib/line-share';
 import { eventKindLabels } from './Dashboard';
+import {
+  PhotoPreparationError,
+  prepareEventPhoto,
+} from '../lib/event-photo-file';
 
 const notFound = (error: unknown) =>
   error instanceof Rejected && error.code === 'NOT_FOUND';
@@ -188,27 +199,75 @@ function Editor({
   const displayPending = useRef(false);
   const [displayBusy, setDisplayBusy] = useState(false);
   const [displayError, setDisplayError] = useState<string>();
-  async function updateDisplay(write: () => Promise<unknown>) {
+  const [photoFeedback, setPhotoFeedback] = useState<{
+    slot: EventPhotoSlot;
+    error?: string;
+  }>();
+  const displayLifetime = useRef(0);
+  useLayoutEffect(() => {
+    return () => {
+      displayLifetime.current++;
+    };
+  }, []);
+  async function updateDisplay(
+    write: (current: () => boolean) => Promise<unknown>,
+    slot?: EventPhotoSlot,
+  ) {
     if (displayPending.current || !online) return;
+    const lifetime = displayLifetime.current;
+    const session = currentSessionGeneration();
+    const current = () =>
+      lifetime === displayLifetime.current &&
+      session === currentSessionGeneration();
     displayPending.current = true;
     setDisplayBusy(true);
-    setDisplayError(undefined);
+    if (slot) setPhotoFeedback({ slot });
+    else setDisplayError(undefined);
+    let writeConfirmed = false;
     try {
-      await write();
-      setDisplayReadback(await api.eventDisplay(event.id));
+      await write(current);
+      if (!current()) return;
+      writeConfirmed = true;
+      const latest = await api.eventDisplay(event.id);
+      if (current()) {
+        setDisplayReadback(latest);
+        if (slot) setPhotoFeedback(undefined);
+      }
     } catch (error) {
-      setDisplayError(
-        error instanceof Rejected && error.code === 'VERSION_CONFLICT'
-          ? 'ほかの変更がありました。最新の内容を確認してから変更してください。'
-          : error instanceof Rejected
-            ? error.message
-            : '保存結果を確認できませんでした。最新の内容を確認してください。',
-      );
-      setDisplayReadback(undefined);
-      displayResource.retry();
+      if (!current()) return;
+      let message =
+        '保存結果を確認できませんでした。最新の内容を確認してください。';
+      if (error instanceof PhotoPreparationError) message = error.message;
+      if (error instanceof Rejected) {
+        message = error.message;
+        if (error.code === 'VERSION_CONFLICT')
+          message =
+            'ほかの変更がありました。最新の内容を確認してから変更してください。';
+        else if (slot && error.code === 'VALIDATION_ERROR')
+          message =
+            '画像を保存できませんでした。別のJPEGまたはPNGを選んでください。';
+      }
+      if (slot) {
+        setPhotoFeedback({ slot, error: message });
+        if (!(error instanceof PhotoPreparationError)) {
+          try {
+            const latest = await api.eventDisplay(event.id);
+            if (current()) {
+              setDisplayReadback(latest);
+              if (writeConfirmed) setPhotoFeedback(undefined);
+            }
+          } catch {
+            // Retain the last confirmed photo if the readback is unavailable.
+          }
+        }
+      } else {
+        setDisplayError(message);
+        setDisplayReadback(undefined);
+        displayResource.retry();
+      }
     } finally {
-      setDisplayBusy(false);
       displayPending.current = false;
+      if (lifetime === displayLifetime.current) setDisplayBusy(false);
     }
   }
   const params = new URLSearchParams(window.location.search);
@@ -772,6 +831,7 @@ function Editor({
               (display.editablePhotos ? (
                 <EventPhotoEditor
                   photos={display.photos}
+                  feedback={photoFeedback}
                   disabled={
                     menuLocked ||
                     !online ||
@@ -780,18 +840,23 @@ function Editor({
                     displayResource.failed
                   }
                   onChange={(photo, file) =>
-                    void updateDisplay(() =>
-                      api.writeEventPhoto(
+                    void updateDisplay(async (current) => {
+                      const prepared = file && (await prepareEventPhoto(file));
+                      if (!current()) return;
+                      await api.writeEventPhoto(
                         event.id,
                         photo.slot,
                         photo.revision,
-                        file,
-                      ),
-                    )
+                        prepared,
+                      );
+                    }, photo.slot)
                   }
                 />
               ) : (
-                <EventPhotoPreviews photos={display.photos} />
+                <EventPhotoPreviews
+                  photos={display.photos}
+                  feedback={photoFeedback}
+                />
               ))}
             {canExport && menuData ? (
               <EventLunchSettings
