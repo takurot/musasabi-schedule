@@ -374,69 +374,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
         summary.getByText('2番: 1 個', { exact: true }),
       ).toBeVisible();
 
-      await test.step('REP-006: 確定集計をコピー、拒否時は手動選択', async () => {
-        // Capture only this synthetic clipboard boundary; the OS clipboard stays intact.
-        await page.evaluate(() => {
-          Object.defineProperty(navigator, 'clipboard', {
-            configurable: true,
-            value: {
-              writeText: async (text: string) => {
-                document.body.dataset.lineCopy = text;
-              },
-            },
-          });
-        });
-        await page.getByRole('button', { name: '出力', exact: true }).click();
-        const copy = summary.getByRole('button', {
-          name: 'LINE共有用テキストをコピー',
-        });
-        await expect(copy).toBeEnabled();
-        await assertRenderedContrast(copy, 'LINE copy action');
-        await copy.focus();
-        await expect(copy).toBeFocused();
-        await copy.press('Enter');
-        await expect(
-          summary.getByText('コピーしました', { exact: true }),
-        ).toBeVisible();
-        const copied = await page
-          .locator('body')
-          .getAttribute('data-line-copy');
-        expect(copied).toContain(`）${title}】`);
-        expect(copied).toContain(
-          '出席：1名\n遅刻：0名\n早退：0名\n欠席：0名\n未回答：0名',
-        );
-        expect(copied).toContain(
-          '往復：1名\n必要（区分未指定）：0名\n不要：0名',
-        );
-        expect(copied).toContain('2番：1個\n合計：1個');
-        expect(copied).not.toContain(player);
-
-        await page.evaluate(() => {
-          Object.defineProperty(navigator, 'clipboard', {
-            configurable: true,
-            value: {
-              writeText: async () => {
-                throw new DOMException('Synthetic refusal', 'NotAllowedError');
-              },
-            },
-          });
-        });
-        await copy.click();
-        await expect(
-          summary.getByText('コピーしました', { exact: true }),
-        ).toHaveCount(0);
-        const fallback = summary.getByRole('textbox', {
-          name: 'LINE共有用テキスト',
-        });
-        await expect(fallback).toHaveValue(copied!);
-        await expect(fallback).toHaveAttribute('readonly', '');
-        await fallback.focus();
-        await expect(fallback).toBeFocused();
-        await fallback.press('ControlOrMeta+a');
-        await expect(fallback).toHaveJSProperty('selectionEnd', copied!.length);
-      });
-
-      await page.keyboard.press('Escape');
       await test.step('TC-019: 管理者が期限を変更し、一般は閲覧・管理者は訂正できる', async () => {
         const expired = new Date(now - day);
         expired.setUTCHours(3, 4, 0, 0);
@@ -477,9 +414,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
           name: /の乗合$/,
         });
         await expect(correction).toBeEnabled();
-        const share = summary.getByRole('button', {
-          name: 'LINE共有用テキストをコピー',
-        });
         let releaseSummary!: () => void;
         const summaryGate = new Promise<void>((resolve) => {
           releaseSummary = resolve;
@@ -497,13 +431,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
           await expect(
             page.getByText('集計を更新中…', { exact: true }),
           ).toBeVisible();
-          await page.getByRole('button', { name: '出力', exact: true }).click();
-          await expect(share).toBeDisabled();
+          await expect(
+            summary.getByText('行き 0 ／ 帰り 0 ／ 往復 1', { exact: true }),
+          ).toBeVisible();
         } finally {
           releaseSummary();
         }
-        await expect(share).toBeEnabled();
-        await page.keyboard.press('Escape');
         await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
         await expect(
           summary.getByText('行き 0 ／ 帰り 0 ／ 往復 0', { exact: true }),
@@ -865,34 +798,47 @@ test('#65 keeps ride answers with no driver or allocation controls', async ({
   ).toBeVisible();
 });
 
-test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administrators', async ({
+test('TC-022/TC-015-CSV keeps the event export API and monthly downloads for administrators', async ({
   page,
 }) => {
   await page.clock.setFixedTime(new Date(e2eNow));
   await login(page);
   const eventUrl = '/events/demo-event-01?view=summary';
-  for (const [url, label, filename, heading] of [
+  const dailyCsv = '/api/events/demo-event-01/export?type=attendance';
+  const exportIntent = { 'X-Musasabi-Export': '1' };
+  await page.goto(eventUrl);
+  await expect(page.locator('#summary')).toBeFocused();
+  await expect(page.getByRole('heading', { name: '回答一覧' })).toBeAttached();
+  await expect(
+    page.getByRole('button', { name: '出力', exact: true }),
+  ).toHaveCount(0);
+  const dailyExport = await page.request.get(dailyCsv, {
+    headers: exportIntent,
+  });
+  expect(dailyExport.status()).toBe(200);
+  expect(dailyExport.headers()['content-disposition']).toContain(
+    'event-2026-12-06-attendance.csv',
+  );
+  const dailyBytes = await dailyExport.body();
+  expect([...dailyBytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  expect(dailyBytes.subarray(3).toString('utf8')).toMatch(
+    /^選手名,学年,出欠,乗合,弁当\r\n/,
+  );
+  expect(dailyBytes.toString('utf8')).toContain('架空 選手01');
+
+  await page.goto('/reports');
+  for (const [label, filename, heading] of [
     [
-      eventUrl,
-      '日付別出欠CSV',
-      'event-2026-12-06-attendance.csv',
-      '選手名,学年,出欠,乗合,弁当',
+      '月間出欠CSV',
+      'monthly-2026-12-attendance.csv',
+      '開催日,予定名,選手名,学年,出欠',
     ],
     [
-      '/reports',
       '月間集計CSV',
       'monthly-2026-12-summary.csv',
       '選手名,学年,対象予定数,出席,欠席,未回答,出席率,遅刻,早退',
     ],
   ]) {
-    await page.goto(url);
-    if (url === eventUrl) {
-      await expect(page.locator('#summary')).toBeFocused();
-      await expect(
-        page.getByRole('heading', { name: '回答一覧' }),
-      ).toBeAttached();
-      await page.getByRole('button', { name: '出力', exact: true }).click();
-    }
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: label, exact: true }).click(),
@@ -920,14 +866,16 @@ test('TC-022/TC-015-CSV downloads real daily and monthly CSV files for administr
   await page.goto(eventUrl);
   await expect(page.getByRole('heading', { name: '日付別集計' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '回答一覧' })).toBeAttached();
-  await page.getByRole('button', { name: '出力', exact: true }).click();
   await expect(
-    page.getByRole('button', { name: '日付別出欠CSV', exact: true }),
+    page.getByRole('button', { name: '出力', exact: true }),
   ).toHaveCount(0);
+  expect(
+    (await page.request.get(dailyCsv, { headers: exportIntent })).status(),
+  ).toBe(403);
   await page.goto('/reports');
   await expect(page.getByRole('table')).toBeVisible();
   await expect(
-    page.getByRole('button', { name: '月間集計CSV', exact: true }),
+    page.getByRole('button', { name: /月間(?:出欠|集計)CSV/ }),
   ).toHaveCount(0);
 });
 

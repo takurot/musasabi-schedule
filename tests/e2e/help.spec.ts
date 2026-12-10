@@ -67,9 +67,27 @@ test('opens Help from the shared header and reads all seven chapters', async ({
     await image.scrollIntoViewIfNeeded();
     await expect(image).toHaveAttribute('alt', /\S/);
     await expect
-      .poll(() => image.evaluate((item: HTMLImageElement) => item.naturalWidth))
-      .toBeGreaterThan(0);
+      .poll(() =>
+        image.evaluate((item: HTMLImageElement) => ({
+          loaded: item.naturalWidth > 0,
+          matchesDimensions:
+            item.naturalWidth === Number(item.getAttribute('width')) &&
+            item.naturalHeight === Number(item.getAttribute('height')),
+        })),
+      )
+      .toEqual({ loaded: true, matchesDimensions: true });
   }
+
+  const attendanceGuide = page.getByRole('article', {
+    name: '回答一覧で出欠を確認する',
+  });
+  await expect(
+    attendanceGuide.getByText(/^絞り込みを使っているときは/),
+  ).toBeVisible();
+  await expect(attendanceGuide.getByText(/保存済み/)).toBeVisible();
+  await expect(attendanceGuide.getByRole('img')).toHaveAccessibleName(
+    /予定詳細の回答一覧/,
+  );
 
   await expect(
     page.getByText('管理者のみ', { exact: true }).first(),
