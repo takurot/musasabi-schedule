@@ -48,6 +48,7 @@ export const manageMembers =
       db = c.env.DB,
       team = actor.teamId,
       id = c.req.param('id');
+    if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
     const original =
       mode === 'edit'
         ? await db
@@ -56,7 +57,6 @@ export const manageMembers =
             .first<MemberInput & { id: string }>()
         : null;
     if (mode === 'edit' && !original) return failure(c, 'NOT_FOUND');
-    if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
     const body: unknown = await c.req.json().catch(() => null);
     let values: MemberInput[];
     if (mode === 'import') {

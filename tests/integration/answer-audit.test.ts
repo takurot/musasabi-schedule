@@ -191,6 +191,47 @@ function atCommit(effect: () => Promise<void>) {
   });
 }
 
+it.each([false, true])(
+  'returns the latest answer when the requested version appears during the write (previously excluded: %s)',
+  async (excluded) => {
+    const member = `${base}/participants/demo-member-02`;
+    const row = () =>
+      env.DB.prepare(
+        "SELECT attendance, version FROM event_participants WHERE event_id='demo-event-01' AND member_id='demo-member-02'",
+      ).first();
+    const count = () =>
+      env.DB.prepare('SELECT count(*) AS n FROM audit_logs').first('n');
+    await env.DB.prepare(
+      "UPDATE event_participants SET excluded_at=? WHERE event_id='demo-event-01' AND member_id='demo-member-02'",
+    )
+      .bind(excluded ? '2026-12-01T12:00:00.000Z' : null)
+      .run();
+    const before = await count();
+    const db = atCommit(async () => {
+      await env.DB.prepare(
+        "UPDATE event_participants SET excluded_at=NULL, attendance='present', version=version+1 WHERE event_id='demo-event-01' AND member_id='demo-member-02'",
+      ).run();
+    });
+    const version = Number((await row())?.version) + 1;
+    const response = await api(
+      member,
+      'admin',
+      { version, attendance: 'absent' },
+      undefined,
+      db,
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: 'VERSION_CONFLICT',
+        details: { attendance: 'present', version },
+      },
+    });
+    expect(await row()).toEqual({ attendance: 'present', version });
+    expect(await count()).toBe(before);
+  },
+);
+
 it('rejects a write if the session is revoked at commit without restoring it', async () => {
   const hash = await digest(roleToken.general);
   const db = atCommit(async () => {
