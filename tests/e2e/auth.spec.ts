@@ -521,9 +521,14 @@ for (const role of ['admin', 'general'] as const) {
     await page.keyboard.press('Escape');
     await expect(theme).toBeFocused();
     await theme.press('Enter');
-    await page
-      .getByRole('menuitem', { name: 'ライト', exact: true })
-      .press('Enter');
+    await expect(
+      page.getByRole('menuitem', { name: '端末に合わせる', exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(
+      page.getByRole('menuitem', { name: 'ライト', exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(theme).toHaveAccessibleName('表示テーマ（ライト）');
     await expect(nav).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await expect(calendarDay).toBeVisible();
