@@ -503,3 +503,117 @@ test('persists duty and both shared photos with the compact answer layout', asyn
     info.project.name === 'mobile' ? 320 : 1280,
   );
 });
+
+test('compresses a large photo and keeps the saved preview after a failed replacement', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.goto('/login');
+  await page.getByLabel('ログイン名').fill('e2e-admin');
+  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
+  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await page.goto('/admin/events/new?date=2026-12-10&kind=practice');
+  await page.getByLabel('予定名').fill('架空の大きなお弁当写真');
+  await page.getByRole('button', { name: '予定を保存' }).click();
+
+  const photoArea = page.getByRole('region', { name: 'お弁当の写真' });
+  const unlock = page.getByRole('button', { name: 'お弁当の編集ロックを解除' });
+  const preview = photoArea
+    .getByRole('button', { name: '写真1を拡大' })
+    .locator('img');
+  const endpoint = '**/display/photos/1*';
+  let puts = 0;
+  let rejectWrite = false;
+  let photosReadOnly = false;
+  await page.route('**/display', async (route) => {
+    if (!photosReadOnly) return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...body, data: { ...body.data, editablePhotos: false } },
+    });
+  });
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    puts++;
+    if (rejectWrite) {
+      photosReadOnly = true;
+      return route.abort();
+    }
+    expect(route.request().postDataBuffer()?.length).toBeLessThanOrEqual(
+      1024 * 1024,
+    );
+    await route.continue();
+  });
+  const thumbnailWidth = () =>
+    preview.evaluate((node: HTMLImageElement) => node.naturalWidth);
+
+  const raster = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 800;
+    const context = canvas.getContext('2d')!;
+    const pixels = context.createImageData(800, 800);
+    let state = 2384133;
+    for (let index = 0; index < pixels.data.length; index++) {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      pixels.data[index] = index % 4 === 3 ? 255 : state & 255;
+    }
+    context.putImageData(pixels, 0, 0);
+    return {
+      png: canvas.toDataURL('image/png').split(',')[1],
+      jpeg: canvas.toDataURL('image/jpeg', 0.8).split(',')[1],
+    };
+  });
+  const largePhoto = Buffer.from(raster.png, 'base64');
+  expect(largePhoto.length).toBeGreaterThan(1024 * 1024);
+
+  await unlock.click();
+  const selectPhoto = async (
+    action: '選ぶ' | '変更',
+    file: { name: string; mimeType: string; buffer: Buffer },
+  ) => {
+    const chooser = page.waitForEvent('filechooser');
+    await photoArea.getByRole('button', { name: `写真1を${action}` }).click();
+    await (await chooser).setFiles(file);
+  };
+  await selectPhoto('選ぶ', {
+    name: '架空の大容量写真.png',
+    mimeType: '',
+    buffer: largePhoto,
+  });
+  await expect(preview).toBeVisible();
+  await expect.poll(thumbnailWidth).toBeGreaterThan(0);
+  expect(puts).toBe(1);
+  const savedSource = await preview.getAttribute('src');
+
+  await selectPhoto('変更', {
+    name: '未対応の架空ファイル.heic',
+    mimeType: 'image/heic',
+    buffer: Buffer.from('unsupported image'),
+  });
+  await expect(photoArea.getByRole('alert')).toContainText('JPEGまたはPNG');
+  await expect(preview).toHaveAttribute('src', savedSource!);
+  expect(puts).toBe(1);
+
+  rejectWrite = true;
+  await selectPhoto('変更', {
+    name: '送信に失敗する架空写真.jpg',
+    mimeType: 'image/jpeg',
+    buffer: Buffer.from(raster.jpeg, 'base64'),
+  });
+  await expect(
+    photoArea.getByRole('button', { name: '写真1を変更' }),
+  ).toHaveCount(0);
+  await expect(photoArea.getByRole('alert')).toContainText(
+    '保存結果を確認できませんでした',
+  );
+  await expect(preview).toHaveAttribute('src', savedSource!);
+  expect(puts).toBe(2);
+
+  await page.reload();
+  await expect(preview).toHaveAttribute('src', savedSource!);
+  await expect.poll(thumbnailWidth).toBeGreaterThan(0);
+});

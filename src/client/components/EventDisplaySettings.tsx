@@ -5,6 +5,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 
 type Photo = { slot: 1 | 2; url: string | null; revision: string | null };
+type PhotoFeedback = { slot: Photo['slot']; error?: string };
 
 function LockIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -161,14 +162,33 @@ function PhotoPreview({ photo }: { photo: Photo }) {
   );
 }
 
-export function EventPhotoPreviews({ photos }: { photos: readonly Photo[] }) {
-  const registered = photos.filter((photo) => photo.url);
-  if (!registered.length) return null;
+export function EventPhotoPreviews({
+  photos,
+  feedback,
+}: {
+  photos: readonly Photo[];
+  feedback?: PhotoFeedback;
+}) {
+  const visible = photos.filter(
+    (photo) => photo.url || (feedback?.slot === photo.slot && feedback.error),
+  );
+  if (!visible.length) return null;
   return (
     <section aria-label="お弁当の写真" className="grid grid-cols-2 gap-2">
-      {registered.map((photo) => (
-        <PhotoPreview key={photo.slot} photo={photo} />
-      ))}
+      {visible.map((photo) => {
+        const error =
+          feedback?.slot === photo.slot ? feedback.error : undefined;
+        return error ? (
+          <section key={photo.slot}>
+            <p role="alert" className="text-schedule-danger wrap-anywhere">
+              写真{photo.slot} {error}
+            </p>
+            <PhotoPreview photo={photo} />
+          </section>
+        ) : (
+          <PhotoPreview key={photo.slot} photo={photo} />
+        );
+      })}
     </section>
   );
 }
@@ -176,13 +196,16 @@ export function EventPhotoPreviews({ photos }: { photos: readonly Photo[] }) {
 function PhotoEditorSlot({
   photo,
   disabled,
+  feedback,
   onChange,
 }: {
   photo: Photo;
   disabled: boolean;
+  feedback?: { error?: string };
   onChange: (photo: Photo, file: File | null) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const feedbackId = useId();
   return (
     <section>
       <VStack gap={1}>
@@ -202,6 +225,7 @@ function PhotoEditorSlot({
           <Button
             label={`写真${photo.slot}を${photo.url ? '変更' : '選ぶ'}`}
             isDisabled={disabled}
+            aria-describedby={feedback ? feedbackId : undefined}
             className="min-h-tap"
             onClick={() => input.current?.click()}
           />
@@ -216,6 +240,17 @@ function PhotoEditorSlot({
             />
           )}
         </HStack>
+        {feedback && (
+          <p
+            id={feedbackId}
+            role={feedback.error ? 'alert' : 'status'}
+            className={
+              feedback.error ? 'text-schedule-danger wrap-anywhere' : undefined
+            }
+          >
+            {feedback.error ?? '写真を処理中…'}
+          </p>
+        )}
         <PhotoPreview photo={photo} />
       </VStack>
     </section>
@@ -225,10 +260,12 @@ function PhotoEditorSlot({
 export function EventPhotoEditor({
   photos,
   disabled,
+  feedback,
   onChange,
 }: {
   photos: readonly Photo[];
   disabled: boolean;
+  feedback?: PhotoFeedback;
   onChange: (photo: Photo, file: File | null) => void;
 }) {
   return (
@@ -238,6 +275,7 @@ export function EventPhotoEditor({
           key={photo.slot}
           photo={photo}
           disabled={disabled}
+          feedback={feedback?.slot === photo.slot ? feedback : undefined}
           onChange={onChange}
         />
       ))}
