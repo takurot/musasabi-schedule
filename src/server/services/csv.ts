@@ -5,7 +5,9 @@ export function encodeCsv(rows: readonly CsvRow[]): string {
     row
       .map((cell) => {
         const value = cell === null ? '' : String(cell);
-        const safe = /^[=+\-@\t\r]/.test(value) ? "'" + value : value;
+        const safe = /^(?:[\t\r\n]|\s*[=+\-@])/.test(value)
+          ? "'" + value
+          : value;
         return /[",\r\n]/.test(safe)
           ? '"' + safe.replaceAll('"', '""') + '"'
           : safe;
