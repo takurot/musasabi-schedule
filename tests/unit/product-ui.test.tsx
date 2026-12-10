@@ -58,13 +58,14 @@ const fill = async (index: number, value: string) =>
     );
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+const findButton = (label: string) =>
+  [...host.querySelectorAll('button')].find(
+    (e) =>
+      e.textContent?.trim() === label || e.getAttribute('aria-label') === label,
+  );
 const click = async (label: string) =>
   act(async () => {
-    const button = [...host.querySelectorAll('button')].find(
-      (e) =>
-        e.textContent?.trim() === label ||
-        e.getAttribute('aria-label') === label,
-    );
+    const button = findButton(label);
     if (!button) throw new Error(`button absent ${label}: ${body()}`);
     button.click();
   });
@@ -738,6 +739,137 @@ it('supports member creation, edit cancellation, and corrected CSV readback', as
   expect(body()).toContain('1件を登録しました');
 });
 
+it('keeps schedule deletion locked until its result and permits retry after rejection', async () => {
+  let release!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const remove = vi.fn().mockReturnValueOnce(held).mockImplementation(denied);
+  const save = vi.fn(denied);
+  mock((path, init) => {
+    if (path.startsWith('/api/admin/events/e')) return ok(event);
+    if (path === '/api/events/e/lunch-menus') return ok(menuList);
+    if (path === '/api/members') return ok({ members: [fixture] });
+    if (init?.method === 'DELETE') return remove();
+    if (init?.method === 'PATCH') return save();
+    throw new Error(`Unexpected path: ${path}`);
+  });
+  await render(<ManageEvent id="e" />);
+  await click('予定を削除');
+  const confirm = findButton('確定する')!;
+  await act(async () => {
+    confirm.click();
+    confirm.click();
+  });
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(confirm.getAttribute('aria-busy')).toBe('true');
+  await click('取り消す');
+  expect(document.querySelector('dialog[open]')).not.toBeNull();
+  await submit();
+  expect(save).not.toHaveBeenCalled();
+  await act(async () => release(denied()));
+  expect(document.querySelector('dialog[open]')).toBeNull();
+  expect(body()).toContain('拒否しました');
+  await click('予定を削除');
+  await click('確定する');
+  expect(remove).toHaveBeenCalledTimes(2);
+});
+
+it('locks the CSV text and retains its preview if the import is rejected', async () => {
+  let release!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const commit = vi
+    .fn()
+    .mockReturnValueOnce(held)
+    .mockReturnValueOnce(ok({ count: 1 }));
+  const preview = vi.fn(() => ok({ members: [fixture] }));
+  const previewGrades = vi.fn(() => ok({ confirmation: 'fixture', count: 1 }));
+  const csv = '姓,名,学年\n架空,選手,2';
+  mock((path, init) => {
+    if (path === '/api/members') return ok({ members: [] });
+    if (path === '/api/members/advance-grades') return previewGrades();
+    if (path === '/api/members/import')
+      return JSON.parse(String(init?.body)).preview
+        ? preview()
+        : commit(init?.body);
+    throw new Error(`Unexpected path: ${path}`);
+  });
+  await render(<ManageMembers />);
+  await fill(1, csv);
+  await click('CSVをプレビュー');
+  const confirm = findButton('CSVを確定')!;
+  await act(async () => {
+    confirm.click();
+    confirm.click();
+  });
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(confirm.isConnected).toBe(true);
+  expect(confirm.getAttribute('aria-busy')).toBe('true');
+  expect(host.querySelector('textarea')?.readOnly).toBe(true);
+  await click('CSVをプレビュー');
+  await click('CSV確認を取り消す');
+  await click('学年一括更新');
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(previewGrades).not.toHaveBeenCalled();
+  expect(body()).toContain('確認: 1件');
+
+  await act(async () => release(denied()));
+  expect(host.querySelector('textarea')?.value).toBe(csv);
+  expect(host.querySelector('textarea')?.readOnly).toBe(false);
+  expect(body()).toContain('拒否しました');
+  await click('学年一括更新');
+  expect(previewGrades).toHaveBeenCalledTimes(1);
+  await click('CSVを確定');
+  expect(commit).toHaveBeenCalledTimes(1);
+  await click('取り消す');
+  await click('CSVを確定');
+  expect(commit.mock.calls).toEqual([
+    [JSON.stringify({ csv, preview: false })],
+    [JSON.stringify({ csv, preview: false })],
+  ]);
+  expect(body()).toContain('1件を登録しました');
+});
+
+it('locks the grade confirmation while processing and allows a fresh preview after rejection', async () => {
+  let release!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const commit = vi
+    .fn()
+    .mockReturnValueOnce(held)
+    .mockReturnValueOnce(ok({ count: 1 }));
+  const preview = vi.fn(() => ok({ confirmation: 'fixture', count: 1 }));
+  mock((path, init) => {
+    if (path === '/api/members') return ok({ members: [fixture] });
+    if (path === '/api/members/advance-grades')
+      return JSON.parse(String(init?.body)).preview ? preview() : commit();
+    throw new Error(`Unexpected path: ${path}`);
+  });
+  await render(<ManageMembers />);
+  await click('学年一括更新');
+  const confirm = findButton('確定する')!;
+  await act(async () => {
+    confirm.click();
+    confirm.click();
+  });
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(confirm.getAttribute('aria-busy')).toBe('true');
+  await click('取り消す');
+  expect(document.querySelector('dialog[open]')).not.toBeNull();
+  await click('学年一括更新');
+  expect(preview).toHaveBeenCalledTimes(1);
+  await act(async () => release(denied()));
+  expect(document.querySelector('dialog[open]')).toBeNull();
+  expect(body()).toContain('拒否しました');
+  await click('学年一括更新');
+  await click('確定する');
+  expect(preview).toHaveBeenCalledTimes(2);
+  expect(commit).toHaveBeenCalledTimes(2);
+});
+
 it('reconciles an unconfirmed promotion with the selected team roster before reporting the role', async () => {
   const target = { accountId: 'target-account', loginName: 'fixture-guest' };
   const readTeams: string[] = [];
@@ -824,6 +956,9 @@ it('prevents resending after an unconfirmed member save and reloads on dismissal
     (button) => button.textContent?.trim() === '選手を登録',
   );
   expect(register?.getAttribute('aria-disabled')).toBe('true');
+  expect(findButton('学年一括更新')?.getAttribute('aria-disabled')).toBe(
+    'true',
+  );
   await click('選手を登録');
   expect(document.querySelector('dialog[open]')).toBeNull();
   await click('選手一覧を再取得');

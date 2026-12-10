@@ -309,6 +309,8 @@ function Editor({
   >();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const [deletionUncertain, setDeletionUncertain] = useState(false);
   const [uncertainDate, setUncertainDate] = useState<string>();
   const navigation = useContext(HomeNavigationContext);
   const [discardNavigation, setDiscardNavigation] = useState<() => void>();
@@ -322,7 +324,7 @@ function Editor({
   useEffect(() => {
     if (dismiss || !navigation) return;
     const guard = (navigate: () => void) => {
-      if (busy) return true;
+      if (pending.current) return true;
       if (!dirty) return false;
       setDiscardNavigation(() => navigate);
       return true;
@@ -331,7 +333,7 @@ function Editor({
     return () => {
       if (navigation.current === guard) navigation.current = null;
     };
-  }, [dismiss, navigation, busy, dirty]);
+  }, [dismiss, navigation, dirty]);
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((old) => ({ ...old, [key]: value }));
   const delta =
@@ -350,7 +352,7 @@ function Editor({
     ? previewDeadlines(affectedDeadlines, delta)
     : undefined;
   const save = async (confirmation?: string, pricesConfirmed = false) => {
-    if (busy || uncertainDate) return;
+    if (pending.current || uncertainDate || deletionUncertain) return;
     if (bulkEdit && !editBaseline) {
       setError('予定を再読み込みしてからまとめて編集してください。');
       return;
@@ -422,6 +424,7 @@ function Editor({
       setReview({ kind: 'prices', choices: priceChanges });
       return;
     }
+    pending.current = true;
     setBusy(true);
     setError('');
     try {
@@ -468,6 +471,7 @@ function Editor({
               : '保存結果を確認できません。この画面を閉じて予定一覧で登録状況を確認してください。',
         );
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   };
@@ -476,7 +480,7 @@ function Editor({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void save();
+          if (!review) void save();
         }}
       >
         <fieldset disabled={busy} className="grid min-w-0 gap-4">
@@ -693,7 +697,7 @@ function Editor({
               variant="primary"
               size="lg"
               isLoading={busy}
-              isDisabled={!!uncertainDate}
+              isDisabled={!!uncertainDate || deletionUncertain}
             />
             {cancel ? (
               <Button
@@ -703,7 +707,12 @@ function Editor({
                 isDisabled={busy}
               />
             ) : cancelUrl ? (
-              <Button label={cancelLabel} href={cancelUrl} size="lg" />
+              <Button
+                label={cancelLabel}
+                href={cancelUrl}
+                size="lg"
+                isDisabled={busy}
+              />
             ) : null}
           </HStack>
         </fieldset>
@@ -712,7 +721,11 @@ function Editor({
         <Button
           label={recurrenceId ? 'この予定を削除' : '予定を削除'}
           variant="destructive"
-          onClick={() => setReview({ kind: 'delete' })}
+          isDisabled={busy || deletionUncertain}
+          onClick={() => {
+            if (!pending.current && !deletionUncertain)
+              setReview({ kind: 'delete' });
+          }}
         />
       )}
       {error && <output role="alert">{error}</output>}
@@ -733,7 +746,7 @@ function Editor({
       <AlertDialog
         isOpen={!!review}
         onOpenChange={(open) => {
-          if (!open) setReview(undefined);
+          if (!open && !pending.current) setReview(undefined);
         }}
         title={
           review?.kind === 'delete'
@@ -752,24 +765,35 @@ function Editor({
         actionLabel="確定する"
         cancelLabel="取り消す"
         actionVariant={review?.kind === 'prices' ? 'primary' : 'destructive'}
+        isActionLoading={busy}
         onAction={async () => {
+          if (pending.current) return;
           const decision = review;
-          setReview(undefined);
           if (decision?.kind === 'delete' && id) {
+            pending.current = true;
+            setBusy(true);
+            setError('');
             try {
               await api.removeEvent(id);
               location.assign('/');
             } catch (cause) {
-              setError(
-                cause instanceof Rejected
-                  ? cause.message
-                  : '削除結果を確認できません。',
-              );
+              if (cause instanceof Rejected) setError(cause.message);
+              else {
+                setDeletionUncertain(true);
+                setError(
+                  '削除結果を確認できません。予定一覧を再取得してください。',
+                );
+              }
+            } finally {
+              pending.current = false;
+              setBusy(false);
+              setReview(undefined);
             }
           } else if (
             decision?.kind === 'prices' ||
             decision?.kind === 'targets'
           ) {
+            setReview(undefined);
             await save(
               decision.kind === 'targets' ? decision.confirmation : undefined,
               true,
