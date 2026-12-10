@@ -44,6 +44,13 @@ import { eventKindLabels } from './Dashboard';
 
 const notFound = (error: unknown) =>
   error instanceof Rejected && error.code === 'NOT_FOUND';
+type SummaryReadback =
+  | { status: 'updated'; participants: Participant[] }
+  | { status: 'missing' | 'failed' | 'superseded' };
+type SummaryRequest = {
+  result: Promise<SummaryReadback>;
+  supersede: () => void;
+};
 const load = async (id: string) => {
   const [event, answers, summary] = await Promise.all([
     api.event(id),
@@ -145,7 +152,7 @@ function Editor({
   }>();
   const answersHeading = useRef<HTMLHeadingElement>(null);
   const focusAfterOrderClose = useRef(false);
-  const generation = useRef(0);
+  const latestSummaryRequest = useRef<SummaryRequest>(null);
   const [filters, setFilters] = useState(initialFilters);
   const [showAttendance, setShowAttendance] = useState(false);
   const online = useOnline();
@@ -238,24 +245,32 @@ function Editor({
     answersHeading.current?.focus();
   }, [editing]);
 
-  async function refreshSummary(participants?: Participant[]) {
-    const request = ++generation.current;
+  function refreshSummary() {
     setFreshness('loading');
-    try {
-      const [latest, answers] = await Promise.all([
-        api.summary(event.id),
-        participants ??
-          api.participants(event.id).then((result) => result.participants),
-      ]);
-      if (request !== generation.current) return false;
-      setSummaryReadback({ summary: latest, participants: answers });
-      setFreshness('latest');
-      return true;
-    } catch (error) {
-      if (request === generation.current) setFreshness('failed');
-      if (notFound(error)) return null;
-      return false;
-    }
+    let finish!: (result: SummaryReadback) => void;
+    const request: SummaryRequest = {
+      result: new Promise((resolve) => {
+        finish = resolve;
+      }),
+      supersede: () => finish({ status: 'superseded' }),
+    };
+    // Release recovery from the old request even if it has not responded.
+    latestSummaryRequest.current?.supersede();
+    latestSummaryRequest.current = request;
+    void Promise.all([api.summary(event.id), api.participants(event.id)]).then(
+      ([latest, { participants }]) => {
+        if (request !== latestSummaryRequest.current) return;
+        setSummaryReadback({ summary: latest, participants });
+        setFreshness('latest');
+        finish({ status: 'updated', participants });
+      },
+      (error: unknown) => {
+        if (request !== latestSummaryRequest.current) return;
+        setFreshness('failed');
+        finish({ status: notFound(error) ? 'missing' : 'failed' });
+      },
+    );
+    return request;
   }
 
   const [queues] = useState(
@@ -331,23 +346,29 @@ function Editor({
         focusAfterOrderClose.current = true;
       else if (answerOwnsFocus(memberId)) focusAnswers();
     }
-    try {
-      const answers = await api.participants(event.id);
-      const latest = answers.participants.find(
-        (row) => row.memberId === memberId,
-      );
-      const summaryResult = await refreshSummary(answers.participants);
-      if (!latest || summaryResult === null) {
-        markMissing();
-        return;
-      }
-      if (!summaryResult) throw new Error('Summary readback not confirmed');
-      queue.reconcile(latest);
-    } catch (error) {
-      if (!notFound(error)) throw error;
-      markMissing();
-      void refreshSummary();
+    let request = refreshSummary();
+    let readback = await request.result;
+    while (
+      latestSummaryRequest.current &&
+      request !== latestSummaryRequest.current
+    ) {
+      request = latestSummaryRequest.current;
+      readback = await request.result;
     }
+    if (readback.status === 'missing') {
+      markMissing();
+      return;
+    }
+    if (readback.status !== 'updated')
+      throw new Error('Summary readback not confirmed');
+    const latest = readback.participants.find(
+      (row) => row.memberId === memberId,
+    );
+    if (!latest) {
+      markMissing();
+      return;
+    }
+    queue.reconcile(latest);
   }
 
   function matchingRows(
