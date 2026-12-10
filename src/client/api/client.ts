@@ -5,6 +5,11 @@ import {
   managedEventInput,
   type recurrenceScope,
 } from '../../shared/event-input';
+import {
+  eventDisplay,
+  eventDuty,
+  eventPhoto,
+} from '../../shared/event-display';
 import { csvIntentHeader } from '../../shared/csv-export';
 import { auditPage } from '../../shared/audit-list';
 import {
@@ -44,6 +49,8 @@ async function request<T extends z.ZodType>(
   options?: {
     method: string;
     body?: unknown;
+    file?: File;
+    ifMatch?: string;
     operationId?: string;
   },
   team = activeTeamId(),
@@ -52,8 +59,11 @@ async function request<T extends z.ZodType>(
   const headers: Record<string, string> = {};
   if (team) headers['X-Team-Context'] = team;
   const requestBody =
-    options?.body === undefined ? undefined : JSON.stringify(options.body);
-  if (requestBody !== undefined) headers['Content-Type'] = 'application/json';
+    options?.file ??
+    (options?.body === undefined ? undefined : JSON.stringify(options.body));
+  if (requestBody !== undefined)
+    headers['Content-Type'] = options?.file?.type ?? 'application/json';
+  if (options?.ifMatch) headers['If-Match'] = options.ifMatch;
   if (options?.operationId) headers['X-Operation-Id'] = options.operationId;
   const response = await fetch(`/api${path}`, {
     cache: 'no-store',
@@ -66,28 +76,29 @@ async function request<T extends z.ZodType>(
         }
       : {}),
   });
-  const body: unknown = await response.json();
+  const body: unknown = await response.json().catch(() => undefined);
+  const sessionBound = path !== '/me' && !path.startsWith('/auth/');
   if (response.ok) {
-    if (
-      generation !== sessionGeneration &&
-      path !== '/me' &&
-      !path.startsWith('/auth/')
-    )
+    if (generation !== sessionGeneration && sessionBound)
       throw new Error('ログイン状態が変わりました');
-    return (successEnvelope(schema).parse(body) as { data: z.infer<T> }).data;
+    const result = successEnvelope(schema).safeParse(body);
+    if (result.success) return (result.data as { data: z.infer<T> }).data;
   }
   const failure = failedEnvelope.safeParse(body);
-  if (response.status >= 400 && response.status < 500 && failure.success) {
-    const { code, details, message } = failure.data.error;
-    if (
-      code === 'UNAUTHORIZED' &&
-      generation === sessionGeneration &&
-      path !== '/me' &&
-      !path.startsWith('/auth/')
-    )
-      window.dispatchEvent(new Event('musasabi:unauthorized'));
-    throw new Rejected(code, details, message);
-  }
+  const error =
+    response.status >= 400 && response.status < 500 && failure.success
+      ? failure.data.error
+      : undefined;
+  const unusable401 = response.status === 401 && !error;
+  if (
+    (unusable401 || error?.code === 'UNAUTHORIZED') &&
+    generation === sessionGeneration &&
+    sessionBound
+  )
+    window.dispatchEvent(new Event('musasabi:unauthorized'));
+  if (unusable401)
+    throw new Rejected('UNAUTHORIZED', undefined, 'ログインしてください');
+  if (error) throw new Rejected(error.code, error.details, error.message);
   throw new Error('応答を確認できませんでした');
 }
 export async function downloadCsv(path: string) {
@@ -136,11 +147,12 @@ async function tracked<T extends z.ZodType>(
   try {
     return await request(path, schema, { ...options, operationId });
   } catch (error) {
-    if (error instanceof Rejected) throw error;
+    if (error instanceof Rejected || generation !== sessionGeneration)
+      throw error;
     try {
-      if (generation !== sessionGeneration) throw error;
       return await request(`/admin/operations/${operationId}`, schema);
     } catch {
+      if (generation !== sessionGeneration) throw error;
       throw new Error(
         '操作結果を確認できません。再送せず、一覧を再取得してください。',
       );
@@ -215,6 +227,28 @@ export const api = {
       z.object({ removed: z.literal(true) }),
       { method: 'DELETE' },
     ),
+  eventDisplay: (id: string) =>
+    request(`${eventPath(id)}/display`, eventDisplay),
+  writeEventDuty: (
+    id: string,
+    surname: string | null,
+    baseline: string | null,
+  ) =>
+    request(`${eventPath(id)}/display/duty`, eventDuty, {
+      method: 'PATCH',
+      body: { surname, baseline },
+    }),
+  writeEventPhoto: (
+    id: string,
+    slot: 1 | 2,
+    revision: string | null,
+    file: File | null,
+  ) =>
+    request(`${eventPath(id)}/display/photos/${slot}`, eventPhoto, {
+      method: file ? 'PUT' : 'DELETE',
+      ...(file ? { file } : {}),
+      ifMatch: `"${revision ?? 'empty'}"`,
+    }),
   eventLunchMenus: (id: string) =>
     request(`${eventPath(id)}/lunch-menus`, eventLunchMenuList),
   writeEventLunchMenus: (id: string, value: EventLunchMenuEdit) =>

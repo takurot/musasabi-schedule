@@ -13,6 +13,9 @@
   --color-schedule-danger: var(--musasabi-danger);
   --color-schedule-danger-surface: var(--musasabi-danger-surface);
   --color-schedule-warning: var(--musasabi-warning);
+  --color-answer-present: var(--musasabi-answer-present);
+  --color-answer-absent: var(--musasabi-answer-absent);
+  --color-answer-lunch: var(--musasabi-answer-lunch);
   --spacing-tap: var(--musasabi-tap);
   --font-kpi: var(--musasabi-kpi);
 }

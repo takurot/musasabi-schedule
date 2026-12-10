@@ -42,6 +42,12 @@ import {
   eventEditData,
 } from './routes/event-management';
 import { editEvent } from './routes/event-edit';
+import {
+  readEventDisplay,
+  readEventPhoto,
+  writeEventDuty,
+  writeEventPhoto,
+} from './routes/event-display';
 import { editEventLunchMenus } from './routes/event-lunch-edit';
 import {
   readEventLunchMenus,
@@ -150,6 +156,11 @@ function createApp({
   events.patch('/:id/lunch-menus', editEventLunchMenus(now));
   events.post('/:id/lunch-menus/refresh', refreshEventLunchMenus(now));
   events.get('/:id/lunch-menus/:number/image', readLunchMenuImage);
+  events.get('/:id/display', readEventDisplay(now));
+  events.patch('/:id/display/duty', writeEventDuty(now));
+  events.get('/:id/display/photos/:slot', readEventPhoto);
+  events.put('/:id/display/photos/:slot', writeEventPhoto(now, 'put'));
+  events.delete('/:id/display/photos/:slot', writeEventPhoto(now, 'delete'));
   app.get('/api/account/teams', protect, readAccountTeams);
   app.post('/api/account/teams', protect, createAccountTeam(now));
   app.post('/api/account/teams/join', protect, joinAccountTeam(now));

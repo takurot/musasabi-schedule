@@ -1,9 +1,14 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
-import { TextArea } from '@astryxdesign/core/TextArea';
 import {
   attendanceLabels,
   carpoolLabels,
@@ -22,6 +27,7 @@ import type { LunchMenu } from '../../shared/lunch-menu';
 import type { AnswerValues, EventDetail } from '../../shared/schemas';
 import type { SaveQueue } from '../hooks/saveQueue';
 import { selectClass } from './AnswerFilters';
+import { compactCarpoolLabels } from './answer-presentation';
 
 const attendanceOptions = { ...attendanceLabels, unanswered: '' };
 const messages = {
@@ -35,38 +41,27 @@ const messages = {
 };
 
 type LunchOrders = ReturnType<typeof answerLunchOrders>;
-const fieldClass = 'row-span-3 grid min-w-0 grid-rows-subgrid';
-const readOnlyValueClass = 'flex min-h-tap items-center rounded-lg px-2';
+export const answerRowGrid =
+  'grid min-w-0 items-center gap-0.5 px-1 sm:gap-2 sm:px-2';
+export function answerColumns({
+  carpoolEnabled,
+  lunchEnabled,
+}: Pick<EventDetail, 'carpoolEnabled' | 'lunchEnabled'>) {
+  if (carpoolEnabled && lunchEnabled)
+    return 'grid-cols-[minmax(0,1fr)_3rem_3rem_2.75rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(4.5rem,0.7fr)_minmax(3.5rem,0.7fr)_minmax(0,1.5fr)]';
+  if (carpoolEnabled)
+    return 'grid-cols-[minmax(0,1fr)_3rem_3rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(4.5rem,0.7fr)_minmax(0,1.5fr)]';
+  if (lunchEnabled)
+    return 'grid-cols-[minmax(0,1fr)_3rem_2.75rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(3.5rem,0.7fr)_minmax(0,1.5fr)]';
+  return 'grid-cols-[minmax(0,1fr)_3rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(0,1.5fr)]';
+}
+
+const rowControl =
+  'min-h-tap min-w-0 w-full rounded-lg border border-border bg-surface text-primary focus-visible:outline-2 focus-visible:outline-accent';
+const readOnlyValueClass =
+  'flex min-h-tap min-w-0 items-center justify-center rounded-lg text-sm sm:text-base';
 const quantityTotal = (orders: LunchOrders) =>
   orders.reduce((sum, order) => sum + order.quantity, 0);
-
-function LunchValue({ orders }: { orders: LunchOrders }) {
-  if (!orders.length) return '不要';
-  return (
-    <>
-      {orders.map(({ menuNumber, quantity }, index) => (
-        <Text
-          as="span"
-          color="inherit"
-          className="inline-block whitespace-nowrap"
-          key={menuNumber}
-        >
-          {index > 0 ? '・' : ''}
-          {menuNumber}番 {quantity}個
-        </Text>
-      ))}
-      {orders.length > 1 && (
-        <Text
-          as="span"
-          color="inherit"
-          className="inline-block whitespace-nowrap"
-        >
-          （計{quantityTotal(orders)}個）
-        </Text>
-      )}
-    </>
-  );
-}
 
 function LunchOrderInput({
   orders,
@@ -94,7 +89,7 @@ function LunchOrderInput({
     ]),
   ].sort((a, b) => a - b);
   const remaining = maxLunchQuantity - quantityTotal(orders);
-  if (!numbers.length) return <Text>注文できる弁当はありません。</Text>;
+  if (!numbers.length) return <Text>注文できるお弁当はありません。</Text>;
   return (
     <VStack gap={1}>
       {numbers.map((menuNumber) => {
@@ -156,6 +151,7 @@ export function AnswerRow({
   onDone,
   onDismiss,
   reload,
+  lunchPhotos,
 }: {
   queue: SaveQueue;
   event: EventDetail;
@@ -168,6 +164,7 @@ export function AnswerRow({
   onDone: (target: Pick<HTMLElement, 'focus'> | null) => void;
   onDismiss: (target: Pick<HTMLElement, 'focus'> | null) => void;
   reload: () => Promise<void>;
+  lunchPhotos?: ReactNode;
 }) {
   const row = queue.draft;
   const legacyRideHintId = useId();
@@ -191,6 +188,42 @@ export function AnswerRow({
   const orders = answerLunchOrders(row);
   const remarks = row.remarks ?? '';
   const [remarksDraft, setRemarksDraft] = useState(remarks);
+  const remarksTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const composingRemarks = useRef(false);
+  const lastSentRemarks = useRef<string>(undefined);
+  const saveRemarksAfterQueue = useRef(false);
+  useLayoutEffect(() => () => clearTimeout(remarksTimer.current), [disabled]);
+
+  function saveRemarks(value: string) {
+    clearTimeout(remarksTimer.current);
+    if (disabled || queue.blocked || composingRemarks.current) return;
+    if (queue.state === 'saving') {
+      saveRemarksAfterQueue.current = true;
+      return;
+    }
+    saveRemarksAfterQueue.current = false;
+    const normalized = value.trim();
+    if (normalized !== (queue.draft.remarks ?? '')) {
+      lastSentRemarks.current = normalized;
+      queue.enqueue({ remarks: normalized || null });
+    }
+    onRemarksDirty(false);
+  }
+
+  useLayoutEffect(() => {
+    if (queue.state === 'saved' && saveRemarksAfterQueue.current)
+      saveRemarks(remarksDraft);
+  }, [queue.state]);
+
+  function editRemarks(value: string) {
+    setRemarksDraft(value);
+    clearTimeout(remarksTimer.current);
+    const dirty = value.trim() !== (queue.draft.remarks ?? '');
+    onRemarksDirty(dirty);
+    if (dirty && !composingRemarks.current)
+      remarksTimer.current = setTimeout(() => saveRemarks(value), 450);
+  }
+
   useLayoutEffect(() => {
     if (editing && queue.state === 'reconciled')
       confirmReadback.current?.focus();
@@ -241,9 +274,11 @@ export function AnswerRow({
     }
   }
   async function reconcile() {
+    const draft = remarksDraft.trim();
     const keepDraft =
-      queue.failedField !== 'remarks' &&
-      remarksDraft.trim() !== (queue.row.remarks ?? '');
+      draft !== (queue.row.remarks ?? '') &&
+      (queue.failedField !== 'remarks' || draft !== lastSentRemarks.current);
+    saveRemarksAfterQueue.current = false;
     setRefreshing(true);
     setRefreshFailed(false);
     try {
@@ -303,54 +338,28 @@ export function AnswerRow({
     const isAttendance = item === 'attendance';
     const name = isAttendance ? '出欠' : '乗合';
     const available = isAttendance || attending;
-    const legacyRide =
-      row.editable && available && !isAttendance && value === 'required';
+    const legacyRide = available && !isAttendance && value === 'required';
     let background = '';
     if (available) {
-      if (
-        value === 'present' ||
-        (!isAttendance && isRideRequested(carpool.parse(value)))
-      )
+      if (value === 'present') background = 'bg-answer-present! text-white!';
+      else if (!isAttendance && isRideRequested(carpool.parse(value)))
         background = 'bg-schedule-success-surface!';
       else if (value === 'late' || value === 'early')
         background = 'bg-schedule-warning/15!';
-      else if (value === 'absent') background = 'bg-schedule-danger-surface!';
+      else if (value === 'absent') background = 'bg-answer-absent! text-white!';
       else if (value === 'not_required') background = 'bg-muted!';
     }
-    const heading = (
-      <Text as="span" type="supporting" color="secondary">
-        {name}
-      </Text>
-    );
-    const reason = (!available || legacyRide) && (
-      <Text
-        as="span"
-        type="supporting"
-        color="secondary"
-        id={legacyRide ? legacyRideHintId : undefined}
-      >
-        {legacyRide ? `現在の回答：${carpoolLabels.required}` : '出席時のみ'}
-      </Text>
-    );
     if (!row.editable)
       return (
-        <section className={`${fieldClass} border-s border-border ps-2`}>
-          {heading}
-          <Text
-            color={available ? 'primary' : 'secondary'}
-            className={`${readOnlyValueClass} ${background}`}
-          >
-            {available ? options[value] : '—'}
-          </Text>
-          {reason}
-        </section>
+        <Text as="p" className={`${readOnlyValueClass} ${background}`}>
+          {available ? options[value] : '-'}
+        </Text>
       );
     return (
-      <label className={fieldClass}>
-        {heading}
+      <label className="min-w-0">
         <select
           ref={isAttendance ? attendanceInput : carpoolInput}
-          className={`${selectClass} h-full w-full ${background}`}
+          className={`${rowControl} px-0.5 text-sm sm:px-2 sm:text-base ${legacyRide ? 'text-xs' : ''} ${background}`}
           aria-label={`${row.name}の${name}`}
           aria-describedby={legacyRide ? legacyRideHintId : undefined}
           disabled={disabled || !available}
@@ -359,7 +368,7 @@ export function AnswerRow({
         >
           {legacyRide && (
             <option value="" disabled>
-              区分を選択
+              未指定
             </option>
           )}
           {available ? (
@@ -372,78 +381,54 @@ export function AnswerRow({
                 <option
                   key={key}
                   value={key}
-                  aria-label={key === 'unanswered' ? '未回答' : undefined}
+                  aria-label={
+                    key === 'unanswered'
+                      ? '未回答'
+                      : key === 'not_required'
+                        ? '不要'
+                        : undefined
+                  }
                 >
                   {text}
                 </option>
               ))
           ) : (
-            <option value="">—</option>
+            <option value="">-</option>
           )}
         </select>
-        {reason}
       </label>
     );
   }
   function lunchField() {
     const available = attending && !!menus;
     const showOrder = attending && orders.length > 0;
-    const orderLabel = orders
-      .map(({ menuNumber, quantity }) => `${menuNumber}番 ${quantity}個`)
-      .join('、');
+    const state = showOrder ? 'あり' : '-';
     const color = showOrder
-      ? 'bg-schedule-success-surface! text-primary!'
-      : available
-        ? 'bg-muted! text-primary!'
-        : 'text-secondary';
-    const heading = (
-      <Text as="span" type="supporting" color="secondary">
-        弁当
-      </Text>
-    );
-    if (!row.editable || !available) {
+      ? 'bg-answer-lunch! text-primary!'
+      : 'bg-muted! text-primary!';
+    if (!row.editable || !available)
       return (
-        <section className={`${fieldClass} border-s border-border ps-2`}>
-          {heading}
-          <Text className={`${readOnlyValueClass} ${color}`}>
-            <Text as="span" color="inherit" className="min-w-0 wrap-anywhere">
-              {available || showOrder ? <LunchValue orders={orders} /> : '—'}
-            </Text>
-          </Text>
-          {!available && (
-            <Text as="span" type="supporting" color="secondary">
-              {attending ? '選択肢の取得待ち' : '出席時のみ'}
-            </Text>
-          )}
-        </section>
+        <Text as="p" className={`${readOnlyValueClass} ${color}`}>
+          {state}
+        </Text>
       );
-    }
     return (
-      <section className={fieldClass}>
-        {heading}
-        <Button
-          label={`${row.name}の弁当を編集（${orderLabel || '不要'}）`}
-          className={`h-auto! min-h-tap min-w-0 w-full py-2! whitespace-normal text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${color}`}
-          ref={lunchTrigger}
-          aria-haspopup="dialog"
-          aria-expanded={editing}
-          aria-disabled={disabled}
-          onClick={() => {
-            if (!disabled) {
-              lunchTrigger.current?.focus();
-              onEdit();
-            }
-          }}
-        >
-          <Text
-            as="span"
-            color="inherit"
-            className="block min-w-0 whitespace-normal wrap-anywhere"
-          >
-            <LunchValue orders={orders} />
-          </Text>
-        </Button>
-      </section>
+      <Button
+        label={`${row.name}のお弁当を編集（${state}）`}
+        className={`min-h-tap w-full min-w-0 px-0! text-xs! sm:text-base! ${color}`}
+        ref={lunchTrigger}
+        aria-haspopup="dialog"
+        aria-expanded={editing}
+        aria-disabled={disabled}
+        onClick={() => {
+          if (!disabled) {
+            lunchTrigger.current?.focus();
+            onEdit();
+          }
+        }}
+      >
+        {state}
+      </Button>
     );
   }
   const saveStatus = (
@@ -486,77 +471,80 @@ export function AnswerRow({
       ref={rowElement}
       data-answer-row={row.memberId}
       tabIndex={-1}
-      className="bg-surface px-2 py-1 first:rounded-t-lg last:rounded-b-lg even:bg-body"
+      className="bg-surface py-1 first:rounded-t-lg last:rounded-b-lg even:bg-body"
       onFocus={() => onFocusChange(true)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget))
           onFocusChange(false);
       }}
     >
-      <VStack gap={2}>
-        <Heading level={3} className="min-w-0 break-words text-base">
-          {row.name}（{row.grade}年）
-        </Heading>
-        <section
-          className={`grid grid-cols-2 gap-x-2 gap-y-1 ${event.carpoolEnabled && event.lunchEnabled ? 'sm:grid-cols-3' : ''}`}
+      <section className={`${answerRowGrid} ${answerColumns(event)}`}>
+        <Heading
+          level={3}
+          className="min-w-0 wrap-anywhere text-sm sm:text-base"
         >
-          {inlineChoice(
-            'attendance',
-            attendanceOptions,
-            next ?? row.attendance,
-            (value) => respond(attendance.parse(value)),
-          )}
-          {event.carpoolEnabled &&
-            inlineChoice(
-              'carpool',
-              carpoolLabels,
-              rideWithDefault(row.carpool),
-              (value) => queue.enqueue({ carpool: carpool.parse(value) }),
-            )}
-          {event.lunchEnabled && lunchField()}
-        </section>
-        {row.editable ? (
-          <section className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-            <TextArea
-              ref={remarksInput}
-              label={`${row.name}の備考`}
-              description="チーム内で共有されます。"
-              rows={1}
-              size="sm"
-              containerClassName="min-w-0 wrap-anywhere"
-              value={remarksDraft}
-              htmlMaxLength={maxAnswerRemarksLength}
-              isDisabled={disabled}
-              onChange={(value) => {
-                setRemarksDraft(value);
-                onRemarksDirty(value.trim() !== remarks);
-              }}
-            />
-            <Button
-              label="備考を保存"
-              isDisabled={disabled || remarksDraft.trim() === remarks}
-              onClick={(event) => {
-                const value = remarksDraft.trim();
-                if (document.activeElement === event.currentTarget)
-                  remarksInput.current?.focus();
-                setRemarksDraft(value);
-                queue.enqueue({ remarks: value || null });
-                onRemarksDirty(false);
-              }}
-            />
-          </section>
-        ) : (
-          remarks && (
-            <section>
-              <Text type="supporting" color="secondary">
-                備考
-              </Text>
-              <Text className="whitespace-pre-wrap wrap-anywhere">
-                {remarks}
-              </Text>
-            </section>
-          )
+          {row.name}
+          <Text
+            as="span"
+            className="sr-only sm:not-sr-only"
+            color="inherit"
+          >{`（${row.grade}年）`}</Text>
+        </Heading>
+        {inlineChoice(
+          'attendance',
+          attendanceOptions,
+          next ?? row.attendance,
+          (value) => respond(attendance.parse(value)),
         )}
+        {event.carpoolEnabled &&
+          inlineChoice(
+            'carpool',
+            compactCarpoolLabels,
+            rideWithDefault(row.carpool),
+            (value) => queue.enqueue({ carpool: carpool.parse(value) }),
+          )}
+        {event.lunchEnabled && lunchField()}
+        {row.editable ? (
+          <textarea
+            ref={remarksInput}
+            aria-label={`${row.name}の備考`}
+            className={`${rowControl} block max-h-tap resize-none p-0.5 text-sm sm:p-2 sm:text-base`}
+            rows={1}
+            value={remarksDraft}
+            maxLength={maxAnswerRemarksLength}
+            disabled={disabled}
+            onChange={(change) => editRemarks(change.currentTarget.value)}
+            onBlur={(blur) => saveRemarks(blur.currentTarget.value)}
+            onCompositionStart={() => {
+              composingRemarks.current = true;
+              clearTimeout(remarksTimer.current);
+            }}
+            onCompositionEnd={(composition) => {
+              composingRemarks.current = false;
+              editRemarks(composition.currentTarget.value);
+            }}
+          />
+        ) : (
+          <Text
+            as="p"
+            type="supporting"
+            className="min-w-0 whitespace-pre-wrap wrap-anywhere"
+          >
+            {remarks}
+          </Text>
+        )}
+      </section>
+      {(event.carpoolEnabled || event.lunchEnabled) && !attending && (
+        <Text as="p" type="supporting" className="sr-only">
+          出席時のみ
+        </Text>
+      )}
+      {event.carpoolEnabled && row.carpool === 'required' && attending && (
+        <Text as="p" type="supporting" className="px-1" id={legacyRideHintId}>
+          現在の回答：{carpoolLabels.required}
+        </Text>
+      )}
+      <VStack gap={1} className="px-1 sm:px-2">
         {editing ? (
           <Dialog
             isOpen
@@ -572,9 +560,10 @@ export function AnswerRow({
               className="min-h-0"
               data-answer-dialog={row.memberId}
             >
-              <DialogHeader title="弁当の注文" subtitle={row.name} />
+              <DialogHeader title="お弁当の注文" subtitle={row.name} />
+              {lunchPhotos}
               <section
-                aria-label="弁当の数量一覧"
+                aria-label="お弁当の数量一覧"
                 tabIndex={0}
                 ref={panel}
                 className="min-h-0 max-h-64 overflow-y-auto overscroll-contain rounded-lg focus-visible:outline-2 focus-visible:outline-accent md:max-h-96"
@@ -615,7 +604,9 @@ export function AnswerRow({
         >
           <VStack gap={3}>
             <Heading level={2}>回答の変更を確認</Heading>
-            <p>欠席または未回答に変更すると、乗合と弁当は初期値に戻ります。</p>
+            <p>
+              欠席または未回答に変更すると、乗合とお弁当は初期値に戻ります。
+            </p>
             <HStack gap={2} wrap="wrap">
               <Button label="取消" onClick={() => dialog.current?.close()} />
               <Button

@@ -28,8 +28,8 @@ async function login(
 }
 
 async function openLunchAnswer(page: Page, row: Locator) {
-  await row.getByRole('button', { name: /の弁当を編集/ }).click();
-  return page.getByRole('dialog', { name: '弁当の注文', exact: true });
+  await row.getByRole('button', { name: /のお弁当を編集/ }).click();
+  return page.getByRole('dialog', { name: 'お弁当の注文', exact: true });
 }
 
 test('TC-026 ignores legacy child filters and the old operator setting', async ({
@@ -364,28 +364,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
         summary.getByRole('heading', { name: '日付別集計' }),
         'basic core summary',
       );
-      for (const [label, value] of [
-        ['出席', '1'],
-        ['欠席', '0'],
-        ['未回答', '0'],
-      ]) {
-        const term = summary
-          .locator('dt')
-          .and(summary.getByText(label, { exact: true }));
-        await expect(term.locator('..').locator('dd')).toHaveText(value);
-      }
+      await expect(summary.getByText('未回答 0人')).toBeVisible();
       await expect(
-        summary.getByText(
-          '行きのみ 0 ／ 帰りのみ 0 ／ 往復 1 ／ 必要（区分未指定） 0 ／ 不要 0',
-          { exact: true },
-        ),
+        summary.getByText('行き 0 ／ 帰り 0 ／ 往復 1', { exact: true }),
       ).toBeVisible();
+      await expect(summary.getByText(`${player}（往復）`)).toBeVisible();
+      await expect(summary.getByText(/^合計 1個 ·/)).toBeVisible();
       await expect(
-        summary.getByRole('listitem').filter({ hasText: player }),
-      ).toHaveCount(1);
-      await expect(summary.getByText('総数 1', { exact: true })).toBeVisible();
-      await expect(
-        summary.getByText('種類 2: 1 個', { exact: true }),
+        summary.getByText('2番: 1 個', { exact: true }),
       ).toBeVisible();
 
       await test.step('REP-006: 確定集計をコピー、拒否時は手動選択', async () => {
@@ -520,14 +506,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await page.keyboard.press('Escape');
         await expect(page.getByText('保存済み', { exact: true })).toBeVisible();
         await expect(
-          summary.getByText(
-            '行きのみ 0 ／ 帰りのみ 0 ／ 往復 0 ／ 必要（区分未指定） 0 ／ 不要 1',
-            { exact: true },
-          ),
+          summary.getByText('行き 0 ／ 帰り 0 ／ 往復 0', { exact: true }),
         ).toBeVisible();
         await general.bringToFront();
         await general.reload();
-        await expect(row).toContainText('不要');
+        await expect(row).toContainText('-');
         await expect(
           row.getByRole('combobox', { name: /の出欠$/ }),
         ).toHaveCount(0);
@@ -537,29 +520,22 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await general.goto('/events/demo-event-01');
         await expect(rows).toHaveCount(30);
         const summary = general.locator('#summary');
-        const totals = summary.locator('dd');
-        await expect(summary.locator('dt')).toHaveText([
-          '出席',
-          '遅刻',
-          '早退',
-          '欠席',
-          '未回答',
-          '回答率',
-          '出席予定率',
-        ]);
-        await expect(totals).toHaveCount(7);
-        const baseline = await totals.allTextContents();
+        const totals = summary.getByText(
+          /^遅刻 \d+人 ／ 早退 \d+人 ／ 欠席 \d+人$/,
+        );
+        await expect(totals).toBeVisible();
+        const unanswered = summary.getByText(/^未回答 \d+人$/);
+        await expect(unanswered).toBeVisible();
+        const baseline = await totals.innerText();
+        const unansweredBaseline = await unanswered.innerText();
         await answers.getByText('絞り込み・並び替え', { exact: true }).click();
         await answers
           .getByRole('combobox', { name: '学年で絞り込み' })
           .selectOption('4');
-        await expect(
-          rows.getByRole('heading', { name: /^架空 選手10/ }),
-        ).toBeVisible();
-        await expect(
-          rows.getByRole('heading', { name: /^架空 選手12/ }),
-        ).toHaveCount(0);
-        expect(await totals.allTextContents()).toEqual(baseline);
+        await expect(rows.filter({ hasText: /^架空 選手10/ })).toBeVisible();
+        await expect(rows.filter({ hasText: /^架空 選手12/ })).toHaveCount(0);
+        await expect(totals).toHaveText(baseline);
+        await expect(unanswered).toHaveText(unansweredBaseline);
       });
     } finally {
       await context.close();
@@ -713,7 +689,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
-test('B1 foreground verification conceals a draft, then restores the same editor', async ({
+test('B1 foreground verification preserves a draft through a transient error and clears it on 401', async ({
   page,
 }) => {
   await login(page);
@@ -731,30 +707,39 @@ test('B1 foreground verification conceals a draft, then restores the same editor
   await page.route('**/api/me', async (route) => {
     intercepted();
     await responseGate;
-    await route.continue();
+    await route.fulfill({ status: 503, body: 'unavailable' });
   });
+  const transient = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/me') && response.status() === 503,
+  );
   try {
     // Chromium automation can keep all tabs visible; trigger the app's foreground boundary explicitly.
     await page.evaluate(() =>
       document.dispatchEvent(new Event('visibilitychange')),
     );
     await requested;
-    await expect(draft).toBeHidden();
+    await expect(draft).toBeVisible();
+    await expect(draft).toHaveValue('架空の未保存予定');
   } finally {
     release();
   }
+  await (await transient).finished();
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue('架空の未保存予定');
+
   await page.unroute('**/api/me');
-  await page.route('**/api/me', (route) =>
-    route.fulfill({ status: 503, body: 'unavailable' }),
-  );
-  await page.evaluate(() =>
-    document.dispatchEvent(new Event('visibilitychange')),
-  );
-  await expect(
-    page.getByRole('heading', { name: 'ログイン状態を確認できません' }),
-  ).toBeVisible();
+  await page.route('**/api/me', (route) => route.fulfill({ status: 401 }));
+  const loginHeading = page.getByRole('heading', {
+    name: 'ログイン',
+    exact: true,
+  });
+  await expect(async () => {
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange')),
+    );
+    await expect(loginHeading).toBeVisible({ timeout: 250 });
+  }).toPass({ timeout: 5000 });
   await expect(draft).toHaveCount(0);
 });
 
@@ -876,11 +861,7 @@ test('#65 keeps ride answers with no driver or allocation controls', async ({
     page.getByRole('button', { name: '自動で割り当て' }),
   ).toHaveCount(0);
   await expect(
-    page
-      .locator('#summary')
-      .getByText(
-        '行きのみ 1 ／ 帰りのみ 0 ／ 往復 0 ／ 必要（区分未指定） 0 ／ 不要 0',
-      ),
+    page.locator('#summary').getByText('行き 1 ／ 帰り 0 ／ 往復 0'),
   ).toBeVisible();
 });
 
@@ -1115,9 +1096,7 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
   ).toBeVisible();
   await meal.getByRole('button', { name: '閉じる', exact: true }).click();
   const summary = page.locator('#summary');
-  await expect(
-    summary.getByText('総額 1,950 円', { exact: true }),
-  ).toBeVisible();
+  await expect(summary.getByText(/合計 3個 · 1,950 円/)).toBeVisible();
 
   const changedPreset = await page.request.patch(presetPath, {
     headers,
@@ -1129,10 +1108,9 @@ test('TC-030 preserves the event lunch price and image after the team preset cha
   });
   expect(clearedImage.status()).toBe(200);
   await page.goto(path);
-  await expect(
-    summary.getByText('総額 1,950 円', { exact: true }),
-  ).toBeVisible();
-  const oldImage = page.getByRole('img', { name: `${menuName}の弁当` });
+  await expect(summary.getByText(/合計 3個 · 1,950 円/)).toBeVisible();
+  await page.getByText('従来のお弁当の写真・説明', { exact: true }).click();
+  const oldImage = page.getByRole('img', { name: `${menuName}のお弁当` });
   await expect(oldImage).toBeVisible();
   await expect
     .poll(() =>
@@ -1330,9 +1308,7 @@ test('PWA registers on the real Worker and stores only immutable static assets',
   expect(stored.length).toBeGreaterThan(0);
   expect(stored.every((path) => path.startsWith('/assets/'))).toBe(true);
 
-  const member = page
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('heading', { name: /^架空 選手20/ }) });
+  const member = page.locator('[data-answer-row="demo-member-20"]');
   const attendance = member.getByRole('combobox', { name: /の出欠$/ });
   await expect(attendance).toBeEnabled();
   const answerVersion = async () => {
@@ -1359,10 +1335,10 @@ test('PWA registers on the real Worker and stores only immutable static assets',
     await expect(attendance).toBeDisabled();
     const carpool = member.getByRole('combobox', { name: /の乗合$/ });
     if (await carpool.count()) await expect(carpool).toBeDisabled();
-    const lunch = member.getByRole('button', { name: /の弁当を編集/ });
+    const lunch = member.getByRole('button', { name: /のお弁当を編集/ });
     if (await lunch.count()) await expect(lunch).toBeDisabled();
     await expect(
-      page.getByRole('dialog', { name: '弁当の注文', exact: true }),
+      page.getByRole('dialog', { name: 'お弁当の注文', exact: true }),
     ).toHaveCount(0);
     expect(
       await page.evaluate(() =>
