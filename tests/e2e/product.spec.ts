@@ -689,7 +689,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
-test('B1 foreground verification conceals a draft, then restores the same editor', async ({
+test('B1 foreground verification preserves a draft through a transient error and clears it on 401', async ({
   page,
 }) => {
   await login(page);
@@ -707,30 +707,39 @@ test('B1 foreground verification conceals a draft, then restores the same editor
   await page.route('**/api/me', async (route) => {
     intercepted();
     await responseGate;
-    await route.continue();
+    await route.fulfill({ status: 503, body: 'unavailable' });
   });
+  const transient = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/me') && response.status() === 503,
+  );
   try {
     // Chromium automation can keep all tabs visible; trigger the app's foreground boundary explicitly.
     await page.evaluate(() =>
       document.dispatchEvent(new Event('visibilitychange')),
     );
     await requested;
-    await expect(draft).toBeHidden();
+    await expect(draft).toBeVisible();
+    await expect(draft).toHaveValue('架空の未保存予定');
   } finally {
     release();
   }
+  await (await transient).finished();
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue('架空の未保存予定');
+
   await page.unroute('**/api/me');
-  await page.route('**/api/me', (route) =>
-    route.fulfill({ status: 503, body: 'unavailable' }),
-  );
-  await page.evaluate(() =>
-    document.dispatchEvent(new Event('visibilitychange')),
-  );
-  await expect(
-    page.getByRole('heading', { name: 'ログイン状態を確認できません' }),
-  ).toBeVisible();
+  await page.route('**/api/me', (route) => route.fulfill({ status: 401 }));
+  const loginHeading = page.getByRole('heading', {
+    name: 'ログイン',
+    exact: true,
+  });
+  await expect(async () => {
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange')),
+    );
+    await expect(loginHeading).toBeVisible({ timeout: 250 });
+  }).toPass({ timeout: 5000 });
   await expect(draft).toHaveCount(0);
 });
 
