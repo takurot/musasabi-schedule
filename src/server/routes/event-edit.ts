@@ -54,6 +54,7 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
     id = c.req.param('id'),
     db = c.env.DB,
     team = actor.teamId;
+  if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   if (!id) return failure(c, 'NOT_FOUND');
   const visible = () =>
     db
@@ -65,7 +66,6 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
   const loaded = await visible();
   if (!loaded) return failure(c, 'NOT_FOUND');
   const { snapshot: previous, updatedAt } = loaded;
-  if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
   const body: object = await c.req.json().catch(() => null);
   const parsed = input.safeParse(body);
   if (!parsed.success) return failure(c, 'INVALID_REQUEST');

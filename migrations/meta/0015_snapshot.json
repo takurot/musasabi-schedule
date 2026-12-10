@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8eff318f-9bbc-45e2-ab32-2f345a6a8b7e",
+  "id": "ce8ec1b7-9ab3-47ae-869e-cff666a0ed60",
   "prevId": "d13df7d2-f925-4fd5-b412-58d1d070b66b",
   "tables": {
     "account_team_memberships": {
@@ -1110,6 +1110,27 @@
           "autoincrement": false,
           "default": true
         },
+        "duty_surname": {
+          "name": "duty_surname",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "lunch_photo_1_key": {
+          "name": "lunch_photo_1_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "lunch_photo_2_key": {
+          "name": "lunch_photo_2_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "lunch_menu_custom": {
           "name": "lunch_menu_custom",
           "type": "integer",
@@ -1628,50 +1649,6 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
-    },
-    "team_creation_limits": {
-      "name": "team_creation_limits",
-      "columns": {
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "team_creation_expiry": {
-          "name": "team_creation_expiry",
-          "columns": [
-            "expires_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "team_creation_attempts": {
-          "name": "team_creation_attempts",
-          "value": "\"team_creation_limits\".\"attempts\" BETWEEN 1 AND 5"
-        }
-      }
     },
     "team_invites": {
       "name": "team_invites",

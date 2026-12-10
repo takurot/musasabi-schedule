@@ -16,3 +16,17 @@ it('protects cells with format-sensitive leading characters', () => {
     encodeCsv([['=項目', '+項目', '-項目', '@項目', '\t項目', '\r項目']]),
   ).toBe("\uFEFF'=項目,'+項目,'-項目,'@項目,'\t項目,\"'\r項目\"\r\n");
 });
+
+it.each([
+  ['\n項目', '"\'\n項目"'],
+  ['  =項目', "'  =項目"],
+  [' \t+項目', "' \t+項目"],
+  ['　-項目', "'　-項目"],
+  [' \n@項目', '"\' \n@項目"'],
+  ['  項目', '  項目'],
+])(
+  'protects leading whitespace while preserving the original cell %j',
+  (cell, expected) => {
+    expect(encodeCsv([[cell]])).toBe('\uFEFF' + expected + '\r\n');
+  },
+);

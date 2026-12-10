@@ -110,8 +110,15 @@
     {
       "idx": 15,
       "version": "6",
-      "when": 1796480441601,
-      "tag": "0015_team_creation_limits",
+      "when": 1796825002768,
+      "tag": "0015_event_display",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796908056672,
+      "tag": "0016_team_creation_limits",
       "breakpoints": true
     }
   ]

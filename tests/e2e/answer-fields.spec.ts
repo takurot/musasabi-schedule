@@ -46,7 +46,9 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
   const green = dark ? 'rgb(21, 53, 30)' : 'rgb(230, 245, 233)';
   const gray = dark ? 'rgb(37, 37, 37)' : 'rgb(238, 240, 244)';
-  const red = dark ? 'rgb(58, 28, 28)' : 'rgb(253, 236, 234)';
+  const blue = dark ? 'rgb(36, 78, 144)' : 'rgb(30, 86, 160)';
+  const red = dark ? 'rgb(155, 39, 51)' : 'rgb(161, 32, 43)';
+  const lightBlue = dark ? 'rgb(32, 65, 82)' : 'rgb(219, 242, 250)';
   await openFixture(page, `架空の番号別弁当と備考 ${info.project.name}`, [
     'demo-member-01',
   ]);
@@ -54,16 +56,14 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
     has: page.getByRole('heading', { name: /^架空 選手01/ }),
   });
   await expect(row).toBeVisible();
-  await expect(row.getByRole('button', { name: /の弁当を編集/ })).toHaveCount(
+  await expect(row.getByRole('button', { name: /のお弁当を編集/ })).toHaveCount(
     0,
   );
-  await expect(row.getByText('出席時のみ').first()).toBeVisible();
   const remarks = row.getByRole('textbox', { name: /の備考$/ });
-  const saveRemarks = row.getByRole('button', { name: '備考を保存' });
   const attendanceInput = row.getByRole('combobox', { name: /の出欠$/ });
   const carpool = row.getByRole('combobox', { name: /の乗合$/ });
   await expect(remarks).toHaveAttribute('maxlength', '500');
-  await expect(saveRemarks).toBeDisabled();
+  await expect(row.getByRole('button', { name: '備考を保存' })).toHaveCount(0);
   await expect(carpool).toBeDisabled();
   await expect(attendanceInput).toHaveValue('unanswered');
   expect(await attendanceInput.locator('option').allTextContents()).toEqual([
@@ -73,39 +73,39 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
     '早退',
     '欠席',
   ]);
-  await expect(attendanceInput).not.toHaveCSS('background-color', green);
+  await expect(attendanceInput).not.toHaveCSS('background-color', blue);
   await remarks.fill('架空の理由\n二行目');
   await attendanceInput.focus();
   await expect(remarks).toHaveValue('架空の理由\n二行目');
-  await expect(saveRemarks).toBeEnabled();
-  await saveRemarks.click();
   await expect(row.getByText('保存済み')).toBeVisible();
 
   await attendanceInput.selectOption('present');
   await expect(row.getByText('保存済み')).toBeVisible();
-  await expect(attendanceInput).toHaveCSS('background-color', green);
-  await assertRenderedContrast(attendanceInput, 'green attendance');
+  await expect(attendanceInput).toHaveCSS('background-color', blue);
+  await assertRenderedContrast(attendanceInput, 'blue attendance');
   await expect(carpool).toHaveValue('not_required');
   expect(
     await carpool.locator('option:not(:disabled)').allTextContents(),
-  ).toEqual(['行きのみ', '帰りのみ', '往復', '不要']);
+  ).toEqual(['行き', '帰り', '往復', '-']);
   await expect(carpool.locator('option')).toHaveCount(4);
   await expect(carpool).toHaveCSS('background-color', gray);
   await carpool.selectOption('round_trip');
   await expect(row.getByText('保存済み')).toBeVisible();
   await expect(carpool).toHaveCSS('background-color', green);
-  const lunch = row.getByRole('button', { name: /の弁当を編集/ });
-  const meal = page.getByRole('dialog', { name: '弁当の注文', exact: true });
+  const lunch = row.getByRole('button', { name: /のお弁当を編集/ });
+  const meal = page.getByRole('dialog', { name: 'お弁当の注文', exact: true });
   const close = meal.getByRole('button', { name: '閉じる', exact: true });
   const quantity = (number: number) =>
     meal.getByRole('combobox', { name: `${number}番の個数`, exact: true });
   const filter = page.getByRole('combobox', { name: '出欠で絞り込み' });
   await filter.selectOption('present');
   await remarks.fill('架空の未保存の備考');
+  await attendanceInput.focus();
+  await expect(row.getByText('保存済み')).toBeVisible();
   await expect(lunch).toHaveCSS('background-color', gray);
   const controlBounds = async () =>
     Promise.all(
-      [attendanceInput, carpool, lunch].map((control) =>
+      [attendanceInput, carpool, lunch, remarks].map((control) =>
         control.evaluate((element) => {
           const { top, height } = element.getBoundingClientRect();
           return { top, height };
@@ -113,20 +113,20 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
       ),
     );
   const expectAlignedControls = async () => {
-    const [attendance, ride, meal] = await controlBounds();
+    const [attendance, ride, meal, note] = await controlBounds();
     expect(attendance.height).toBeGreaterThanOrEqual(44);
     expect(ride).toEqual(attendance);
-    if (info.project.name === 'desktop') expect(meal).toEqual(attendance);
-    else {
-      expect(meal.top).toBeGreaterThan(attendance.top);
-      expect(meal.height).toBeGreaterThanOrEqual(44);
-    }
+    expect(meal).toEqual(attendance);
+    expect(note).toEqual(attendance);
   };
-  await expectAlignedControls();
-  if (info.project.name === 'mobile') {
-    const [attendance, , meal] = await controlBounds();
-    expect(meal.height).toBe(attendance.height);
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    await expectAlignedControls();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
   }
+  await page.setViewportSize({ width, height: 740 });
 
   const endpoint = `**/api${new URL(page.url()).pathname}/participants/demo-member-01`;
   const patches: AnswerPatch[] = [];
@@ -189,41 +189,24 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await page.unroute(endpoint);
   await close.click();
   await expect(lunch).toBeFocused();
-  await expect(lunch).toHaveText(/1番 1個・3番 1個（計2個）/);
+  await expect(lunch).toHaveText('あり');
   await expect(filter).toHaveValue('present');
   await expect(remarks).toHaveValue('架空の未保存の備考');
   await expect(attendanceInput).toHaveValue('present');
   await expect(carpool).toHaveValue('round_trip');
 
   await page.reload();
-  await expect(lunch).toHaveText(/1番 1個・3番 1個（計2個）/);
-  await expect(lunch).toHaveCSS('background-color', green);
+  await expect(lunch).toHaveText('あり');
+  await expect(lunch).toHaveCSS('background-color', lightBlue);
   await expectAlignedControls();
-  const { button, parts } = await lunch.evaluate((element) => ({
-    button: element.getBoundingClientRect().toJSON(),
-    parts: Array.from(
-      element.querySelectorAll('span.whitespace-nowrap'),
-      (part) => part.getBoundingClientRect().toJSON(),
-    ),
-  }));
-  expect(parts).toHaveLength(3);
-  for (const part of parts) {
-    expect(part.left).toBeGreaterThanOrEqual(button.left);
-    expect(part.right).toBeLessThanOrEqual(button.right);
-    expect(part.top).toBeGreaterThanOrEqual(button.top);
-    expect(part.bottom).toBeLessThanOrEqual(button.bottom);
-  }
-  await assertRenderedContrast(
-    lunch.getByText('1番 1個', { exact: true }),
-    'ordered lunch',
-  );
-  await expect(remarks).toHaveValue('架空の理由\n二行目');
+  await assertRenderedContrast(lunch, 'ordered lunch');
+  await expect(remarks).toHaveValue('架空の未保存の備考');
   for (const value of ['late', 'early', 'present']) {
     await attendanceInput.selectOption(value);
     await expect(row.getByText('保存済み')).toBeVisible();
     await expect(attendanceInput).toHaveValue(value);
     await expect(carpool).toHaveValue('round_trip');
-    await expect(lunch).toHaveText(/1番 1個・3番 1個（計2個）/);
+    await expect(lunch).toHaveText('あり');
   }
   await lunch.click();
   await expect(quantity(1)).toHaveValue('1');
@@ -249,13 +232,13 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await quantity(3).selectOption('0');
   await expect(meal.getByText('保存済み', { exact: true })).toBeVisible();
   await close.click();
-  await expect(lunch).toContainText('不要');
+  await expect(lunch).toHaveText('-');
   await expect(lunch).toHaveCSS('background-color', gray);
   await attendanceInput.selectOption('absent');
   const confirmation = page.getByRole('dialog', { name: '回答の変更を確認' });
   await confirmation.getByRole('button', { name: '取消' }).click();
   await expect(attendanceInput).toHaveValue('present');
-  await expect(attendanceInput).toHaveCSS('background-color', green);
+  await expect(attendanceInput).toHaveCSS('background-color', blue);
   await attendanceInput.selectOption('absent');
   await confirmation.getByRole('button', { name: '変更する' }).click();
   await expect(row.getByText('保存済み')).toBeVisible();
@@ -264,7 +247,7 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await expect(carpool).toBeDisabled();
   await expect(lunch).toHaveCount(0);
   await remarks.fill('');
-  await saveRemarks.click();
+  await attendanceInput.focus();
   await expect(row.getByText('保存済み')).toBeVisible();
   await page.reload();
   await expect(remarks).toHaveValue('');
@@ -272,7 +255,7 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await attendanceInput.selectOption('unanswered');
   await expect(row.getByText('保存済み')).toBeVisible();
   await expect(
-    page.locator('#summary').getByText('ⓘ 未回答が 1 人います'),
+    page.locator('#summary').getByText('未回答 1人', { exact: true }),
   ).toBeVisible();
   await page.reload();
   await expect(attendanceInput).toHaveValue('unanswered');
@@ -332,8 +315,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
       row.getByRole('region', { name: /^(出欠|乗合)の入力$/ }),
     ).toHaveCount(0);
 
-    await row.getByRole('button', { name: /の弁当を編集/ }).click();
-    const meal = page.getByRole('dialog', { name: '弁当の注文', exact: true });
+    await row.getByRole('button', { name: /のお弁当を編集/ }).click();
+    const meal = page.getByRole('dialog', {
+      name: 'お弁当の注文',
+      exact: true,
+    });
     await expect(
       meal.getByRole('combobox', { name: '1番の個数' }),
     ).toBeVisible();
@@ -377,7 +363,7 @@ test('reads all attendance in a scrollable dialog without changing answers or fi
     .first()
     .getByRole('textbox', { name: /の備考$/ })
     .fill(savedRemarks);
-  await rows.first().getByRole('button', { name: '備考を保存' }).click();
+  await confirmed.focus();
   await expect(rows.first().getByText('保存済み')).toBeVisible();
   const withoutRide = rows.nth(1);
   const changingAttendance = withoutRide.getByRole('combobox', {
@@ -406,8 +392,14 @@ test('reads all attendance in a scrollable dialog without changing answers or fi
   const editingMember = await rows.first().getAttribute('data-answer-row');
   const edit = page.locator(`[data-answer-row="${editingMember}"]`);
   const draft = edit.getByRole('textbox', { name: /の備考$/ });
+  const editedName = (await edit.getByRole('heading').textContent())?.replace(
+    /（\d年）$/,
+    '',
+  );
   await expect(draft).toHaveCount(1);
-  await draft.fill('架空の未保存の備考');
+  await draft.fill('架空の自動保存された備考');
+  await filter.focus();
+  await expect(edit.getByText('保存済み')).toBeVisible();
   const requests: string[] = [];
   const eventPath = new URL(page.url()).pathname;
   page.on('request', (request) => {
@@ -445,7 +437,11 @@ test('reads all attendance in a scrollable dialog without changing answers or fi
       name.replace(/（\d年）$/, ''),
       ['出席', '欠席', '遅刻', '早退'][index] ?? '',
       index === 0 ? '帰りのみ' : index === 2 || index === 3 ? '不要' : '—',
-      index === 0 ? savedRemarks : '',
+      index === 0
+        ? savedRemarks
+        : name.replace(/（\d年）$/, '') === editedName
+          ? '架空の自動保存された備考'
+          : '',
     ]),
   );
   await expect(entries.first()).toHaveCSS('background-color', green);
@@ -495,7 +491,7 @@ test('reads all attendance in a scrollable dialog without changing answers or fi
   expect(await footerScrollOffsets()).toEqual(beforeScroll);
   await close.click();
   await expect(trigger).toBeFocused();
-  await expect(draft).toHaveValue('架空の未保存の備考');
+  await expect(draft).toHaveValue('架空の自動保存された備考');
   await expect(filter).toHaveValue('unanswered');
   await expect(sort).toHaveValue('name');
 

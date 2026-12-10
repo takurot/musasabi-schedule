@@ -21,6 +21,7 @@ const api = (
   role: keyof typeof roles,
   body?: unknown,
   operationId?: string,
+  db = env.DB,
 ) =>
   app.request(
     origin + path,
@@ -34,7 +35,11 @@ const api = (
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
-    { ...env, API_RATE_LIMITER: { limit: async () => ({ success: true }) } },
+    {
+      ...env,
+      DB: db,
+      API_RATE_LIMITER: { limit: async () => ({ success: true }) },
+    },
   );
 
 beforeAll(async () => {
@@ -60,6 +65,64 @@ const snapshot = () =>
       (table) => env.DB.prepare(`SELECT * FROM ${table} ORDER BY rowid`),
     ),
   ).then((results) => results.map((r) => r.results));
+
+it.each([
+  ['PATCH', '/api/members/:id', 'demo-member-01', { lastName: '架空' }],
+  [
+    'POST',
+    '/api/members/:id/future-events',
+    'demo-member-01',
+    { preview: true },
+  ],
+  ['DELETE', '/api/events/:id', 'demo-event-01', undefined],
+  ['GET', '/api/admin/events/:id', 'demo-event-01', undefined],
+  ['PATCH', '/api/events/:id', 'demo-event-01', draft],
+  ['POST', '/api/events/:id/lunch-menus/refresh', 'demo-event-01', undefined],
+] as const)(
+  'denies %s %s to general users before accessing endpoint data',
+  async (method, path, existingId, body) => {
+    const prepared: string[] = [];
+    const db = new Proxy(env.DB, {
+      get(database, property) {
+        if (property === 'prepare')
+          return (sql: string) => {
+            prepared.push(sql);
+            return database.prepare(sql);
+          };
+        const value: unknown = Reflect.get(database, property);
+        return typeof value === 'function' ? value.bind(database) : value;
+      },
+    });
+    const missingId = 'fixture-missing';
+    const authQuery = /^(?:SELECT s\.id_hash AS idHash|UPDATE sessions AS s)/;
+    for (const id of [existingId, missingId]) {
+      prepared.length = 0;
+      const denied = await api(
+        method,
+        path.replace(':id', id),
+        'general',
+        body,
+        undefined,
+        db,
+      );
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({
+        error: { code: 'FORBIDDEN' },
+      });
+      expect(prepared).toEqual([expect.stringMatching(authQuery)]);
+    }
+    const missing = await api(
+      method,
+      path.replace(':id', missingId),
+      'admin',
+      body,
+    );
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({
+      error: { code: 'NOT_FOUND' },
+    });
+  },
+);
 
 it('TC-015 restricts real create/delete, preserves denied snapshots, and permits admin controls', async () => {
   const before = await snapshot();

@@ -50,6 +50,19 @@ export type EventLunchMenuDraft = z.infer<typeof eventLunchMenuDrafts>[number];
 export const eventLunchMenuEdit = z.strictObject({
   editBaseline: z.string().regex(/^[a-f0-9]{64}$/),
   menus: eventLunchMenuDrafts,
+  inlineProtection: z
+    .strictObject({
+      removed: z.array(lunchMenuNumber).max(maxLunchMenuNumber),
+      priceConfirmations: z
+        .array(
+          z.strictObject({
+            menuNumber: lunchMenuNumber,
+            quantity: z.int().positive(),
+          }),
+        )
+        .max(maxLunchMenuNumber),
+    })
+    .optional(),
 });
 export type EventLunchMenuEdit = z.infer<typeof eventLunchMenuEdit>;
 
@@ -58,7 +71,12 @@ export const eventLunchMenuList = z.object({
   refreshAllowed: z.boolean(),
   editAllowed: z.boolean(),
   menus: z
-    .array(lunchMenu.extend({ orderedQuantity: z.int().nonnegative() }))
+    .array(
+      lunchMenu.extend({
+        orderedQuantity: z.int().nonnegative(),
+        protectedOrderQuantity: z.int().nonnegative().optional(),
+      }),
+    )
     .min(defaultLunchMenuNumbers.length)
     .max(maxLunchMenuNumber),
 });

@@ -34,6 +34,9 @@ export const musasabiTheme = {
     "--musasabi-danger": "light-dark(#C62828, #FF453A)",
     "--musasabi-danger-surface": "light-dark(#FDECEA, #3A1C1C)",
     "--musasabi-warning": "light-dark(#8A5A00, #FFD60A)",
+    "--musasabi-answer-present": "light-dark(#1E56A0, #244E90)",
+    "--musasabi-answer-absent": "light-dark(#A1202B, #9B2733)",
+    "--musasabi-answer-lunch": "light-dark(#DBF2FA, #204152)",
     "--musasabi-tap": "2.75rem",
     "--musasabi-kpi": "\"JetBrains Mono\", ui-monospace, monospace"
   },
@@ -43,6 +46,9 @@ export const musasabiTheme = {
     "--musasabi-danger": "musasabi",
     "--musasabi-danger-surface": "musasabi",
     "--musasabi-warning": "musasabi",
+    "--musasabi-answer-present": "musasabi",
+    "--musasabi-answer-absent": "musasabi",
+    "--musasabi-answer-lunch": "musasabi",
     "--musasabi-tap": "musasabi",
     "--musasabi-kpi": "musasabi"
   },

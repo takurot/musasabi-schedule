@@ -27,6 +27,7 @@ export const bulkMembers =
       db = c.env.DB,
       team = actor.teamId,
       id = c.req.param('id') ?? '';
+    if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
     if (
       mode === 'future' &&
       !(await db
@@ -35,7 +36,6 @@ export const bulkMembers =
         .first('found'))
     )
       return failure(c, 'NOT_FOUND');
-    if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
     const body = input.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return failure(c, 'INVALID_REQUEST');
     const pending = await operation(c, body.data);
