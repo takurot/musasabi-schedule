@@ -1,4 +1,10 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import {
@@ -9,15 +15,15 @@ import {
 } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { validScheduleDate } from '../../shared/jst';
+import type { EventPhotoSlot } from '../../shared/event-display';
 import type { LunchMenu } from '../../shared/lunch-menu';
 import type {
   EventDetail,
   Participant,
   Summary as SummaryData,
 } from '../../shared/schemas';
-import { api, Rejected } from '../api/client';
+import { api, currentSessionGeneration, Rejected } from '../api/client';
 import { AnswerFilters } from '../components/AnswerFilters';
-import { AttendanceList } from '../components/AttendanceList';
 import {
   answerColumns,
   answerRowGrid,
@@ -39,11 +45,22 @@ import {
 import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
-import { eventResponseState, formatLineShare } from '../lib/line-share';
+import { eventResponseState } from '../lib/event-response';
 import { eventKindLabels } from './Dashboard';
+import {
+  PhotoPreparationError,
+  prepareEventPhoto,
+} from '../lib/event-photo-file';
 
 const notFound = (error: unknown) =>
   error instanceof Rejected && error.code === 'NOT_FOUND';
+type SummaryReadback =
+  | { status: 'updated'; participants: Participant[] }
+  | { status: 'missing' | 'failed' | 'superseded' };
+type SummaryRequest = {
+  result: Promise<SummaryReadback>;
+  supersede: () => void;
+};
 const load = async (id: string) => {
   const [event, answers, summary] = await Promise.all([
     api.event(id),
@@ -145,9 +162,8 @@ function Editor({
   }>();
   const answersHeading = useRef<HTMLHeadingElement>(null);
   const focusAfterOrderClose = useRef(false);
-  const generation = useRef(0);
+  const latestSummaryRequest = useRef<SummaryRequest>(null);
   const [filters, setFilters] = useState(initialFilters);
-  const [showAttendance, setShowAttendance] = useState(false);
   const online = useOnline();
   const menuResource = useResource(
     event.lunchEnabled ? event.id : '',
@@ -181,27 +197,75 @@ function Editor({
   const displayPending = useRef(false);
   const [displayBusy, setDisplayBusy] = useState(false);
   const [displayError, setDisplayError] = useState<string>();
-  async function updateDisplay(write: () => Promise<unknown>) {
+  const [photoFeedback, setPhotoFeedback] = useState<{
+    slot: EventPhotoSlot;
+    error?: string;
+  }>();
+  const displayLifetime = useRef(0);
+  useLayoutEffect(() => {
+    return () => {
+      displayLifetime.current++;
+    };
+  }, []);
+  async function updateDisplay(
+    write: (current: () => boolean) => Promise<unknown>,
+    slot?: EventPhotoSlot,
+  ) {
     if (displayPending.current || !online) return;
+    const lifetime = displayLifetime.current;
+    const session = currentSessionGeneration();
+    const current = () =>
+      lifetime === displayLifetime.current &&
+      session === currentSessionGeneration();
     displayPending.current = true;
     setDisplayBusy(true);
-    setDisplayError(undefined);
+    if (slot) setPhotoFeedback({ slot });
+    else setDisplayError(undefined);
+    let writeConfirmed = false;
     try {
-      await write();
-      setDisplayReadback(await api.eventDisplay(event.id));
+      await write(current);
+      if (!current()) return;
+      writeConfirmed = true;
+      const latest = await api.eventDisplay(event.id);
+      if (current()) {
+        setDisplayReadback(latest);
+        if (slot) setPhotoFeedback(undefined);
+      }
     } catch (error) {
-      setDisplayError(
-        error instanceof Rejected && error.code === 'VERSION_CONFLICT'
-          ? 'ほかの変更がありました。最新の内容を確認してから変更してください。'
-          : error instanceof Rejected
-            ? error.message
-            : '保存結果を確認できませんでした。最新の内容を確認してください。',
-      );
-      setDisplayReadback(undefined);
-      displayResource.retry();
+      if (!current()) return;
+      let message =
+        '保存結果を確認できませんでした。最新の内容を確認してください。';
+      if (error instanceof PhotoPreparationError) message = error.message;
+      if (error instanceof Rejected) {
+        message = error.message;
+        if (error.code === 'VERSION_CONFLICT')
+          message =
+            'ほかの変更がありました。最新の内容を確認してから変更してください。';
+        else if (slot && error.code === 'VALIDATION_ERROR')
+          message =
+            '画像を保存できませんでした。別のJPEGまたはPNGを選んでください。';
+      }
+      if (slot) {
+        setPhotoFeedback({ slot, error: message });
+        if (!(error instanceof PhotoPreparationError)) {
+          try {
+            const latest = await api.eventDisplay(event.id);
+            if (current()) {
+              setDisplayReadback(latest);
+              if (writeConfirmed) setPhotoFeedback(undefined);
+            }
+          } catch {
+            // Retain the last confirmed photo if the readback is unavailable.
+          }
+        }
+      } else {
+        setDisplayError(message);
+        setDisplayReadback(undefined);
+        displayResource.retry();
+      }
     } finally {
-      setDisplayBusy(false);
       displayPending.current = false;
+      if (lifetime === displayLifetime.current) setDisplayBusy(false);
     }
   }
   const params = new URLSearchParams(window.location.search);
@@ -238,24 +302,32 @@ function Editor({
     answersHeading.current?.focus();
   }, [editing]);
 
-  async function refreshSummary(participants?: Participant[]) {
-    const request = ++generation.current;
+  function refreshSummary() {
     setFreshness('loading');
-    try {
-      const [latest, answers] = await Promise.all([
-        api.summary(event.id),
-        participants ??
-          api.participants(event.id).then((result) => result.participants),
-      ]);
-      if (request !== generation.current) return false;
-      setSummaryReadback({ summary: latest, participants: answers });
-      setFreshness('latest');
-      return true;
-    } catch (error) {
-      if (request === generation.current) setFreshness('failed');
-      if (notFound(error)) return null;
-      return false;
-    }
+    let finish!: (result: SummaryReadback) => void;
+    const request: SummaryRequest = {
+      result: new Promise((resolve) => {
+        finish = resolve;
+      }),
+      supersede: () => finish({ status: 'superseded' }),
+    };
+    // Release recovery from the old request even if it has not responded.
+    latestSummaryRequest.current?.supersede();
+    latestSummaryRequest.current = request;
+    void Promise.all([api.summary(event.id), api.participants(event.id)]).then(
+      ([latest, { participants }]) => {
+        if (request !== latestSummaryRequest.current) return;
+        setSummaryReadback({ summary: latest, participants });
+        setFreshness('latest');
+        finish({ status: 'updated', participants });
+      },
+      (error: unknown) => {
+        if (request !== latestSummaryRequest.current) return;
+        setFreshness('failed');
+        finish({ status: notFound(error) ? 'missing' : 'failed' });
+      },
+    );
+    return request;
   }
 
   const [queues] = useState(
@@ -331,23 +403,29 @@ function Editor({
         focusAfterOrderClose.current = true;
       else if (answerOwnsFocus(memberId)) focusAnswers();
     }
-    try {
-      const answers = await api.participants(event.id);
-      const latest = answers.participants.find(
-        (row) => row.memberId === memberId,
-      );
-      const summaryResult = await refreshSummary(answers.participants);
-      if (!latest || summaryResult === null) {
-        markMissing();
-        return;
-      }
-      if (!summaryResult) throw new Error('Summary readback not confirmed');
-      queue.reconcile(latest);
-    } catch (error) {
-      if (!notFound(error)) throw error;
-      markMissing();
-      void refreshSummary();
+    let request = refreshSummary();
+    let readback = await request.result;
+    while (
+      latestSummaryRequest.current &&
+      request !== latestSummaryRequest.current
+    ) {
+      request = latestSummaryRequest.current;
+      readback = await request.result;
     }
+    if (readback.status === 'missing') {
+      markMissing();
+      return;
+    }
+    if (readback.status !== 'updated')
+      throw new Error('Summary readback not confirmed');
+    const latest = readback.participants.find(
+      (row) => row.memberId === memberId,
+    );
+    if (!latest) {
+      markMissing();
+      return;
+    }
+    queue.reconcile(latest);
   }
 
   function matchingRows(
@@ -455,18 +533,6 @@ function Editor({
     window.addEventListener('beforeunload', blockUnload);
     return () => window.removeEventListener('beforeunload', blockUnload);
   }, [hasDirtyRemarks, menuDirty, displayBusy, needsAnswerReadback]);
-  const shareText =
-    online &&
-    freshness === 'latest' &&
-    (!event.lunchEnabled || !!eventMenus) &&
-    !awaitingReadback &&
-    !hasUnconfirmedChange
-      ? () =>
-          formatLineShare(event, summary, {
-            menus: eventMenus ?? [],
-            now: Date.now(),
-          })
-      : undefined;
   // Moving a focused select in the DOM can drop keyboard focus. Apply its
   // new position in attendance order when focus leaves the row.
   const visibleSource =
@@ -632,23 +698,7 @@ function Editor({
             lunch={event.lunchEnabled}
             menus={visibleMenus}
             onChange={setFilters}
-            onOpenAttendance={() => setShowAttendance(true)}
           />
-          {showAttendance && (
-            <AttendanceList
-              rows={confirmed}
-              carpoolEnabled={event.carpoolEnabled}
-              isUnconfirmed={(memberId) => {
-                const state = queues.get(memberId)?.state;
-                return (
-                  state === 'saving' ||
-                  state === 'conflict' ||
-                  state === 'uncertain'
-                );
-              }}
-              onClose={() => setShowAttendance(false)}
-            />
-          )}
           {visible.length === 0 && (
             <Text>
               {confirmed.length
@@ -677,16 +727,33 @@ function Editor({
           ))}
           {visible.length > 0 && (
             <header
-              className={`${answerRowGrid} ${answerColumns(event)} text-xs font-semibold text-secondary`}
+              className={`${answerRowGrid} ${answerColumns(event)} border border-transparent text-xs font-semibold text-secondary`}
             >
-              <Text as="span">選手</Text>
-              <Text as="span">出欠</Text>
-              {event.carpoolEnabled && <Text as="span">乗合</Text>}
-              {event.lunchEnabled && <Text as="span">お弁当</Text>}
-              <Text as="span">備考</Text>
+              <Text as="span" type="inherit">
+                選手
+              </Text>
+              <Text as="span" type="inherit">
+                出欠
+              </Text>
+              {event.carpoolEnabled && (
+                <Text as="span" type="inherit">
+                  乗合
+                </Text>
+              )}
+              {event.lunchEnabled && (
+                <Text as="span" type="inherit">
+                  お弁当
+                </Text>
+              )}
+              <Text as="span" type="inherit">
+                備考
+              </Text>
             </header>
           )}
-          <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
+          <ul
+            role="list"
+            className="divide-y divide-border rounded-lg border border-border bg-surface"
+          >
             {visible.map(({ memberId }) => {
               const queue = queues.get(memberId)!;
               return (
@@ -751,6 +818,7 @@ function Editor({
               (display.editablePhotos ? (
                 <EventPhotoEditor
                   photos={display.photos}
+                  feedback={photoFeedback}
                   disabled={
                     menuLocked ||
                     !online ||
@@ -759,18 +827,23 @@ function Editor({
                     displayResource.failed
                   }
                   onChange={(photo, file) =>
-                    void updateDisplay(() =>
-                      api.writeEventPhoto(
+                    void updateDisplay(async (current) => {
+                      const prepared = file && (await prepareEventPhoto(file));
+                      if (!current()) return;
+                      await api.writeEventPhoto(
                         event.id,
                         photo.slot,
                         photo.revision,
-                        file,
-                      ),
-                    )
+                        prepared,
+                      );
+                    }, photo.slot)
                   }
                 />
               ) : (
-                <EventPhotoPreviews photos={display.photos} />
+                <EventPhotoPreviews
+                  photos={display.photos}
+                  feedback={photoFeedback}
+                />
               ))}
             {canExport && menuData ? (
               <EventLunchSettings
@@ -852,8 +925,6 @@ function Editor({
         visibleLunchNumbers={visibleLunchNumbers}
         rows={summaryRows}
         stale={freshness === 'failed'}
-        shareText={shareText}
-        canExport={canExport && online}
       />
       {freshness === 'loading' && <p role="status">集計を更新中…</p>}
       {freshness === 'latest' && awaitingReadback && (

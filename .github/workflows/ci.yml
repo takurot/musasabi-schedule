@@ -30,7 +30,7 @@ jobs:
       - run: npx --no-install astryx doctor
       - run: npx --no-install astryx doctor --built dist/client
       - run: git diff --check
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: musasabi-preview-build
           path: dist/

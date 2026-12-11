@@ -676,6 +676,135 @@ it('MVP-RECOVERY keeps a row blocked until both readbacks succeed and can close 
   expect(patches).toBe(2);
 });
 
+it.each([
+  { olderStatus: 200, latestStatus: 200 },
+  { olderStatus: 404, latestStatus: 200 },
+  { olderStatus: 200, latestStatus: 503 },
+  { olderStatus: 404, latestStatus: 200, latestFirst: true },
+])(
+  'recovers an answer using the latest overlapping summary result ($olderStatus, $latestStatus, latest first $latestFirst)',
+  async ({ olderStatus, latestStatus, latestFirst }) => {
+    const other = { ...row, memberId: 'other', name: '架空 次郎' };
+    const current = { ...row, attendance: 'late', version: 2 };
+    const newest = {
+      ...current,
+      attendance: 'early',
+      version: 3,
+      remarks: '最新の備考',
+    };
+    let recovering = false;
+    let finishOlder!: (response: Response) => void;
+    let finishLatest!: (response: Response) => void;
+    const older = new Promise<Response>((resolve) => {
+      finishOlder = resolve;
+    });
+    const latest = new Promise<Response>((resolve) => {
+      finishLatest = resolve;
+    });
+    let summaryReads = 0;
+    const error = (status: number, code: string) =>
+      new Response(
+        JSON.stringify({
+          success: false,
+          data: null,
+          error: {
+            code,
+            message: 'fixture error',
+            details: null,
+          },
+        }),
+        { status },
+      );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          return url.endsWith('/other')
+            ? ok({ ...other, eventId: 'e', attendance: 'late', version: 2 })
+            : error(409, 'VERSION_CONFLICT');
+        }
+        if (url.endsWith('/participants')) {
+          return ok({
+            eventId: 'e',
+            eventDate: evt.eventDate,
+            title: evt.title,
+            participants: [
+              summaryReads >= 3 ? newest : recovering ? current : row,
+              other,
+            ],
+          });
+        }
+        if (url.endsWith('/summary')) {
+          summaryReads++;
+          if (summaryReads === 1) return ok(summary);
+          return summaryReads === 2 ? older : latest;
+        }
+        return ok(evt);
+      }),
+    );
+    const attendance = (name: string) => {
+      const input = host.querySelector(`select[aria-label="${name}の出欠"]`);
+      if (!(input instanceof HTMLSelectElement))
+        throw new Error(`Missing attendance selector for ${name}`);
+      return input;
+    };
+    await mount('/events/e');
+    await pick(attendance(row.name), 'early');
+    recovering = true;
+    await click('最新値を再取得');
+    expect(summaryReads).toBe(2);
+    await pick(attendance(other.name), 'late');
+    expect(summaryReads).toBe(3);
+
+    const settleOlder = () =>
+      act(async () => {
+        finishOlder(
+          olderStatus === 404 ? error(404, 'NOT_FOUND') : ok(summary),
+        );
+        await settle();
+      });
+    if (!latestFirst) {
+      await settleOlder();
+      expect(host.textContent).not.toContain('回答対象が見つかりません');
+      expect(host.textContent).not.toContain('最新値を取得できませんでした');
+      expect(host.textContent).not.toContain('最新値を取得しました');
+      expect(attendance(row.name).disabled).toBe(true);
+    }
+
+    await act(async () => {
+      finishLatest(
+        latestStatus === 503
+          ? new Response('offline', { status: 503 })
+          : ok({ ...summary, present: 0, early: 1, late: 1, unanswered: 0 }),
+      );
+      await settle();
+    });
+    if (latestStatus === 503) {
+      expect(
+        host.querySelector('[data-answer-row="m"]')?.textContent,
+      ).toContain('最新値を取得できませんでした');
+      expect(attendance(row.name).disabled).toBe(true);
+    } else {
+      expect(host.textContent).toContain('最新値を取得しました');
+      expect(attendance(row.name).value).toBe('early');
+      expect(host.querySelector('#summary')?.textContent).toContain('早退 1人');
+      expect(host.querySelector('#summary')?.textContent).toContain(
+        '最新の備考',
+      );
+    }
+    if (latestFirst) {
+      await settleOlder();
+      expect(host.textContent).not.toContain('回答対象が見つかりません');
+      expect(host.textContent).not.toContain('最新値を取得できませんでした');
+      expect(attendance(row.name).value).toBe('early');
+      expect(host.querySelector('#summary')?.textContent).toContain('早退 1人');
+      expect(host.querySelector('#summary')?.textContent).toContain(
+        '最新の備考',
+      );
+    }
+  },
+);
+
 it('restores focus to the recovered inline ride control instead of attendance', async () => {
   let current = row;
   vi.stubGlobal(
@@ -1247,7 +1376,7 @@ it('F4 a late old month response cannot replace the selected month', async () =>
   expect(host.textContent).not.toContain('古い応答');
 });
 
-it('opens attendance for all participants in server order and shows the last confirmed value while saving', async () => {
+it('resets the answer list to all participants in display order while an answer is saving', async () => {
   const attendees = [
     {
       ...row,
@@ -1284,28 +1413,15 @@ it('opens attendance for all participants in server order and shows the last con
     await pick(select('出欠'), 'present');
     expect(host.textContent).toContain('保存中');
     const requestCount = fetcher.mock.calls.length;
-    await click('出欠リスト');
-    const dialog = host.querySelector('dialog[open]');
-    expect(dialog?.textContent).toContain('対象者全員');
+    await click('絞り込みをリセット');
+    expect(filter.value).toBe('all');
     expect(
-      [...dialog!.querySelectorAll('th')].map((cell) => cell.textContent),
-    ).toEqual(['選手名', '出欠', '乗合', '備考']);
-    expect(
-      [...dialog!.querySelectorAll('tbody tr')].map((entry) =>
-        [...entry.querySelectorAll('td')].map((cell) => cell.textContent),
+      [...host.querySelectorAll('[data-answer-row]')].map((entry) =>
+        entry.getAttribute('data-answer-row'),
       ),
-    ).toEqual([
-      ['架空 太郎', '', '—', ''],
-      ['架空 花子', '欠席', '—', ''],
-      ['架空 二郎', '出席', '必要（区分未指定）', ''],
-    ]);
-    expect(
-      dialog?.querySelector('[aria-label="未回答（確定済み）"]'),
-    ).toBeTruthy();
-    expect(dialog?.querySelectorAll('input,textarea,select')).toHaveLength(0);
-    await click('閉じる');
-    expect(host.querySelector('dialog[open]')).toBeNull();
-    expect(filter.value).toBe('unanswered');
+    ).toEqual(['m', 'z', 'a']);
+    expect(select('架空 太郎の出欠').value).toBe('present');
+    expect(host.textContent).toContain('保存中');
     expect(fetcher).toHaveBeenCalledTimes(requestCount);
   } finally {
     await act(async () => {

@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import {
   attendanceBreakdown,
@@ -18,8 +16,6 @@ import {
   type Summary as Data,
 } from '../../shared/schemas';
 import { compactCarpoolLabels } from './answer-presentation';
-import { LineShare } from './LineShare';
-import { CsvExport } from './CsvExport';
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 const exceptionStatuses = ['late', 'early', 'absent'] as const;
 const rideDirections = ['outbound', 'return', 'round_trip'] as const;
@@ -47,22 +43,12 @@ export function Summary({
   rows,
   visibleLunchNumbers,
   stale,
-  shareText,
-  canExport = false,
 }: {
   data: Data;
   rows: Participant[];
   visibleLunchNumbers: ReadonlySet<number>;
   stale: boolean;
-  shareText?: () => string;
-  canExport?: boolean;
 }) {
-  const output = useRef<HTMLDialogElement>(null);
-  const outputButton = useRef<HTMLButtonElement>(null);
-  const [outputOpen, setOutputOpen] = useState(false);
-  useEffect(() => {
-    if (outputOpen && !output.current?.open) output.current?.showModal();
-  }, [outputOpen]);
   const attendance = attendanceBreakdown(data);
   const rides = data.carpool && carpoolBreakdown(data.carpool);
   const rideRequests = rows.filter(
@@ -87,58 +73,9 @@ export function Summary({
       className="scroll-mt-4"
     >
       <VStack gap={3}>
-        <HStack gap={2} wrap="wrap" justify="between">
-          <Heading level={2} id="summary-title">
-            日付別集計
-          </Heading>
-          {(shareText || canExport || outputOpen) && (
-            <Button
-              label="出力"
-              ref={outputButton}
-              aria-haspopup="dialog"
-              onClick={() => setOutputOpen(true)}
-            />
-          )}
-        </HStack>
-        <dialog
-          ref={output}
-          aria-labelledby="event-output-title"
-          className="m-auto w-full max-w-sm rounded-lg border border-border bg-surface p-4 text-primary"
-          onClose={() => {
-            setOutputOpen(false);
-            (shareText || canExport
-              ? outputButton.current
-              : document.getElementById('summary')
-            )?.focus();
-          }}
-        >
-          {outputOpen && (
-            <VStack gap={3}>
-              <Heading level={2} id="event-output-title">
-                出力
-              </Heading>
-              {canExport && (
-                <section aria-labelledby="csv-output-title">
-                  <VStack gap={2}>
-                    <Heading level={3} id="csv-output-title">
-                      CSV出力
-                    </Heading>
-                    <CsvExport
-                      eventId={data.eventId}
-                      carpool={!!data.carpool}
-                      lunch={!!data.lunch}
-                    />
-                  </VStack>
-                </section>
-              )}
-              <LineShare getText={shareText} />
-              <Button
-                label="出力を閉じる"
-                onClick={() => output.current?.close()}
-              />
-            </VStack>
-          )}
-        </dialog>
+        <Heading level={2} id="summary-title">
+          日付別集計
+        </Heading>
         {stale && <p role="status">集計の最新値を取得できませんでした</p>}
         <Card>
           <VStack gap={1}>
@@ -151,23 +88,27 @@ export function Summary({
                 )
                 .join(' ／ ')}
             </Text>
-            <ul>
+            <ul role="list" className="space-y-2">
               {exceptionStatuses.flatMap((status) =>
                 rows
                   .filter((row) => row.attendance === status)
                   .map((row) => (
-                    <li key={row.memberId}>
-                      <Text as="span">{row.name} </Text>
-                      <Text
-                        as="span"
-                        className={
-                          status === 'absent'
-                            ? 'bg-answer-absent text-white!'
-                            : 'bg-schedule-warning/15 text-schedule-warning!'
-                        }
-                      >
-                        {attendanceLabels[status]}
-                      </Text>
+                    <li key={row.memberId} className="grid gap-1">
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <Text as="span" className="min-w-0 wrap-anywhere">
+                          {row.name}
+                        </Text>
+                        <Text
+                          as="span"
+                          className={
+                            status === 'absent'
+                              ? 'rounded-md bg-answer-absent px-2 py-0.5 text-white!'
+                              : 'rounded-md bg-schedule-warning/15 px-2 py-0.5 text-schedule-warning!'
+                          }
+                        >
+                          {attendanceLabels[status]}
+                        </Text>
+                      </p>
                       {row.remarks?.trim() && (
                         <Text
                           as="p"
@@ -250,20 +191,28 @@ export function Summary({
                   <summary className="min-h-tap cursor-pointer py-2 text-accent focus-visible:outline-2 focus-visible:outline-accent">
                     選手別の注文内訳
                   </summary>
-                  <ul>
+                  <ul role="list" className="space-y-2">
                     {orderedLunches.map(({ row, orders }) => (
-                      <li key={row.memberId}>
-                        <Text className="wrap-anywhere">
-                          {row.name} ·{' '}
+                      <li key={row.memberId} className="grid gap-1">
+                        <p className="grid grid-cols-2 items-baseline gap-2">
+                          <Text as="span" className="min-w-0 wrap-anywhere">
+                            {row.name}
+                          </Text>
+                          <Text
+                            as="span"
+                            type="supporting"
+                            className="min-w-0 text-right wrap-anywhere"
+                          >
+                            合計 {payment(orders, menuPrices)}
+                          </Text>
+                        </p>
+                        <Text as="p" className="wrap-anywhere">
                           {orders
                             .map(
                               ({ menuNumber, quantity }) =>
                                 `#${menuNumber} × ${quantity}`,
                             )
                             .join('、')}
-                        </Text>
-                        <Text type="supporting">
-                          合計 {payment(orders, menuPrices)}
                         </Text>
                       </li>
                     ))}

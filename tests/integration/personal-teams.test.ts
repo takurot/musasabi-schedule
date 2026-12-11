@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, beforeEach, expect, it } from 'vitest';
 import { createApp } from '../../src/server/index';
 import { createCredential } from '../../src/server/security/password';
 import { digest } from '../../src/server/security/session';
@@ -8,7 +8,11 @@ import { migrate, seed } from './fixtures';
 const origin = 'https://schedule.test';
 const password = 'a fixture-only password';
 let now = Date.parse('2026-12-03T03:00:00Z');
-const app = createApp({ now: () => now, ip: () => '192.0.2.1' });
+let address = 0;
+const app = createApp({ now: () => now, ip: () => `192.0.2.${address}` });
+beforeEach(() => {
+  address++;
+});
 const bindings = {
   ...env,
   API_RATE_LIMITER: { limit: async () => ({ success: true }) },
@@ -833,4 +837,154 @@ it('returns the role attached to the new session when a switch races with a prom
   expect(
     await (await request('/me', 'GET', undefined, switched.cookie)).json(),
   ).toMatchObject({ data: { teamId: admin.teamId, role: 'admin' } });
+});
+
+async function provisioningCounts() {
+  const tables = [
+    'teams',
+    'personal_accounts',
+    'team_logins',
+    'lunch_menus',
+    'account_team_memberships',
+    'sessions',
+  ];
+  const results = await env.DB.batch<{ count: number }>(
+    tables.map((table) =>
+      env.DB.prepare(`SELECT count(*) AS count FROM ${table}`),
+    ),
+  );
+  return Object.fromEntries(
+    tables.map((table, index) => [table, results[index].results[0].count]),
+  );
+}
+
+async function expectRateLimited(response: Response) {
+  expect(response.status).toBe(429);
+  expect(response.headers.get('Retry-After')).toBe('3600');
+  expect(response.headers.get('Set-Cookie')).toBeNull();
+  expect(await response.json()).toMatchObject({
+    error: { code: 'RATE_LIMITED' },
+  });
+}
+
+it('creation limits gate public signup before account lookup and preserve invitation and expiry', async () => {
+  const owner = await loginResult(
+    await signup('quota-owner', { teamName: '作成制限の架空チーム' }),
+  );
+  for (const attempt of [1, 2]) {
+    await loginResult(
+      await signup(`quota-public-${attempt}`, { teamName: '公開作成の枠' }),
+    );
+  }
+  const before = await provisioningCounts();
+  const db = new Proxy(env.DB, {
+    get(database, property) {
+      if (property === 'prepare')
+        return (sql: string) => {
+          expect(sql).not.toContain('personal_accounts');
+          return database.prepare(sql);
+        };
+      const value: unknown = Reflect.get(database, property);
+      return typeof value === 'function' ? value.bind(database) : value;
+    },
+  });
+  await expectRateLimited(
+    await request(
+      '/auth/personal/signup',
+      'POST',
+      { loginName: 'quota-denied', password, teamName: '上限の架空チーム' },
+      undefined,
+      undefined,
+      undefined,
+      db,
+    ),
+  );
+  expect(await provisioningCounts()).toEqual(before);
+  const guest = await loginResult(
+    await signup('quota-invite', { inviteCode: await invite(owner) }),
+  );
+  expect(guest).toMatchObject({ teamId: owner.teamId, role: 'general' });
+  await loginResult(
+    await write('/account/teams', owner, { teamName: '認証済みの作成枠' }),
+  );
+
+  now += 60 * 60_000;
+  await loginResult(
+    await signup('quota-expired', { teamName: '枠が再開した架空チーム' }),
+  );
+});
+
+it('creation limits preserve stored rows and the session when signed-in creation is denied', async () => {
+  let owner = await loginResult(
+    await signup('quota-signed-in', { teamName: '作成元の架空チーム' }),
+  );
+  for (let attempt = 0; attempt < 5; attempt++) {
+    owner = await loginResult(
+      await write('/account/teams', owner, { teamName: '作成先の架空チーム' }),
+    );
+  }
+  const before = await provisioningCounts();
+  await expectRateLimited(
+    await write('/account/teams', owner, { teamName: '上限の架空チーム' }),
+  );
+  expect(await provisioningCounts()).toEqual(before);
+  expect((await request('/me', 'GET', undefined, owner.cookie)).status).toBe(
+    200,
+  );
+});
+
+it('creation limits gate concurrent creation at ten memberships and preserve invitation joins', async () => {
+  const loginName = 'quota-cap';
+  const owner = await loginResult(
+    await signup(loginName, { teamName: '所属上限の架空チーム' }),
+  );
+  const otherSession = await loginResult(
+    await request('/auth/login', 'POST', { loginName, password }),
+  );
+  const account = await accountId(loginName);
+  const groups = Array.from({ length: 8 }, (_, i) => `quota-membership-${i}`);
+  await env.DB.batch(
+    groups.flatMap((id) => [
+      env.DB.prepare('INSERT INTO teams(id,name) VALUES (?,?)').bind(id, id),
+      env.DB.prepare(
+        "INSERT INTO team_logins(id,team_id,role,login_name,password_hash,salt,iterations) VALUES (?,?,'general',?,'','',100000)",
+      ).bind(id, id, id),
+      env.DB.prepare(
+        'INSERT INTO account_team_memberships(account_id,team_id,login_id) VALUES (?,?,?)',
+      ).bind(account, id, id),
+    ]),
+  );
+
+  const before = await provisioningCounts();
+  const sessions = [owner, otherSession];
+  const attempts = await Promise.all(
+    sessions.map((session) =>
+      write('/account/teams', session, { teamName: '同時作成の架空チーム' }),
+    ),
+  );
+  expect(attempts.map(({ status }) => status).sort()).toEqual([200, 403]);
+  const deniedIndex = attempts.findIndex(({ status }) => status === 403);
+  expect(await attempts[deniedIndex].json()).toMatchObject({
+    error: { code: 'FORBIDDEN' },
+  });
+  expect(attempts[deniedIndex].headers.get('Set-Cookie')).toBeNull();
+  expect(await provisioningCounts()).toEqual({
+    ...before,
+    teams: before.teams + 1,
+    team_logins: before.team_logins + 2,
+    lunch_menus: before.lunch_menus + 5,
+    account_team_memberships: before.account_team_memberships + 1,
+  });
+  const invitationOwner = await loginResult(
+    await signup('quota-inviting', { teamName: '招待元の架空チーム' }),
+  );
+  const joined = await loginResult(
+    await write('/account/teams/join', sessions[deniedIndex], {
+      inviteCode: await invite(invitationOwner),
+    }),
+  );
+  expect(joined).toMatchObject({
+    teamId: invitationOwner.teamId,
+    role: 'general',
+  });
 });

@@ -42,22 +42,24 @@ const messages = {
 
 type LunchOrders = ReturnType<typeof answerLunchOrders>;
 export const answerRowGrid =
-  'grid min-w-0 items-center gap-0.5 px-1 sm:gap-2 sm:px-2';
+  'grid min-w-0 items-center gap-1 px-1 sm:gap-2 sm:px-2';
 export function answerColumns({
   carpoolEnabled,
   lunchEnabled,
 }: Pick<EventDetail, 'carpoolEnabled' | 'lunchEnabled'>) {
   if (carpoolEnabled && lunchEnabled)
-    return 'grid-cols-[minmax(0,1fr)_3rem_3rem_2.75rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(4.5rem,0.7fr)_minmax(3.5rem,0.7fr)_minmax(0,1.5fr)]';
+    return 'grid-cols-[minmax(0,1fr)_3.5rem_3.75rem_2.75rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(4.5rem,0.7fr)_minmax(3.5rem,0.7fr)_minmax(0,1.5fr)]';
   if (carpoolEnabled)
-    return 'grid-cols-[minmax(0,1fr)_3rem_3rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(4.5rem,0.7fr)_minmax(0,1.5fr)]';
+    return 'grid-cols-[minmax(0,1fr)_3.5rem_3.75rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(4.5rem,0.7fr)_minmax(0,1.5fr)]';
   if (lunchEnabled)
-    return 'grid-cols-[minmax(0,1fr)_3rem_2.75rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(3.5rem,0.7fr)_minmax(0,1.5fr)]';
-  return 'grid-cols-[minmax(0,1fr)_3rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(0,1.5fr)]';
+    return 'grid-cols-[minmax(0,1fr)_3.5rem_2.75rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(3.5rem,0.7fr)_minmax(0,1.5fr)]';
+  return 'grid-cols-[minmax(0,1fr)_3.5rem_minmax(0,1.15fr)] sm:grid-cols-[minmax(0,1.2fr)_minmax(4.5rem,0.7fr)_minmax(0,1.5fr)]';
 }
 
 const rowControl =
   'min-h-tap min-w-0 w-full rounded-lg border border-border bg-surface text-primary focus-visible:outline-2 focus-visible:outline-accent';
+const selectChevron =
+  'after:pointer-events-none after:absolute after:top-1/2 after:right-1.5 after:size-1.5 after:-translate-y-2/3 after:rotate-45 after:border-r after:border-b after:content-[""]';
 const readOnlyValueClass =
   'flex min-h-tap min-w-0 items-center justify-center rounded-lg text-sm sm:text-base';
 const quantityTotal = (orders: LunchOrders) =>
@@ -355,11 +357,14 @@ export function AnswerRow({
           {available ? options[value] : '-'}
         </Text>
       );
+    const lightChevron = value === 'present' || value === 'absent';
     return (
-      <label className="min-w-0">
+      <label
+        className={`relative block min-w-0 ${available ? selectChevron : ''} ${lightChevron ? 'text-white' : 'text-primary'}`}
+      >
         <select
           ref={isAttendance ? attendanceInput : carpoolInput}
-          className={`${rowControl} px-0.5 text-sm sm:px-2 sm:text-base ${legacyRide ? 'text-xs' : ''} ${background}`}
+          className={`${rowControl} block appearance-none rounded-md! ${legacyRide ? 'pr-3.5 pl-1 text-xs sm:pr-4 sm:pl-2' : 'pr-4 pl-1.5 text-sm sm:pl-2 sm:text-base'} ${background}`}
           aria-label={`${row.name}の${name}`}
           aria-describedby={legacyRide ? legacyRideHintId : undefined}
           disabled={disabled || !available}
@@ -508,7 +513,7 @@ export function AnswerRow({
           <textarea
             ref={remarksInput}
             aria-label={`${row.name}の備考`}
-            className={`${rowControl} block max-h-tap resize-none p-0.5 text-sm sm:p-2 sm:text-base`}
+            className={`${rowControl} block max-h-tap resize-none px-1.5 py-1 text-sm sm:p-2 sm:text-base`}
             rows={1}
             value={remarksDraft}
             maxLength={maxAnswerRemarksLength}

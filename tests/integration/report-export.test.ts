@@ -220,11 +220,11 @@ it('reports partial attendance, ride directions, the no-ride default, and lunch 
   await db.batch([
     db.prepare(`INSERT INTO events(id,team_id,event_date,title,event_type,status,carpool_enabled,lunch_enabled)
       VALUES ('details','demo','2026-11-28','回答区分の集計','practice','scheduled',1,1)`),
-    db.prepare(`INSERT INTO event_participants(team_id,event_id,member_id,attendance,attendance_detail,carpool,carpool_detail,lunch_type)
-      VALUES ('demo','details','m1','present','late','required','outbound',2),
-        ('demo','details','m2','present','early','required','return',0),
-        ('demo','details','m3','present',NULL,'required','round_trip',0),
-        ('demo','details','m4','present',NULL,'unanswered',NULL,0)`),
+    db.prepare(`INSERT INTO event_participants(team_id,event_id,member_id,attendance,attendance_detail,carpool,carpool_detail,lunch_type,lunch_quantity)
+      VALUES ('demo','details','m1','present','late','required','outbound',2,3),
+        ('demo','details','m2','present','early','required','return',0,NULL),
+        ('demo','details','m3','present',NULL,'required','round_trip',0,NULL),
+        ('demo','details','m4','present',NULL,'unanswered',NULL,0,NULL)`),
   ]);
 
   const summary = await request('events/details/summary');
@@ -247,7 +247,7 @@ it('reports partial attendance, ride directions, the no-ride default, and lunch 
         notRequired: 1,
         unanswered: 0,
       },
-      lunch: { total: 1 },
+      lunch: { total: 3 },
     },
   });
   expect(
@@ -257,7 +257,7 @@ it('reports partial attendance, ride directions, the no-ride default, and lunch 
     ),
   ).toEqual([
     '選手名,学年,出欠,乗合,弁当',
-    '架空 選手一,3,遅刻,行きのみ,2',
+    '架空 選手一,3,遅刻,行きのみ,2番 3個',
     '架空 選手二,4,早退,帰りのみ,不要',
     '架空 選手三,5,出席,往復,不要',
     '除外 選手,6,出席,不要,不要',
@@ -275,7 +275,7 @@ it('reports partial attendance, ride directions, the no-ride default, and lunch 
       daily('lunch-orders', 'details'),
       'event-2026-11-28-lunch-orders.csv',
     ),
-  ).toContain('架空 選手一,3,2,1');
+  ).toContain('架空 選手一,3,2,3');
   expect(
     await csv(
       monthly('attendance', '2026-11'),

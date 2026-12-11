@@ -521,9 +521,14 @@ for (const role of ['admin', 'general'] as const) {
     await page.keyboard.press('Escape');
     await expect(theme).toBeFocused();
     await theme.press('Enter');
-    await page
-      .getByRole('menuitem', { name: 'ライト', exact: true })
-      .press('Enter');
+    await expect(
+      page.getByRole('menuitem', { name: '端末に合わせる', exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(
+      page.getByRole('menuitem', { name: 'ライト', exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(theme).toHaveAccessibleName('表示テーマ（ライト）');
     await expect(nav).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await expect(calendarDay).toBeVisible();
@@ -559,25 +564,10 @@ for (const role of ['admin', 'general'] as const) {
       page.getByRole('link', { name: '12月6日の予定に戻る' }),
     ).toHaveAttribute('href', '/schedule/2026-12-06?type=practice_game');
     await page.goto(firstEvent);
-    const attendanceList = page.getByRole('button', {
-      name: '出欠リスト',
-      exact: true,
-    });
-    await attendanceList.click();
-    const attendanceDialog = page.getByRole('dialog', {
-      name: '出欠リスト',
-      exact: true,
-    });
+    await expect(page.getByRole('heading', { name: '回答一覧' })).toBeVisible();
     await expect(
-      attendanceDialog.getByRole('columnheader', { name: '出欠' }),
-    ).toBeVisible();
-    await expect(
-      attendanceDialog.getByRole('cell', { name: /^架空/ }).first(),
-    ).toBeVisible();
-    await attendanceDialog
-      .getByRole('button', { name: '閉じる', exact: true })
-      .click();
-    await expect(attendanceList).toBeFocused();
+      page.getByRole('button', { name: '出欠リスト', exact: true }),
+    ).toHaveCount(0);
     const filter = page.getByRole('combobox', {
       name: '出欠で絞り込み',
       exact: true,

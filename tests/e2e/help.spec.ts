@@ -20,12 +20,14 @@ const chapters = [
   'answer',
   'lunch',
   'attendance',
+  'daily-summary',
+  'lunch-management',
   'players',
   'teams',
   'invite',
 ];
 
-test('opens Help from the shared header and reads all seven chapters', async ({
+test('opens Help from the shared header and reads the current guide chapters', async ({
   page,
 }, info) => {
   if (info.project.name === 'mobile')
@@ -67,9 +69,41 @@ test('opens Help from the shared header and reads all seven chapters', async ({
     await image.scrollIntoViewIfNeeded();
     await expect(image).toHaveAttribute('alt', /\S/);
     await expect
-      .poll(() => image.evaluate((item: HTMLImageElement) => item.naturalWidth))
-      .toBeGreaterThan(0);
+      .poll(() =>
+        image.evaluate((item: HTMLImageElement) => ({
+          loaded: item.naturalWidth > 0,
+          matchesDimensions:
+            item.naturalWidth === Number(item.getAttribute('width')) &&
+            item.naturalHeight === Number(item.getAttribute('height')),
+        })),
+      )
+      .toEqual({ loaded: true, matchesDimensions: true });
   }
+
+  const attendanceGuide = page.getByRole('article', {
+    name: '回答一覧で出欠を確認する',
+  });
+  await expect(
+    attendanceGuide.getByText(/^絞り込みを使っているときは/),
+  ).toBeVisible();
+  await expect(attendanceGuide.getByText(/保存済み/)).toBeVisible();
+  await expect(attendanceGuide.getByRole('img')).toHaveAccessibleName(
+    /予定詳細の回答一覧/,
+  );
+  const summaryGuide = page.getByRole('article', { name: '日付別集計を見る' });
+  await expect(summaryGuide.getByText(/絞り込んでも.*全員/)).toBeVisible();
+  await expect(summaryGuide.getByText(/選手別の注文内訳/)).toBeVisible();
+  await expect(
+    summaryGuide.getByText(/月間出欠CSV.*月間集計CSV/),
+  ).toBeVisible();
+  const lunchManagementGuide = page.getByRole('article', {
+    name: 'お弁当の選択肢と写真を管理する',
+  });
+  await expect(
+    lunchManagementGuide.getByText('管理者のみ', { exact: true }),
+  ).toBeVisible();
+  await expect(lunchManagementGuide.getByText(/編集ロック/)).toBeVisible();
+  await expect(lunchManagementGuide.getByText(/HEIC.*JPEG.*PNG/)).toBeVisible();
 
   await expect(
     page.getByText('管理者のみ', { exact: true }).first(),
@@ -77,10 +111,14 @@ test('opens Help from the shared header and reads all seven chapters', async ({
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth));
-  await page.goto('/help#invite');
-  await expect(
-    page.getByRole('heading', { name: 'ユーザーを招待・管理する' }),
-  ).toBeInViewport();
+  for (const [id, title] of [
+    ['daily-summary', '日付別集計を見る'],
+    ['lunch-management', 'お弁当の選択肢と写真を管理する'],
+    ['invite', 'ユーザーを招待・管理する'],
+  ]) {
+    await page.goto(`/help#${id}`);
+    await expect(page.getByRole('heading', { name: title })).toBeInViewport();
+  }
   await page.getByRole('link', { name: 'ホームに戻る', exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
 });
