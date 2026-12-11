@@ -38,11 +38,6 @@ export const createEvent = (clock: () => number) => async (c: Ctx) => {
   const target = targets.safeParse(event);
   if (!target.success) return failure(c, 'VALIDATION_ERROR');
   const { targetType, targetFilter } = target.data;
-  if (
-    targetFilter &&
-    new Set<string | number>(targetFilter).size !== targetFilter.length
-  )
-    return failure(c, 'VALIDATION_ERROR');
   const pending = await operation(c, parsed.data);
   if (pending.error) return pending.error;
   const { auditId, operationKey, fingerprint } = pending;

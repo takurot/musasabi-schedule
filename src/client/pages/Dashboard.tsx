@@ -14,6 +14,7 @@ import {
   attendanceBreakdownKeys,
 } from '../../shared/answer-counts';
 import { attendanceLabels } from '../../shared/answer-options';
+import { eventTypeLabels, isEventType } from '../../shared/event-input';
 import { currentMonth, moveMonth, validMonth } from '../../shared/jst';
 import type { MonthlyEvent } from '../../shared/schemas';
 import { api } from '../api/client';
@@ -24,12 +25,6 @@ import { ScheduleRegistration } from './ManageEvent';
 const readCreationMonth = (date: string) =>
   date ? api.month(date.slice(0, 7)) : Promise.resolve(null);
 
-export const eventKindLabels: Record<string, string> = {
-  practice: '練習',
-  practice_game: '練習試合',
-  official_game: '公式戦',
-  other: 'その他',
-};
 const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
 const dayLabel = (date: string) =>
   `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日（${weekdays[new Date(`${date}T00:00:00Z`).getUTCDay()]}）`;
@@ -85,7 +80,9 @@ function EventRows({
                   {event.title}
                 </Text>
                 <Text type="supporting" className="wrap-anywhere">
-                  {eventKindLabels[event.eventType] ?? event.eventType}
+                  {isEventType(event.eventType)
+                    ? eventTypeLabels[event.eventType]
+                    : event.eventType}
                   {' ・ '}
                   {event.location || '場所未定'}
                   {' ・ '}
@@ -238,7 +235,7 @@ export function Dashboard({
   const [calendar, setCalendar] = useState(false);
   const [kind, setKind] = useState(() => {
     const requested = new URLSearchParams(location.search).get('type') ?? 'all';
-    return Object.hasOwn(eventKindLabels, requested) ? requested : 'all';
+    return isEventType(requested) ? requested : 'all';
   });
   const heading = useRef<HTMLHeadingElement>(null);
   const { data, failed, retry } = useResource(month, api.month, {
@@ -358,7 +355,7 @@ export function Dashboard({
                         onChange={(e) => setKind(e.target.value)}
                       >
                         <option value="all">すべて</option>
-                        {Object.entries(eventKindLabels).map(([k, label]) => (
+                        {Object.entries(eventTypeLabels).map(([k, label]) => (
                           <option key={k} value={k}>
                             {label}
                           </option>

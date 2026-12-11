@@ -1,8 +1,15 @@
-import { operation, receiptSnapshot, withOperation } from './operation-receipt';
+import {
+  committedOperation,
+  operation,
+  receiptSnapshot,
+  withOperation,
+} from './operation-receipt';
 import { z } from 'zod';
 import {
+  activeMemberLimit,
   memberInput,
   memberPatch,
+  memberStatus,
   type MemberInput,
 } from '../../shared/member-input';
 import { failure, success, type Ctx } from '../security/http';
@@ -29,16 +36,30 @@ const csvInput = z.strictObject({
   preview: z.boolean(),
 });
 const marker = 'EXISTS(SELECT 1 FROM audit_logs WHERE id=?)';
+const listQuery = z.strictObject({
+  status: memberStatus.optional(),
+  cursor: z.string().min(1).max(128).optional(),
+});
+const pageSize = 500;
 
 export async function listMembers(c: Ctx) {
   const actor = c.get('principal');
   if (actor.role !== 'admin') return failure(c, 'FORBIDDEN');
+  const query = listQuery.safeParse(c.req.query());
+  if (!query.success) return failure(c, 'INVALID_REQUEST');
+  const { status, cursor } = query.data;
   const response = await c.env.DB.prepare(
-    `SELECT ${columns} FROM members WHERE team_id=? ORDER BY CASE WHEN display_order>0 THEN display_order ELSE 10000 END,grade,furigana IS NULL,furigana,id LIMIT 500`,
+    `SELECT ${columns} FROM members WHERE team_id=? AND id>? ${status ? 'AND status=?' : ''}
+      ORDER BY id LIMIT ?`,
   )
-    .bind(actor.teamId)
+    .bind(actor.teamId, cursor ?? '', ...(status ? [status] : []), pageSize + 1)
     .all<MemberInput & { id: string }>();
-  return success(c, { members: response.results.sort(compareMemberDisplay) });
+  const members = response.results.slice(0, pageSize);
+  return success(c, {
+    nextCursor:
+      response.results.length > pageSize ? members[pageSize - 1].id : null,
+    members: members.sort(compareMemberDisplay),
+  });
 }
 
 export const manageMembers =
@@ -96,13 +117,27 @@ export const manageMembers =
       const after = JSON.stringify(outputs);
       const outcome =
         mode === 'import' ? { count: values.length } : { id: keys[0] };
-      const constrain = original
-        ? `AND EXISTS (SELECT 1 FROM members WHERE team_id=? AND id=? AND ${['last_name', 'first_name', 'grade', 'furigana', 'group_name', 'status', 'jersey_number', 'joined_at', 'left_at', 'display_order'].map((column) => `${column} IS ?`).join(' AND ')})`
-        : '';
+      const unchanged = original
+        ? `EXISTS (SELECT 1 FROM members WHERE team_id=? AND id=? AND ${['last_name', 'first_name', 'grade', 'furigana', 'group_name', 'status', 'jersey_number', 'joined_at', 'left_at', 'display_order'].map((column) => `${column} IS ?`).join(' AND ')})`
+        : '1';
+      const originalBindings = original
+        ? [team, original.id, ...bound(original)]
+        : [];
+      const activeAdded =
+        values.filter((value) => value.status === 'active').length -
+        Number(original?.status === 'active');
+      const withinCapacity =
+        "(?<=0 OR (SELECT count(*) FROM members WHERE team_id=? AND status='active')+?<=?)";
+      const capacityBindings = [
+        activeAdded,
+        team,
+        activeAdded,
+        activeMemberLimit,
+      ];
       const audit = db
         .prepare(
           `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at,operation_key)
-    SELECT ?,?,?,?,?,'member',?,?,?,?,? WHERE ${currentSession} ${constrain}`,
+    SELECT ?,?,?,?,?,'member',?,?,?,?,? WHERE ${currentSession} AND ${unchanged} AND ${withinCapacity}`,
         )
         .bind(
           auditId,
@@ -116,7 +151,8 @@ export const manageMembers =
           at,
           operationKey,
           ...identity,
-          ...(original ? [team, original.id, ...bound(original)] : []),
+          ...originalBindings,
+          ...capacityBindings,
         );
       const updates = values.flatMap((value, i) => {
         const write = original
@@ -157,12 +193,32 @@ export const manageMembers =
                 .bind(values.length, auditId),
             ]
           : updates;
-      const [active, staged, write] = await db.batch<{ active?: number }>([
-        db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
+      const [checks, staged, write] = await db.batch<{
+        active: number;
+        unchanged: number;
+        withinCapacity: number;
+      }>([
+        db
+          .prepare(
+            `SELECT ${currentSession} AS active, ${unchanged} AS unchanged, ${withinCapacity} AS withinCapacity`,
+          )
+          .bind(...identity, ...originalBindings, ...capacityBindings),
         audit,
         ...importWrite,
       ]);
-      if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
+      const {
+        active,
+        unchanged: current,
+        withinCapacity: hasRoom,
+      } = checks.results[0];
+      if (!active) return failure(c, 'UNAUTHORIZED');
+      if (!current) return failure(c, 'VERSION_CONFLICT');
+      if (!hasRoom) {
+        return (
+          (await committedOperation(c, operationKey, fingerprint)) ??
+          failure(c, 'VALIDATION_ERROR', { activeMemberLimit })
+        );
+      }
       if (!staged.meta.changes) return failure(c, 'VERSION_CONFLICT');
       if (write.meta.changes !== values.length)
         throw new Error('Member write did not commit');

@@ -62,7 +62,7 @@ export function MonthlyReport({ canExport = false }: { canExport?: boolean }) {
           <VStack gap={6} paddingBlockEnd={4}>
             <HStack gap={3} vAlign="center" wrap="wrap">
               <Heading level={1}>月間集計</Heading>
-              <Button label="日付別集計" href="/summary" />
+              <Button label="この月の予定を開く" href={`/?month=${month}`} />
             </HStack>
             <HStack gap={3} vAlign="center" wrap="wrap">
               <Button

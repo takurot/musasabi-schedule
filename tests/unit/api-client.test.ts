@@ -109,3 +109,61 @@ it.each([false, true])(
     expect(fetchMock).toHaveBeenCalledTimes(lookupStarted ? 2 : 1);
   },
 );
+
+const memberPage = (
+  id: string,
+  displayOrder: number,
+  nextCursor: string | null,
+) =>
+  Response.json({
+    success: true,
+    data: {
+      members: [
+        {
+          id,
+          lastName: '架空',
+          firstName: '選手',
+          grade: 1,
+          status: 'active',
+          displayOrder,
+        },
+      ],
+      nextCursor,
+    },
+    error: null,
+  });
+
+it('reads all roster pages and orders the combined result for display', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(memberPage('a', 2, 'a'))
+    .mockResolvedValueOnce(memberPage('b', 1, null));
+  vi.stubGlobal('fetch', fetchMock);
+  expect((await api.members()).members.map(({ id }) => id)).toEqual(['b', 'a']);
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    '/api/members',
+    '/api/members?cursor=a',
+  ]);
+});
+
+it('stops the roster read if the server repeats a cursor', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockImplementation(async () => memberPage('a', 1, 'a'));
+  vi.stubGlobal('fetch', fetchMock);
+  await expect(api.members()).rejects.toThrow('選手一覧を取得できませんでした');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it('discards the paged roster if the session changes during a read', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(memberPage('a', 1, 'a'))
+    .mockImplementationOnce(async () => {
+      advanceSessionGeneration();
+      return memberPage('b', 2, 'b');
+    });
+  vi.stubGlobal('fetch', fetchMock);
+  await expect(api.members()).rejects.toThrow('ログイン状態が変わりました');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});

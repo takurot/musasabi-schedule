@@ -12,7 +12,11 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { memberRecord, type MemberInput } from '../../shared/member-input';
+import {
+  activeMemberLimit,
+  memberRecord,
+  type MemberInput,
+} from '../../shared/member-input';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
 
@@ -31,10 +35,17 @@ const states = {
   withdrawn: '退団',
   graduated: '卒団',
 };
-const describe = (cause: unknown) =>
-  cause instanceof Rejected
-    ? cause.message
-    : '処理の結果を確認できません。選手一覧を再取得してください。';
+const limitError = z.object({
+  activeMemberLimit: z.literal(activeMemberLimit),
+});
+const describe = (cause: unknown) => {
+  if (!(cause instanceof Rejected))
+    return '処理の結果を確認できません。選手一覧を再取得してください。';
+  return cause.code === 'VALIDATION_ERROR' &&
+    limitError.safeParse(cause.details).success
+    ? `在籍中の選手は${activeMemberLimit}人まで登録できます。`
+    : cause.message;
+};
 const csvErrors = z.object({
   rows: z.array(z.object({ row: z.number(), message: z.string() })),
 });
@@ -137,12 +148,10 @@ export function ManageMembers() {
             {list.failed && (
               <VStack gap={2}>
                 <output role="alert">一覧を取得できませんでした</output>
-                {awaitingRecovery && (
-                  <Button label="選手一覧を再取得" onClick={refresh} />
-                )}
+                <Button label="選手一覧を再取得" onClick={refresh} />
               </VStack>
             )}
-            {awaitingRecovery && !list.failed && (
+            {list.pending && (
               <output role="status">選手一覧を再取得しています…</output>
             )}
             <ul aria-label="選手一覧" className="grid gap-2">
@@ -329,7 +338,7 @@ function MemberEditor({
               finish();
             } catch (cause) {
               if (cause instanceof Rejected) {
-                setError(cause.message);
+                setError(describe(cause));
               } else {
                 setUncertain(true);
                 setError(

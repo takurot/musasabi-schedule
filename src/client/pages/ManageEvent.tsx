@@ -26,6 +26,8 @@ import {
 import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
 import {
   eventRecurrenceInput,
+  eventTypeLabels,
+  targets,
   eventInput,
   type managedEventInput,
   type recurrenceScope,
@@ -46,7 +48,10 @@ import {
 import { TrashIcon } from '../components/EventDisplaySettings';
 import { api, Rejected } from '../api/client';
 import { useResource } from '../hooks/useResource';
-import { HomeNavigationContext } from '../components/HomeLink';
+import {
+  HomeNavigationContext,
+  useHomeNavigation,
+} from '../components/HomeLink';
 import { ScheduleFormDialog } from '../components/ScheduleFormDialog';
 
 type Draft = z.infer<typeof eventInput>;
@@ -68,15 +73,6 @@ const readDraft = async (id: string) => {
   return { event, menus: await api.eventLunchMenus(id) };
 };
 type EditorData = Awaited<ReturnType<typeof readDraft>>;
-const types = {
-  practice: '通常練習',
-  practice_game: '練習試合',
-  official_game: '公式試合',
-  tournament: '大会',
-  event: 'イベント',
-  meeting: '保護者会',
-  other: 'その他',
-};
 const fields = {
   title: '予定名',
   eventDate: '開催日（YYYY-MM-DD）',
@@ -313,6 +309,7 @@ function Editor({
   const [deletionUncertain, setDeletionUncertain] = useState(false);
   const [uncertainDate, setUncertainDate] = useState<string>();
   const navigation = useContext(HomeNavigationContext);
+  const guardCancel = useHomeNavigation();
   const [discardNavigation, setDiscardNavigation] = useState<() => void>();
   const dirty =
     JSON.stringify(draft) !== JSON.stringify(initialDraft) ||
@@ -397,7 +394,9 @@ function Editor({
         : draft.targetType === 'all'
           ? null
           : draft.targetType === 'grades'
-            ? values.map(Number)
+            ? values.map((value) =>
+                /^[1-6]$/.test(value) ? Number(value) : value,
+              )
             : values,
       ...(eventLunchMenus.length > 0 && menusChanged && { eventLunchMenus }),
     });
@@ -416,6 +415,20 @@ function Editor({
           : key === 'mapUrl'
             ? '地図のURLは http:// または https:// で始まる400文字以内のURLを入力してください。'
             : `${label}を確認してください。`,
+      );
+      return;
+    }
+    const target = targets.safeParse(validated.data);
+    if (!target.success) {
+      const targetType = validated.data.targetType;
+      setError(
+        bulkEdit
+          ? '保存済みの対象条件を確認してください。'
+          : targetType === 'grades'
+            ? '対象学年は1〜6の数字を重複なしで入力してください。'
+            : targetType === 'groups'
+              ? '対象グループを重複なしで入力してください（60文字以内、最大40件）。'
+              : '対象選手を1〜80人選択してください。',
       );
       return;
     }
@@ -438,6 +451,7 @@ function Editor({
       const result = await api.writeEvent(
         {
           ...input,
+          ...target.data,
           ...(deadlinePreview && { deadlinePreview }),
           ...(recurrence && { recurrence }),
           ...(bulkEdit && { recurrenceScope: scope }),
@@ -593,7 +607,7 @@ function Editor({
                 update('eventType', e.target.value as Draft['eventType'])
               }
             >
-              {Object.entries(types).map(([value, label]) => (
+              {Object.entries(eventTypeLabels).map(([value, label]) => (
                 <option value={value} key={value}>
                   {label}
                 </option>
@@ -710,6 +724,7 @@ function Editor({
               <Button
                 label={cancelLabel}
                 href={cancelUrl}
+                onClick={guardCancel}
                 size="lg"
                 isDisabled={busy}
               />
@@ -824,7 +839,7 @@ function MemberPicker({
   filter: string;
   onChange: (value: string) => void;
 }) {
-  const resource = useResource('event-members', api.members);
+  const resource = useResource('event-members', api.activeMembers);
   const selected = new Set(
     filter
       .split(',')
@@ -835,7 +850,15 @@ function MemberPicker({
     <fieldset>
       <legend>対象の選手</legend>
       <VStack gap={2}>
-        {resource.failed && <Text>選手を取得できませんでした。</Text>}
+        {resource.failed && (
+          <VStack gap={2}>
+            <Text as="p" role="alert">
+              選手を取得できませんでした。
+            </Text>
+            <Button label="対象選手を再取得" onClick={resource.retry} />
+          </VStack>
+        )}
+        {resource.pending && <output>対象選手を読み込み中…</output>}
         {resource.data?.members
           .filter((member) => member.status === 'active')
           .map((member) => (

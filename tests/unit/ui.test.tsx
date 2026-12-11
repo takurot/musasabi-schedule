@@ -222,6 +222,45 @@ it('shows the schedule, month changes, controls, filtered empty state and retrie
   await click('今月');
   expect(host.textContent).toContain('2026年12月');
 });
+it.each([
+  ['tournament', '大会'],
+  ['event', 'イベント'],
+  ['meeting', '保護者会'],
+])(
+  'filters the schedule by %s from the URL and the dropdown',
+  async (kind, label) => {
+    const counts = { present: 0, absent: 0, unanswered: 2 };
+    const entries = [
+      { ...evt, ...counts, eventType: kind },
+      { ...evt, ...counts, id: 'other', title: '別の予定', eventType: 'other' },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ok({ month: '2026-12', events: entries })),
+    );
+    await mount(`/?month=2026-12&type=${kind}`);
+    const filter = select('予定種別');
+    expect([...filter.options].map((option) => option.textContent)).toEqual([
+      'すべて',
+      '通常練習',
+      '練習試合',
+      '公式試合',
+      '大会',
+      'イベント',
+      '保護者会',
+      'その他',
+    ]);
+    expect(filter.value).toBe(kind);
+    expect(host.querySelector('a[href="/events/e"]')?.textContent).toContain(
+      label,
+    );
+    expect(host.querySelector('a[href="/events/other"]')).toBeNull();
+    await pick(filter, 'other');
+    expect(host.textContent).toContain('別の予定');
+    expect(host.querySelector('a[href="/events/e"]')).toBeNull();
+  },
+);
+
 it('opens all offered quantities and prevents increasing a stopped order while saving', async () => {
   const event = { ...evt, id: 'lunch-quantity' };
   let participant: Participant = {
@@ -1181,11 +1220,55 @@ it('MVP-OVERVIEW shows event kind and hides unspecified ending times', async () 
     ),
   );
   await mount('/events/e');
-  expect(host.textContent).toContain('種別：公式戦');
+  expect(host.textContent).toContain('種別：公式試合');
   expect(host.textContent).toContain('集合：08:30');
   expect(host.textContent).toContain('開始：09:00');
   expect(host.textContent).not.toContain('終了：');
 });
+
+it.each([
+  {
+    mapUrl: 'https://example.com/field',
+    opponent: '架空クラブ',
+    description: '集合は正門\n持ち物は水筒',
+  },
+  { mapUrl: 'javascript:void(0)', opponent: null, description: null },
+  { mapUrl: null, opponent: null, description: null },
+])(
+  'only shows provided event details and a safe map link ($mapUrl)',
+  async (fields) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/participants'))
+          return ok({
+            eventId: 'e',
+            eventDate: evt.eventDate,
+            title: evt.title,
+            participants: [row],
+          });
+        if (url.endsWith('/summary')) return ok(summary);
+        return ok({ ...evt, ...fields, eventType: 'tournament' });
+      }),
+    );
+    await mount('/events/e');
+    const link = [...host.querySelectorAll('a')].find(
+      (a) => a.textContent === '地図を開く',
+    );
+    expect(host.textContent).toContain('種別：大会');
+    if (fields.opponent && fields.description) {
+      expect(host.textContent).toContain('対戦相手：架空クラブ');
+      expect(host.textContent).toContain(fields.description);
+      expect(link?.href).toBe(fields.mapUrl);
+      expect(link?.target).toBe('_blank');
+      expect(link?.rel.split(' ').sort()).toEqual(['noopener', 'noreferrer']);
+    } else {
+      expect(host.textContent).not.toContain('対戦相手');
+      expect(link).toBeUndefined();
+      expect(host.querySelector('a[href^="javascript:"]')).toBeNull();
+    }
+  },
+);
 
 it('MVP-SUMMARY preserves successful save while summary loads, fails and manually retries', async () => {
   let summaryReads = 0;

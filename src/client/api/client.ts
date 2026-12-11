@@ -17,6 +17,7 @@ import {
   type EventLunchMenuEdit,
 } from '../../shared/lunch-menu';
 import { memberRecord } from '../../shared/member-input';
+import { compareMemberDisplay } from '../../shared/member-order';
 import {
   confirmedAnswerFromWire,
   eventDetail,
@@ -159,6 +160,34 @@ async function tracked<T extends z.ZodType>(
       );
     }
   }
+}
+const memberPage = z.object({
+  members: z.array(memberRecord),
+  nextCursor: z.string().nullish(),
+});
+async function readMembers(status?: 'active') {
+  const team = activeTeamId() ?? '';
+  const generation = sessionGeneration;
+  const query = new URLSearchParams();
+  if (status) query.set('status', status);
+  const members: z.infer<typeof memberRecord>[] = [];
+  for (;;) {
+    const search = query.toString();
+    const page = await request(
+      search ? `/members?${search}` : '/members',
+      memberPage,
+      undefined,
+      team,
+    );
+    if (generation !== sessionGeneration || team !== (activeTeamId() ?? ''))
+      throw new Error('ログイン状態が変わりました');
+    members.push(...page.members);
+    if (!page.nextCursor) break;
+    if (page.nextCursor === query.get('cursor'))
+      throw new Error('選手一覧を取得できませんでした');
+    query.set('cursor', page.nextCursor);
+  }
+  return { members: members.sort(compareMemberDisplay) };
 }
 const eventPath = (id: string) => `/events/${encodeURIComponent(id)}`;
 const session = z.object({
@@ -305,8 +334,8 @@ export const api = {
     }),
   removeEvent: (id: string) =>
     request(eventPath(id), z.object({ id: z.string() }), { method: 'DELETE' }),
-  members: () =>
-    request('/members', z.object({ members: z.array(memberRecord) })),
+  members: () => readMembers(),
+  activeMembers: () => readMembers('active'),
   writeMember: (value: unknown, id?: string) =>
     tracked(
       id ? `/members/${encodeURIComponent(id)}` : '/members',

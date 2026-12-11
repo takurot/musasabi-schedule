@@ -7,7 +7,12 @@ import { migrate, seed } from './fixtures';
 const now = Date.parse('2026-12-01T00:00:00Z'),
   origin = 'https://schedule.test';
 const app = createApp({ now: () => now, ip: () => '192.0.2.17' });
-const tokens = { admin: 'a'.repeat(64), general: 'b'.repeat(64) };
+const tokens = {
+  admin: 'a'.repeat(64),
+  general: 'b'.repeat(64),
+  history: 'c'.repeat(64),
+  capacity: 'd'.repeat(64),
+};
 const call = (
   method: string,
   path: string,
@@ -285,6 +290,192 @@ it('reads back an import receipt and rejects reuse with different data', async (
     (await call('GET', `/api/admin/operations/${key}`, undefined, 'general'))
       .status,
   ).toBe(403);
+});
+
+async function rosterFixture(fixture: 'history' | 'capacity') {
+  const team = `roster-${fixture}`;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO teams(id,name) VALUES (?,'架空別チーム')").bind(
+      team,
+    ),
+    env.DB.prepare(
+      `INSERT INTO team_logins(id,team_id,role,login_name,password_hash,salt,iterations)
+      VALUES (?,?,'admin',?,'fixture','fixture',100000)`,
+    ).bind(fixture, team, fixture),
+    env.DB.prepare(
+      'INSERT INTO sessions(id_hash,login_id,last_used_at) VALUES (?,?,?)',
+    ).bind(await digest(tokens[fixture]), fixture, new Date(now).toISOString()),
+  ]);
+  return {
+    team,
+    request: (
+      method: string,
+      path: string,
+      body?: object,
+      operationId?: string,
+    ) => call(method, path, body, fixture, operationId),
+  };
+}
+
+it('pages historical players and retrieves active players independently', async () => {
+  const { team, request } = await rosterFixture('history');
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO members(id,team_id,last_name,first_name,grade,display_order)
+      VALUES ('history-active',?,'架空','現役',1,2)`,
+    ).bind(team),
+    env.DB.prepare(
+      `WITH RECURSIVE numbers(n) AS (
+      VALUES (1) UNION ALL SELECT n+1 FROM numbers WHERE n<501
+    ) INSERT INTO members(id,team_id,last_name,first_name,grade,status,display_order)
+      SELECT printf('000-history-%04d',n),?,'架空','卒団',1,'graduated',
+        CASE WHEN n=500 THEN 1 ELSE 2 END FROM numbers`,
+    ).bind(team),
+  ]);
+  type Page = {
+    data: {
+      members: { id: string; status: string }[];
+      nextCursor: string | null;
+    };
+  };
+  const read = async (query: string) => {
+    const response = await request('GET', `/api/members${query}`);
+    expect(response.status).toBe(200);
+    return (await response.json<Page>()).data;
+  };
+
+  const first = await read('');
+  expect(first.members).toHaveLength(500);
+  expect(first.members[0]?.id).toBe('000-history-0500');
+  expect(first.members.every((member) => member.status === 'graduated')).toBe(
+    true,
+  );
+  if (!first.nextCursor) throw new Error('Expected another page of players');
+  const second = await read(`?cursor=${encodeURIComponent(first.nextCursor)}`);
+  expect(second.nextCursor).toBeNull();
+  const all = [...first.members, ...second.members].map((member) => member.id);
+  expect(new Set(all).size).toBe(all.length);
+  expect(all).toContain('000-history-0501');
+  expect(all).toContain('history-active');
+  expect(all).not.toContain('demo-member-01');
+
+  const active = await read('?status=active');
+  expect(active.nextCursor).toBeNull();
+  expect(active.members).toEqual([
+    expect.objectContaining({ id: 'history-active', status: 'active' }),
+  ]);
+  expect((await request('GET', '/api/members?status=deleted')).status).toBe(
+    400,
+  );
+  expect((await request('GET', '/api/members?cursor=')).status).toBe(400);
+});
+
+it('atomically enforces the active roster limit for imports, registrations and reactivation', async () => {
+  const { team, request } = await rosterFixture('capacity');
+  const activeCount = () =>
+    env.DB.prepare(
+      "SELECT count(*) AS n FROM members WHERE team_id=? AND status='active'",
+    )
+      .bind(team)
+      .first<number>('n');
+  await env.DB.prepare(
+    `WITH RECURSIVE numbers(n) AS (
+      VALUES (1) UNION ALL SELECT n+1 FROM numbers WHERE n<499
+    ) INSERT INTO members(id,team_id,last_name,first_name,grade)
+      SELECT printf('limit-%04d',n),?,'架空','在籍',1 FROM numbers`,
+  )
+    .bind(team)
+    .run();
+  expect(await activeCount()).toBe(499);
+
+  const csv = {
+    csv: '姓,名,学年,在籍状態\n架空,一括甲,1,active\n架空,一括乙,1,active\n架空,一括歴,1,graduated',
+    preview: false,
+  };
+  const importKey = crypto.randomUUID();
+  const auditCount = () =>
+    env.DB.prepare(
+      "SELECT count(*) AS n FROM audit_logs WHERE team_id=? AND entity_type='member'",
+    )
+      .bind(team)
+      .first<number>('n');
+  const before = await auditCount();
+  const rejectedImport = await request(
+    'POST',
+    '/api/members/import',
+    csv,
+    importKey,
+  );
+  expect(rejectedImport.status).toBe(422);
+  expect(await rejectedImport.json()).toMatchObject({
+    error: { code: 'VALIDATION_ERROR', details: { activeMemberLimit: 500 } },
+  });
+  expect(await auditCount()).toBe(before);
+  expect(
+    (await request('GET', `/api/admin/operations/${importKey}`)).status,
+  ).toBe(404);
+  expect(
+    await env.DB.prepare(
+      "SELECT id FROM members WHERE team_id=? AND first_name LIKE '一括%'",
+    )
+      .bind(team)
+      .first(),
+  ).toBeNull();
+
+  const payload = { lastName: '架空', firstName: '上限', grade: 1 };
+  const key = crypto.randomUUID();
+  const register = (operationId: string) =>
+    request('POST', '/api/members', payload, operationId);
+  const duplicate = await Promise.all([register(key), register(key)]);
+  expect(duplicate.map((result) => result.status)).toEqual([200, 200]);
+  expect(await duplicate[0].json()).toEqual(await duplicate[1].json());
+  expect(await activeCount()).toBe(500);
+  expect(await auditCount()).toBe(Number(before) + 1);
+  expect((await register(crypto.randomUUID())).status).toBe(422);
+
+  const history = await request('POST', '/api/members', {
+    ...payload,
+    status: 'inactive',
+  });
+  expect(history.status).toBe(200);
+  const {
+    data: { id },
+  } = await history.json<{ data: { id: string } }>();
+  const activePatch = { status: 'active' };
+  const reactivation = () =>
+    request('PATCH', `/api/members/${id}`, activePatch);
+  expect((await reactivation()).status).toBe(422);
+  expect(
+    (await request('PATCH', '/api/members/limit-0001', { jerseyNumber: 14 }))
+      .status,
+  ).toBe(200);
+  expect(
+    (
+      await request('PATCH', '/api/members/limit-0002', {
+        status: 'graduated',
+      })
+    ).status,
+  ).toBe(200);
+  const reactivateKey = crypto.randomUUID();
+  const retries = await Promise.all(
+    Array.from({ length: 2 }, () =>
+      request('PATCH', `/api/members/${id}`, activePatch, reactivateKey),
+    ),
+  );
+  expect(retries.map((response) => response.status)).toEqual([200, 200]);
+  expect(await retries[0].json()).toEqual(await retries[1].json());
+  expect(await activeCount()).toBe(500);
+
+  expect(
+    (await request('PATCH', '/api/members/limit-0003', { status: 'withdrawn' }))
+      .status,
+  ).toBe(200);
+  const race = await Promise.all([
+    register(crypto.randomUUID()),
+    register(crypto.randomUUID()),
+  ]);
+  expect(race.map((result) => result.status).sort()).toEqual([200, 422]);
+  expect(await activeCount()).toBe(500);
 });
 
 it('keeps reads private and rejects invalid bulk preview and malformed CSV formats', async () => {

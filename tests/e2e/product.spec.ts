@@ -32,6 +32,78 @@ async function openLunchAnswer(page: Page, row: Locator) {
   return page.getByRole('dialog', { name: 'お弁当の注文', exact: true });
 }
 
+test('v0.5.2 uses the report month and recovers from an unknown URL', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date(e2eNow));
+  await login(page, 'general');
+  await page.goto('/reports');
+  await page.getByRole('button', { name: '前月', exact: true }).click();
+  const schedule = page.getByRole('link', { name: 'この月の予定を開く' });
+  await expect(schedule).toHaveAttribute('href', '/?month=2026-11');
+  await schedule.click();
+  await expect(page.getByRole('heading', { name: /月間予定/ })).toBeVisible();
+  await expect(page).toHaveURL(/\?month=2026-11$/);
+  await page.goto('/admin/unknown-page');
+  await expect(
+    page.getByRole('heading', { name: /ページが見つかりません/ }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'ホームに戻る' }).click();
+  await expect(page.getByRole('heading', { name: /月間予定/ })).toBeVisible();
+});
+
+test('v0.5.2 displays event metadata and keeps an unsaved admin draft', async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date(e2eNow));
+  await login(page);
+  const title = `架空大会 ${info.project.name}`;
+  const created = await page.request.post('/api/events', {
+    headers: { Origin: new URL(page.url()).origin },
+    data: {
+      title,
+      eventType: 'tournament',
+      eventDate: '2026-12-09',
+      targetType: 'all',
+      opponent: '架空クラブ',
+      mapUrl: 'https://example.com/field',
+      description: '集合は正門\n持ち物は水筒',
+    },
+  });
+  expect(created.status()).toBe(200);
+  const {
+    data: { id },
+  } = (await created.json()) as { data: { id: string } };
+  await page.goto('/?month=2026-12&type=tournament');
+  await expect(page.getByRole('combobox', { name: '予定種別' })).toHaveValue(
+    'tournament',
+  );
+  await page.getByRole('link', { name: new RegExp(title) }).click();
+  await expect(page.getByText('種別：大会', { exact: true })).toBeVisible();
+  await expect(page.getByText('対戦相手：架空クラブ')).toBeVisible();
+  await expect(page.getByText(/集合は正門\s+持ち物は水筒/)).toHaveCSS(
+    'white-space',
+    'pre-wrap',
+  );
+  await expect(page.getByRole('link', { name: '地図を開く' })).toHaveAttribute(
+    'href',
+    'https://example.com/field',
+  );
+  await page.getByRole('link', { name: '予定を編集' }).click();
+  const eventName = page.getByRole('textbox', { name: '予定名' });
+  await eventName.fill('架空の未保存名');
+  await page.getByRole('link', { name: '回答に戻る' }).click();
+  await expect(
+    page.getByRole('alertdialog', { name: '未保存の変更を破棄しますか？' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '編集を続ける' }).click();
+  await expect(eventName).toHaveValue('架空の未保存名');
+  await page.getByRole('link', { name: '回答に戻る' }).click();
+  await page.getByRole('button', { name: '破棄する' }).click();
+  await expect(page).toHaveURL(new RegExp(`/events/${id}$`));
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+});
+
 test('TC-026 ignores legacy child filters and the old operator setting', async ({
   page,
 }) => {
