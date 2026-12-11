@@ -72,11 +72,6 @@ export const editEvent = (clock: () => number) => async (c: Ctx) => {
   const target = targets.safeParse(parsed.data);
   if (!target.success) return failure(c, 'VALIDATION_ERROR');
   const { targetType, targetFilter } = target.data;
-  if (
-    targetFilter &&
-    new Set<string | number>(targetFilter).size !== targetFilter.length
-  )
-    return failure(c, 'VALIDATION_ERROR');
   const {
     confirmation,
     recurrenceScope,

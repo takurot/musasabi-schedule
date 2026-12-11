@@ -15,6 +15,11 @@ import {
 } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { validScheduleDate } from '../../shared/jst';
+import {
+  eventMapUrl,
+  eventTypeLabels,
+  isEventType,
+} from '../../shared/event-input';
 import type { EventPhotoSlot } from '../../shared/event-display';
 import type { LunchMenu } from '../../shared/lunch-menu';
 import type {
@@ -46,7 +51,6 @@ import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
 import { eventResponseState } from '../lib/event-response';
-import { eventKindLabels } from './Dashboard';
 import {
   PhotoPreparationError,
   prepareEventPhoto,
@@ -552,6 +556,8 @@ function Editor({
       (queues.get(id)?.pinned ?? false),
   );
 
+  const mapUrl = eventMapUrl.safeParse(event.mapUrl);
+
   return (
     <VStack gap={4}>
       {helpWaiting && answerSaving && (
@@ -610,12 +616,35 @@ function Editor({
           </HStack>
           <HStack gap={2} wrap="wrap">
             <Text>
-              種別：{eventKindLabels[event.eventType] ?? event.eventType}
+              種別：
+              {isEventType(event.eventType)
+                ? eventTypeLabels[event.eventType]
+                : event.eventType}
             </Text>
             {event.location && (
               <Text className="min-w-0 wrap-anywhere">{event.location}</Text>
             )}
           </HStack>
+          {event.opponent?.trim() && (
+            <Text className="min-w-0 wrap-anywhere">
+              対戦相手：{event.opponent}
+            </Text>
+          )}
+          {event.description?.trim() && (
+            <Text as="p" className="min-w-0 whitespace-pre-wrap wrap-anywhere">
+              {event.description}
+            </Text>
+          )}
+          {mapUrl.success && (
+            <a
+              href={mapUrl.data}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-tap w-fit items-center rounded-lg text-accent underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              地図を開く
+            </a>
+          )}
           {display && (
             <EventDuty
               surname={display.dutySurname}

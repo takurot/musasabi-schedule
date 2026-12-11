@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Layout, LayoutContent, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -131,20 +131,25 @@ function TeamSettings() {
   const audit = useResource('audit', api.audit);
   const [choice, setChoice] = useState<'full_name' | 'last_name'>();
   const [message, setMessage] = useState('');
+  const saving = useRef(false);
+  const [pending, setPending] = useState(false);
   const mode = choice ?? settings.data?.memberNameDisplay;
   return (
     <section>
       <VStack gap={4}>
         <Heading level={2}>選手の表示名</Heading>
         {settings.failed && (
-          <output role="alert">現在の設定を取得できませんでした</output>
+          <VStack gap={2}>
+            <output role="alert">現在の設定を取得できませんでした</output>
+            <Button label="表示名設定を再取得" onClick={settings.retry} />
+          </VStack>
         )}
         <label className="grid gap-2">
           一般ログインの表示
           <select
             className="min-h-tap"
             value={mode ?? ''}
-            disabled={!settings.data}
+            disabled={!settings.data || pending}
             onChange={(event) =>
               setChoice(
                 event.target.value === 'last_name' ? 'last_name' : 'full_name',
@@ -158,18 +163,30 @@ function TeamSettings() {
         <Button
           label="表示名設定を保存"
           isDisabled={!settings.data || !mode}
+          isLoading={pending}
           clickAction={async () => {
-            if (!mode) return;
+            if (!settings.data || !mode || saving.current) return;
+            saving.current = true;
+            setPending(true);
+            setMessage('');
             try {
               await api.writeTeamSettings(mode);
               setMessage('表示名設定を保存しました');
+              setChoice(undefined);
+              settings.retry();
               audit.retry();
             } catch (cause) {
-              setMessage(
-                cause instanceof Rejected
-                  ? cause.message
-                  : '保存結果を確認できません。設定を再取得してください。',
-              );
+              if (cause instanceof Rejected) setMessage(cause.message);
+              else {
+                setMessage(
+                  '保存結果を確認できなかったため、現在の設定を読み直します。',
+                );
+                setChoice(undefined);
+                settings.retry();
+              }
+            } finally {
+              saving.current = false;
+              setPending(false);
             }
           }}
         />
@@ -177,7 +194,10 @@ function TeamSettings() {
         <Heading level={2}>最近の操作履歴</Heading>
         <Button label="変更履歴" href="/admin/audit-logs" />
         {audit.failed && (
-          <output role="alert">操作履歴を取得できませんでした</output>
+          <VStack gap={2}>
+            <output role="alert">操作履歴を取得できませんでした</output>
+            <Button label="操作履歴を再取得" onClick={audit.retry} />
+          </VStack>
         )}
         <ul
           aria-label="操作履歴"

@@ -413,8 +413,14 @@ it('renders event input, member selection, and reports a rejected save without n
   const calls = vi.fn();
   mock((path, init) => {
     calls(path, init);
-    if (path === '/api/members')
+    if (path === '/api/members?status=active')
       return ok({
+        nextCursor: 'm0',
+        members: [],
+      });
+    if (path === '/api/members?status=active&cursor=m0')
+      return ok({
+        nextCursor: null,
         members: [
           {
             id: 'm1',
@@ -437,6 +443,13 @@ it('renders event input, member selection, and reports a rejected save without n
   await check(1);
   await pick(1, 'grades');
   expect(body()).toContain('対象条件');
+  const target = [...host.querySelectorAll('label')].find((label) =>
+    label.textContent?.includes('対象条件'),
+  );
+  await fill(
+    textFields().findIndex((field) => field === target?.control),
+    '3',
+  );
   await fill(0, '新しい予定');
   await pick(0, 'meeting');
   await pick(2, 'cancelled');
@@ -596,6 +609,168 @@ it('requires the recurring inputs and sends the selected interval and weekdays',
   });
 });
 
+it('asks before the standalone event editor discards a draft', async () => {
+  history.replaceState(
+    null,
+    '',
+    '/admin/events/e?day=2026-12-20&kind=practice',
+  );
+  mock((path) => {
+    if (path === '/api/me') return ok(session);
+    if (path === '/api/account/teams') return ok({ teams: [] });
+    if (path.startsWith('/api/admin/events/e'))
+      return ok({ ...event, targetType: 'all', targetFilter: null });
+    if (path === '/api/events/e/lunch-menus') return ok(menuList);
+    return failure();
+  });
+  await render(<App />);
+  await fill(0, '未保存の予定名');
+  const cancel = [...host.querySelectorAll('a')].find(
+    (link) => link.textContent === '回答に戻る',
+  )!;
+  expect(cancel.getAttribute('href')).toBe(
+    '/events/e?day=2026-12-20&kind=practice',
+  );
+  await act(async () =>
+    expect(
+      cancel.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      ),
+    ).toBe(false),
+  );
+  const dialog = host.querySelector('dialog[open]');
+  expect(dialog?.textContent).toContain('保存していない予定の変更');
+  await click('編集を続ける');
+  expect(host.querySelector('dialog[open]')).toBeNull();
+  expect(textFields()[0].value).toBe('未保存の予定名');
+});
+
+it.each([
+  { type: 'grades', value: '7' },
+  { type: 'grades', value: '1e0' },
+  { type: 'grades', value: '1,1' },
+  { type: 'groups', value: 'A,A' },
+  { type: 'members', value: '' },
+])(
+  'rejects an invalid event target before submitting ($type $value)',
+  async ({ type, value }) => {
+    const writes = vi.fn();
+    mock((path, init) => {
+      if (init?.method === 'PATCH') {
+        writes(path);
+        return denied();
+      }
+      if (path.startsWith('/api/admin/events/e'))
+        return ok({ ...event, targetType: 'all', targetFilter: null });
+      if (path.startsWith('/api/members')) return ok({ members: [fixture] });
+      if (path === '/api/events/e/lunch-menus') return ok(menuList);
+      return failure();
+    });
+    await render(<ManageEvent id="e" />);
+    await pick(1, type);
+    if (value) await fill(textFields().length - 1, value);
+    await submit();
+    expect(writes).not.toHaveBeenCalled();
+    expect(
+      [...host.querySelectorAll('output[role="alert"]')]
+        .map((node) => node.textContent)
+        .join(' '),
+    ).toMatch(/学年|グループ|選手/);
+  },
+);
+
+it('retries the roster after the first management read fails', async () => {
+  let available = false;
+  mock((path) =>
+    path.startsWith('/api/members') && available
+      ? ok({ members: [fixture] })
+      : failure(),
+  );
+  await render(<ManageMembers />);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    '一覧を取得できませんでした',
+  );
+  available = true;
+  await click('選手一覧を再取得');
+  expect(
+    host.querySelector('ul[aria-label="選手一覧"]')?.textContent,
+  ).toContain('架空 選手');
+});
+
+it('retries an unavailable target picker while keeping the saved selection', async () => {
+  let accessible = false;
+  mock((path) => {
+    if (path.startsWith('/api/members'))
+      return accessible ? ok({ members: [fixture] }) : failure();
+    if (path.startsWith('/api/admin/events/e')) return ok(event);
+    if (path === '/api/events/e/lunch-menus') return ok(menuList);
+    return failure();
+  });
+  await render(<ManageEvent id="e" />);
+  expect(
+    [...host.querySelectorAll('[role="alert"]')].map(
+      (node) => node.textContent,
+    ),
+  ).toContain('選手を取得できませんでした。');
+  accessible = true;
+  await click('対象選手を再取得');
+  expect(
+    host.querySelector<HTMLInputElement>(
+      'fieldset fieldset input[type="checkbox"]',
+    )?.checked,
+  ).toBe(true);
+});
+
+it('retries settings and audit separately and reads back settings after saving', async () => {
+  let settingsReads = 0;
+  let auditReads = 0;
+  const writes = vi.fn();
+  mock((path, init) => {
+    if (path.endsWith('/settings')) {
+      if (init?.method === 'PATCH') {
+        writes(init.body);
+        return ok({ memberNameDisplay: 'last_name' });
+      }
+      return ++settingsReads === 1
+        ? failure()
+        : ok({ memberNameDisplay: 'full_name' });
+    }
+    if (path.endsWith('/audit-logs'))
+      return ++auditReads === 1 ? failure() : ok({ entries: [] });
+    return failure();
+  });
+  await render(<AdminSettings />);
+  expect(body()).toContain('現在の設定を取得できませんでした');
+  expect(body()).toContain('操作履歴を取得できませんでした');
+  await click('表示名設定を再取得');
+  expect(settingsReads).toBe(2);
+  expect(auditReads).toBe(1);
+  await click('操作履歴を再取得');
+  expect(auditReads).toBe(2);
+  expect(settingsReads).toBe(2);
+  await pick(0, 'last_name');
+  await click('表示名設定を保存');
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(settingsReads).toBe(3);
+  expect(host.querySelector('select')?.value).toBe('full_name');
+});
+
+it('shows the authoritative settings after an ambiguous save', async () => {
+  let reads = 0;
+  mock((path, init) => {
+    if (!path.endsWith('/settings')) return failure();
+    if (init?.method === 'PATCH') return failure();
+    reads++;
+    return ok({ memberNameDisplay: 'full_name' });
+  });
+  await render(<AdminSettings />);
+  await pick(0, 'last_name');
+  await click('表示名設定を保存');
+  expect(reads).toBe(2);
+  expect(host.querySelector('select')?.value).toBe('full_name');
+  expect(body()).toContain('保存結果を確認できなかった');
+});
+
 it('sends the loaded edit baseline and preserves the original roster during bulk edits', async () => {
   const writes = vi.fn();
   const editBaseline = 'a'.repeat(64);
@@ -608,7 +783,8 @@ it('sends the loaded edit baseline and preserves the original roster during bulk
         editBaseline,
         responseDeadline,
       });
-    if (path === '/api/members') return ok({ members: [fixture] });
+    if (path === '/api/members?status=active')
+      return ok({ members: [fixture] });
     if (path === '/api/events/e/lunch-menus') return ok(menuList);
     writes(path, init);
     return denied(409, 'VERSION_CONFLICT');
@@ -622,6 +798,7 @@ it('sends the loaded edit baseline and preserves the original roster during bulk
   ).toBe(true);
   await pick(1, 'grades');
   expect(body()).toContain('対象条件（カンマ区切り）');
+  await fill(textFields().length - 1, '2');
   await submit();
   const single = JSON.parse(writes.mock.calls[0][1].body);
   expect(single.targetType).toBe('grades');
@@ -688,7 +865,9 @@ it('supports member creation, edit cancellation, and corrected CSV readback', as
     if (path === '/api/members' && !init?.method)
       return ok({ members: [fixture] });
     if (path === '/api/members')
-      return rejectMember ? denied() : ok({ id: 'm2' });
+      return rejectMember
+        ? denied(422, 'VALIDATION_ERROR', { activeMemberLimit: 500 })
+        : ok({ id: 'm2' });
     if (path.includes('/import')) {
       if (invalid)
         return denied(422, 'VALIDATION_ERROR', {
@@ -714,11 +893,11 @@ it('supports member creation, edit cancellation, and corrected CSV readback', as
   await fill(1, '架空');
   await fill(2, '新規');
   await fill(7, '4');
-  await pick(0, 'inactive');
+  await pick(0, 'active');
   await submit();
   const dialog = document.querySelector('dialog[open]');
   expect(dialog?.querySelector('[role="alert"]')?.textContent).toBe(
-    '拒否しました',
+    '在籍中の選手は500人まで登録できます。',
   );
   expect((dialog?.querySelectorAll('input')[1] as HTMLInputElement).value).toBe(
     '新規',

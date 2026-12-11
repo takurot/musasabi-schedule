@@ -1,4 +1,11 @@
-import { useRef, useState, type SVGProps } from 'react';
+import {
+  Component,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type SVGProps,
+} from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -12,7 +19,7 @@ import { AuditLogs } from './pages/AuditLogs';
 import { ManageEvent } from './pages/ManageEvent';
 import { ManageMembers } from './pages/ManageMembers';
 import { Theme } from '@astryxdesign/core/theme';
-import { HStack } from '@astryxdesign/core/Layout';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { musasabiTheme } from './styles/musasabi.js';
 import { Dashboard } from './pages/Dashboard';
@@ -46,12 +53,40 @@ function HomeIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <section role="alert" className="mx-auto max-w-6xl p-4">
+        <VStack gap={3}>
+          <Heading level={1}>画面を表示できませんでした</Heading>
+          <HStack gap={3} wrap="wrap">
+            <Button label="再読み込み" onClick={() => location.reload()} />
+            <HomeLink />
+          </HStack>
+        </VStack>
+      </section>
+    );
+  }
+}
+
 export function App() {
   const [mode, setMode] = useState(readMode);
   return (
     <Theme theme={musasabiTheme} mode={mode}>
-      <PwaUpdate />
-      <AppContent mode={mode} setMode={setMode} />
+      <AppErrorBoundary>
+        <PwaUpdate />
+        <AppContent mode={mode} setMode={setMode} />
+      </AppErrorBoundary>
     </Theme>
   );
 }
@@ -125,13 +160,20 @@ function AuthenticatedContent({
     (team) => team.teamId === session.teamId && team.role === session.role,
   );
   const teamsFailed = teams.failed || (teams.data !== null && !active);
-  const path = location.pathname;
+  const atLogin = location.pathname === '/login';
+  const path = atLogin ? '/' : location.pathname;
+  useEffect(() => {
+    if (atLogin) {
+      history.replaceState(
+        history.state,
+        '',
+        `/${location.search}${location.hash}`,
+      );
+    }
+  }, [atLogin]);
   const edit = /^\/admin\/events\/([A-Za-z0-9_-]+)$/.exec(path);
   const match = /^\/events\/([A-Za-z0-9_-]+)$/.exec(path);
-  const schedulePrefix = '/schedule/';
-  const day = path.startsWith(schedulePrefix)
-    ? path.slice(schedulePrefix.length)
-    : undefined;
+  const day = /^\/schedule\/([^/]*)$/.exec(path)?.[1];
   const invalidDate = day !== undefined && !validScheduleDate(day);
   const admin = session.role === 'admin';
   const accountSettings =
@@ -139,6 +181,12 @@ function AuthenticatedContent({
   const settings =
     ['/settings', '/account', '/admin/settings'].includes(path) ||
     (admin && accountSettings);
+  const adminPage =
+    settings ||
+    edit !== null ||
+    ['/admin/members', '/admin/lunch-menus', '/admin/audit-logs'].includes(
+      path,
+    );
   const personalSettings = accountSettings && !admin;
   const menuItems = [
     ...(admin
@@ -164,10 +212,10 @@ function AuthenticatedContent({
   const subpage =
     path === '/help' ? (
       <Help />
-    ) : (settings || path.startsWith('/admin/')) && !admin ? (
+    ) : adminPage && !admin ? (
       <Heading level={1}>管理権限が必要です</Heading>
-    ) : path === '/admin/events/new' || edit ? (
-      <ManageEvent id={path.endsWith('/new') ? undefined : edit?.[1]} />
+    ) : edit ? (
+      <ManageEvent id={edit[1] === 'new' ? undefined : edit[1]} />
     ) : path === '/admin/members' ? (
       <ManageMembers />
     ) : path === '/admin/lunch-menus' ? (
@@ -196,10 +244,17 @@ function AuthenticatedContent({
     ) : match ? (
       <Event id={match[1]} canExport={admin} />
     ) : path === '/answers' || path === '/summary' ? (
-      <Heading level={1}>予定を選んでください</Heading>
+      <VStack gap={2}>
+        <Heading level={1}>予定を選んでください</Heading>
+        <Text as="p">
+          月間予定から、回答や日付別集計を見たい予定を開いてください。
+        </Text>
+      </VStack>
     ) : invalidDate ? (
       <Heading level={1}>日付が正しくありません</Heading>
-    ) : null;
+    ) : path === '/' || day !== undefined ? null : (
+      <Heading level={1}>404 ページが見つかりません</Heading>
+    );
   return (
     <section
       hidden={checking}

@@ -11,39 +11,64 @@ const ids = z
   .array(z.string().regex(/^[A-Za-z0-9_-]{1,80}$/))
   .min(1)
   .max(80);
-export const targets = z.discriminatedUnion('targetType', [
-  z.object({ targetType: z.literal('all'), targetFilter: z.null().optional() }),
-  z.object({
-    targetType: z.literal('grades'),
-    targetFilter: z.array(z.int().min(1).max(6)).min(1).max(6),
-  }),
-  z.object({
-    targetType: z.literal('groups'),
-    targetFilter: z.array(z.string().trim().min(1).max(60)).min(1).max(40),
-  }),
-  z.object({ targetType: z.literal('members'), targetFilter: ids }),
+export const targets = z
+  .discriminatedUnion('targetType', [
+    z.object({
+      targetType: z.literal('all'),
+      targetFilter: z.null().optional(),
+    }),
+    z.object({
+      targetType: z.literal('grades'),
+      targetFilter: z.array(z.int().min(1).max(6)).min(1).max(6),
+    }),
+    z.object({
+      targetType: z.literal('groups'),
+      targetFilter: z.array(z.string().trim().min(1).max(60)).min(1).max(40),
+    }),
+    z.object({ targetType: z.literal('members'), targetFilter: ids }),
+  ])
+  .refine(
+    ({ targetFilter }) =>
+      !targetFilter ||
+      new Set<string | number>(targetFilter).size === targetFilter.length,
+    { path: ['targetFilter'] },
+  );
+const eventType = z.enum([
+  'practice',
+  'practice_game',
+  'official_game',
+  'tournament',
+  'event',
+  'meeting',
+  'other',
 ]);
+type EventType = z.infer<typeof eventType>;
+export const eventTypeLabels = {
+  practice: '通常練習',
+  practice_game: '練習試合',
+  official_game: '公式試合',
+  tournament: '大会',
+  event: 'イベント',
+  meeting: '保護者会',
+  other: 'その他',
+} satisfies Record<EventType, string>;
+
+export function isEventType(value: string): value is EventType {
+  return Object.hasOwn(eventTypeLabels, value);
+}
+
+export const eventMapUrl = z.url({ protocol: /^https?$/ }).max(400);
+
 export const eventInput = z
   .strictObject({
     title: z.string().trim().min(1).max(100),
-    eventType: z.enum([
-      'practice',
-      'practice_game',
-      'official_game',
-      'tournament',
-      'event',
-      'meeting',
-      'other',
-    ]),
+    eventType,
     eventDate: z.string().refine(validScheduleDate),
     meetingTime: clockTime,
     startTime: clockTime,
     endTime: clockTime,
     location: optional,
-    mapUrl: z
-      .url({ protocol: /^https?$/ })
-      .max(400)
-      .nullish(),
+    mapUrl: eventMapUrl.nullish(),
     opponent: optional,
     description: z.string().trim().max(2000).nullish(),
     responseDeadline: z.iso.datetime().nullish(),
