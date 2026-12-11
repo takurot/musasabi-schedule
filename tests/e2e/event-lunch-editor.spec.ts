@@ -512,12 +512,19 @@ test('compresses a large photo and keeps the saved preview after a failed replac
   await page.getByLabel('ログイン名').fill('e2e-admin');
   await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'メニュー', exact: true }),
+  ).toBeVisible();
   await page.goto('/admin/events/new?date=2026-12-10&kind=practice');
   await page.getByLabel('予定名').fill('架空の大きなお弁当写真');
   await page.getByRole('button', { name: '予定を保存' }).click();
+  await expect(
+    page.getByRole('heading', { name: '架空の大きなお弁当写真', exact: true }),
+  ).toBeVisible();
 
   const photoArea = page.getByRole('region', { name: 'お弁当の写真' });
   const unlock = page.getByRole('button', { name: 'お弁当の編集ロックを解除' });
+  await expect(unlock).toBeEnabled();
   const preview = photoArea
     .getByRole('button', { name: '写真1を拡大' })
     .locator('img');
