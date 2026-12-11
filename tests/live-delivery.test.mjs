@@ -360,6 +360,12 @@ test('manual release verifies artifact and SHA before environment secrets reach 
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /inputs\.expected_sha == github\.sha/);
   const [build, deploy] = workflow.split(/^  deploy:/m);
+  for (const job of [build, deploy]) {
+    assert.match(
+      job,
+      /- uses: actions\/setup-node@[a-f0-9]{40}\n        with:\n          node-version-file: \.node-version\n          package-manager-cache: false\n/,
+    );
+  }
   assert.ok(deploy, 'live delivery has a distinct deploy job');
   assert.doesNotMatch(build, /secrets\./);
   assert.match(build, /actions: read/);
