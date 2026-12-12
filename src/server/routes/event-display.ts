@@ -2,6 +2,7 @@ import {
   eventDutyChange,
   type EventPhotoSlot,
 } from '../../shared/event-display';
+import { compareMemberDisplay } from '../../shared/member-order';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
 import {
@@ -72,16 +73,26 @@ export const readEventDisplay = (clock: () => number) => async (c: Ctx) => {
   if (!event) return failure(c, 'NOT_FOUND');
   const editableDuty = actor.role === 'admin' && !!event.dutyOpen;
   const editablePhotos = actor.role === 'admin' && !!event.photosOpen;
-  const dutyOptions = editableDuty
-    ? (
-        await c.env.DB.prepare(
-          `SELECT DISTINCT last_name AS surname FROM members
-           WHERE team_id=? AND status='active' ORDER BY surname`,
-        )
-          .bind(actor.teamId)
-          .all<{ surname: string }>()
-      ).results.map(({ surname }) => surname)
-    : undefined;
+  let dutyOptions: string[] | undefined;
+  if (editableDuty) {
+    const { results } = await c.env.DB.prepare(
+      `SELECT id,last_name AS surname,grade,furigana,display_order AS displayOrder
+       FROM members WHERE team_id=? AND status='active'`,
+    )
+      .bind(actor.teamId)
+      .all<{
+        id: string;
+        surname: string;
+        grade: number;
+        furigana: string | null;
+        displayOrder: number | null;
+      }>();
+    dutyOptions = [
+      ...new Set(
+        results.sort(compareMemberDisplay).map(({ surname }) => surname),
+      ),
+    ];
+  }
   return success(c, {
     dutySurname: event.dutySurname,
     ...(dutyOptions && { dutyOptions }),

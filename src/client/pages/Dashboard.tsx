@@ -96,6 +96,9 @@ function EventRows({
                     {statusLabels[event.status]}
                   </strong>
                 </Text>
+                <Text type="supporting" className="wrap-anywhere">
+                  当番：{event.dutySurname ?? '-'}
+                </Text>
               </VStack>
               <Text type="supporting" className="col-start-2 md:col-start-auto">
                 {attendanceLine(event)}
