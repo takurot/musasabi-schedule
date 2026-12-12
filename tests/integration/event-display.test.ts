@@ -77,17 +77,20 @@ beforeAll(async () => {
       "INSERT INTO teams(id,name) VALUES ('display-team','架空'),('display-other','別チーム')",
     ),
     env.DB
-      .prepare(`INSERT INTO members(id,team_id,last_name,first_name,grade,status) VALUES
-      ('d1','display-team','山田','太郎',5,'active'),
-      ('d2','display-team','山田','花子',4,'active'),
-      ('d3','display-team','鈴木','太郎',2,'active'),
-      ('d4','display-team','離籍','選手',2,'inactive'),
-      ('d5','display-other','別姓','選手',2,'active')`),
+      .prepare(`INSERT INTO members(id,team_id,last_name,first_name,grade,status,display_order) VALUES
+      ('d1','display-team','山田','太郎',5,'active',10),
+      ('d2','display-team','山田','花子',4,'active',1),
+      ('d3','display-team','鈴木','太郎',2,'active',2),
+      ('d4','display-team','離籍','選手',2,'inactive',1),
+      ('d5','display-other','別姓','選手',2,'active',1),
+      ('d0','display-team','阿部','選手',1,'active',3),
+      ('d7','display-team','伊藤','選手',1,'active',0)`),
     env.DB
-      .prepare(`INSERT INTO events(id,team_id,title,event_type,event_date,lunch_enabled,status) VALUES
-      ('display-fixture','display-team','現在','practice','2026-12-05',1,'scheduled'),
-      ('display-fixture-past','display-team','過去','practice','2026-12-01',1,'scheduled'),
-      ('display-fixture-cancelled','display-team','中止','practice','2026-12-05',1,'cancelled')`),
+      .prepare(`INSERT INTO events(id,team_id,title,event_type,event_date,lunch_enabled,status,duty_surname) VALUES
+      ('display-fixture','display-team','現在','practice','2026-12-05',1,'scheduled',NULL),
+      ('display-fixture-past','display-team','過去','practice','2026-12-01',1,'scheduled',NULL),
+      ('display-fixture-cancelled','display-team','中止','practice','2026-12-05',1,'cancelled',NULL),
+      ('display-other-event','display-other','別予定','practice','2026-12-05',0,'scheduled','別姓')`),
   ]);
   for (const who of ['admin', 'general', 'other'] as const) {
     await env.DB.prepare(
@@ -112,14 +115,24 @@ beforeAll(async () => {
 it('keeps the selected surname as an event snapshot and authorizes each change', async () => {
   expect((await request(event, 'other')).status).toBe(404);
   const general = await request(event, 'general');
-  expect(await general.json()).toMatchObject({
+  const display = await general.json<{ data: unknown }>();
+  expect(display.data).not.toHaveProperty('dutyOptions');
+  expect(display).toMatchObject({
     data: { dutySurname: null, editableDuty: false, editablePhotos: false },
   });
+  const month = async (who: keyof typeof tokens) => {
+    const response = await request('/api/events?month=2026-12', who);
+    expect(response.status).toBe(200);
+    const { data } = await response.json<{
+      data: { events: { id: string }[] };
+    }>();
+    return data.events;
+  };
   const current = await request(event, 'admin');
   expect(await current.json()).toMatchObject({
     data: {
       dutySurname: null,
-      dutyOptions: ['山田', '鈴木'],
+      dutyOptions: ['山田', '鈴木', '阿部', '伊藤'],
       editableDuty: true,
       editablePhotos: true,
     },
@@ -127,6 +140,9 @@ it('keeps the selected surname as an event snapshot and authorizes each change',
   expect((await duty('山田', null, 'general')).status).toBe(403);
   expect((await duty('別姓', null)).status).toBe(422);
   expect((await duty('離籍', null)).status).toBe(422);
+  expect(await month('general')).toContainEqual(
+    expect.objectContaining({ id: 'display-fixture', dutySurname: null }),
+  );
   expect((await duty('山田', null)).status).toBe(200);
   expect((await duty('鈴木', null)).status).toBe(409);
 
@@ -135,9 +151,24 @@ it('keeps the selected surname as an event snapshot and authorizes each change',
   ).run();
   const retained = await request(event, 'admin');
   expect(await retained.json()).toMatchObject({
-    data: { dutySurname: '山田', dutyOptions: ['鈴木'] },
+    data: { dutySurname: '山田', dutyOptions: ['鈴木', '阿部', '伊藤'] },
   });
+  for (const who of ['general', 'admin'] as const) {
+    const entries = await month(who);
+    expect(entries).toContainEqual(
+      expect.objectContaining({ id: 'display-fixture', dutySurname: '山田' }),
+    );
+    expect(entries).not.toContainEqual(
+      expect.objectContaining({ id: 'display-other-event' }),
+    );
+  }
+  expect(await month('other')).toEqual([
+    expect.objectContaining({ id: 'display-other-event', dutySurname: '別姓' }),
+  ]);
   expect((await duty(null, '山田')).status).toBe(200);
+  expect(await month('general')).toContainEqual(
+    expect.objectContaining({ id: 'display-fixture', dutySurname: null }),
+  );
   expect(
     (
       await duty(

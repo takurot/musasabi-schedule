@@ -199,6 +199,7 @@ const counts = {
 };
 export const monthlyEvent = eventDetail.extend({
   ...counts,
+  dutySurname: z.string().nullable().optional(),
   responseOpen: z.boolean().optional(),
 });
 export type MonthlyEvent = z.infer<typeof monthlyEvent>;
