@@ -1374,3 +1374,78 @@ test('PWA registers on the real Worker and stores only immutable static assets',
   }
   expect(await answerVersion()).toBe(version);
 });
+
+test('#192 reflects a duty assignment and its removal in the monthly list', async ({
+  page,
+  browser,
+  baseURL,
+}, info) => {
+  if (info.project.name === 'mobile') {
+    await page.setViewportSize({ width: 320, height: 750 });
+  }
+  await login(page);
+  const title = `架空の当番確認 ${info.project.name}`;
+  const created = await page.request.post('/api/events', {
+    headers: { Origin: new URL(page.url()).origin },
+    data: {
+      title,
+      eventType: 'practice',
+      eventDate: '2027-02-12',
+      targetType: 'members',
+      targetFilter: ['demo-member-01'],
+    },
+  });
+  expect(created.status()).toBe(200);
+  const {
+    data: { id },
+  } = (await created.json()) as { data: { id: string } };
+  const month = '/?month=2027-02';
+  const row = page.getByRole('link', { name: new RegExp(title) });
+  const picker = page.getByRole('combobox', { name: '当番', exact: true });
+  const setDuty = async (value: string) => {
+    const save = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === `/api/events/${id}/display/duty` &&
+        response.request().method() === 'PATCH',
+    );
+    await picker.selectOption(value);
+    expect((await save).ok()).toBe(true);
+    await expect(picker).toBeEnabled();
+  };
+
+  await page.goto(month);
+  await expect(row.getByText('当番：-', { exact: true })).toBeVisible();
+  await row.click();
+  await setDuty('架空');
+  await page.goto(month);
+  await expect(row.getByText('当番：架空', { exact: true })).toBeInViewport();
+
+  const generalContext = await browser.newContext({
+    ...devices[info.project.name === 'mobile' ? 'iPhone 13' : 'Desktop Chrome'],
+    baseURL,
+    viewport: page.viewportSize(),
+  });
+  try {
+    const general = await generalContext.newPage();
+    await login(general, 'general');
+    await general.goto(month);
+    const generalRow = general.getByRole('link', { name: new RegExp(title) });
+    await expect(
+      generalRow.getByText('当番：架空', { exact: true }),
+    ).toBeVisible();
+    await generalRow.click();
+    await expect(
+      general.getByText('当番：架空', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      general.getByRole('combobox', { name: '当番', exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    await generalContext.close();
+  }
+
+  await row.click();
+  await setDuty('');
+  await page.goto(month);
+  await expect(row.getByText('当番：-', { exact: true })).toBeVisible();
+});

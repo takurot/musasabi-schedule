@@ -93,7 +93,7 @@ export async function getMonth(
 ) {
   const { results } = await db
     .prepare(
-      `SELECT ${projection},${countAttendance},
+      `SELECT ${projection},e.duty_surname AS dutySurname,${countAttendance},
          (${answerDenial("'general'", '?')}) IS NULL AS responseOpen
        FROM events e LEFT JOIN event_participants p ON ${visibleParticipants}
        WHERE ${visible} AND e.event_date >= ? AND e.event_date <= ?
@@ -102,6 +102,7 @@ export async function getMonth(
     .bind(now, team, `${month}-01`, `${month}-31`)
     .all<
       EventRow & {
+        dutySurname: string | null;
         present: number;
         late: number;
         early: number;

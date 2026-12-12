@@ -183,6 +183,7 @@ it('shows the schedule, month changes, controls, filtered empty state and retrie
       ...evt,
       id: 'b',
       title: '二件目',
+      dutySurname: '架空',
       eventType: 'other',
       status: 'scheduled',
       present: 0,
@@ -204,6 +205,12 @@ it('shows the schedule, month changes, controls, filtered empty state and retrie
   );
   await mount('/');
   expect(host.textContent).toContain('架空の予定');
+  expect(host.querySelector('a[href="/events/e"]')?.textContent).toContain(
+    '当番：-',
+  );
+  expect(host.querySelector('a[href="/events/b"]')?.textContent).toContain(
+    '当番：架空',
+  );
   await click('カレンダー');
   expect(host.querySelector('a[aria-label="6日 2件"]')).toBeTruthy();
   await pick(select('予定種別'), 'practice');
