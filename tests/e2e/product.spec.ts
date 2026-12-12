@@ -1377,6 +1377,8 @@ test('PWA registers on the real Worker and stores only immutable static assets',
 
 test('#192 reflects a duty assignment and its removal in the monthly list', async ({
   page,
+  browser,
+  baseURL,
 }, info) => {
   if (info.project.name === 'mobile') {
     await page.setViewportSize({ width: 320, height: 750 });
@@ -1418,17 +1420,30 @@ test('#192 reflects a duty assignment and its removal in the monthly list', asyn
   await page.goto(month);
   await expect(row.getByText('当番：架空', { exact: true })).toBeInViewport();
 
-  await page.context().clearCookies();
-  await login(page, 'general');
-  await page.goto(month);
-  await expect(row.getByText('当番：架空', { exact: true })).toBeVisible();
-  await row.click();
-  await expect(page.getByText('当番：架空', { exact: true })).toBeVisible();
-  await expect(picker).toHaveCount(0);
+  const generalContext = await browser.newContext({
+    ...devices[info.project.name === 'mobile' ? 'iPhone 13' : 'Desktop Chrome'],
+    baseURL,
+    viewport: page.viewportSize(),
+  });
+  try {
+    const general = await generalContext.newPage();
+    await login(general, 'general');
+    await general.goto(month);
+    const generalRow = general.getByRole('link', { name: new RegExp(title) });
+    await expect(
+      generalRow.getByText('当番：架空', { exact: true }),
+    ).toBeVisible();
+    await generalRow.click();
+    await expect(
+      general.getByText('当番：架空', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      general.getByRole('combobox', { name: '当番', exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    await generalContext.close();
+  }
 
-  await page.context().clearCookies();
-  await login(page);
-  await page.goto(month);
   await row.click();
   await setDuty('');
   await page.goto(month);
