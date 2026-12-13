@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const notificationCron = '*/15 * * * *';
+export const notificationFeedCutoff = (now: number) => now - 7 * 86_400_000;
 export const notificationKinds = [
   'event_created',
   'event_changed',

@@ -110,6 +110,8 @@ Workerログの `TEAM_CREATION_LIMIT_REACHED` と `scope`（公開登録は `sig
 
 ### 通知の Cron Trigger（#30）
 
+定期削除を含む版の配信前に、承認済みの D1 移行手順で `0018_notification_retention.sql` を適用します。この SQL は通知の作成時刻に索引を追加します。期限切れのデータは、新版の稼働後に15分ごとの定期実行で各テーブル最大500件ずつ削除されます。
+
 期限確認は未削除で `scheduled` の予定を、実行日時の JST 日付から5日前以降に絞り込む部分インデックスを使います。過去24時間の締切に加え、既存 D1 行の日付・24時台を SQLite が翌月・翌日に繰り越す場合も候補に残します。予定日の上限は設けず、将来の予定に設定した早期の明示期限も、従来どおり有効な期限の前後24時間で判定します。ローカルのクエリ計画と境界は [期限通知の D1 テスト](../tests/integration/deadline-notifications.test.ts)で確認します。
 
 配信前に対象アカウントと Worker を照合し、稼働中の版IDと `GET /accounts/{account_id}/workers/scripts/{script_name}/schedules` の Cron 一覧を記録します。追跡 Wrangler 設定、架空の dry-run 設定、実配信設定では `*/15 * * * *` を一件だけ指定します。配信後の API 読み戻しでは `result.schedules[].cron` が指定の一件と一致することを確認します。直接配信でも同じ照合を行います。 [スケジュール取得API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/get/)

@@ -1,6 +1,7 @@
 import { reportExport } from './routes/report-export';
 import { readNotifications } from './routes/notifications';
 import { scanDeadlineNotifications } from './services/deadline-notifications';
+import { pruneExpiredRows } from './services/retention';
 import { readOperation } from './routes/operation-receipt';
 import { Hono } from 'hono';
 import { type AppEnv, type Ctx, success, failure } from './security/http';
@@ -350,7 +351,12 @@ export { createApp };
 export default {
   fetch: createApp().fetch,
   async scheduled(controller, env) {
-    if (controller.cron === notificationCron)
-      await scanDeadlineNotifications(env.DB, controller.scheduledTime);
+    if (controller.cron !== notificationCron) return;
+    const [scan, retention] = await Promise.allSettled([
+      scanDeadlineNotifications(env.DB, controller.scheduledTime),
+      pruneExpiredRows(env.DB, controller.scheduledTime),
+    ]);
+    if (scan.status === 'rejected') throw scan.reason;
+    if (retention.status === 'rejected') throw retention.reason;
   },
 } satisfies ExportedHandler<AppEnv['Bindings']>;

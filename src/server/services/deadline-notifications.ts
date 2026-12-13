@@ -1,5 +1,8 @@
 import type { z } from 'zod';
-import type { notificationFeed } from '../../shared/notifications';
+import {
+  notificationFeedCutoff,
+  type notificationFeed,
+} from '../../shared/notifications';
 import { eventDeadline } from '../security/answer-policy';
 import type { Role } from '../security/session';
 
@@ -62,7 +65,7 @@ export async function getNotificationFeed(
      WHERE count IS NULL OR count>0
      ORDER BY count IS NOT NULL DESC,createdAt DESC,eventId,kind,sourceKey LIMIT 30`,
     )
-    .bind(team, now - 7 * day, now, Number(role === 'admin'))
+    .bind(team, notificationFeedCutoff(now), now, Number(role === 'admin'))
     .all<Omit<Entry, 'createdAt'> & { createdAt: number }>();
   return {
     entries: results.map((entry) => ({

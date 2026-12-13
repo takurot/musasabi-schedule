@@ -127,6 +127,13 @@
       "when": 1797131626162,
       "tag": "0017_deadline_scan_index",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1797131741656,
+      "tag": "0018_notification_retention",
+      "breakpoints": true
     }
   ]
 }

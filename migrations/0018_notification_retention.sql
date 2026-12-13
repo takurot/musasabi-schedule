@@ -1,0 +1,1 @@
+CREATE INDEX `notifications_created_at` ON `event_notifications` (`created_at`);
