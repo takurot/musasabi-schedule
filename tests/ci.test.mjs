@@ -12,14 +12,14 @@ test('CI pins actions, avoids checkout credentials and cancels superseded PR run
   for (const [, name, version] of actions) {
     assert.match(version, /^[a-f0-9]{40}$/, name);
   }
-  assert.match(workflow, /^permissions:\n  contents: read$/m);
+  assert.match(workflow, /^permissions:\n {2}contents: read$/m);
   assert.match(
     workflow,
     /uses: actions\/checkout@[^\n]+\n\s+with:\n\s+persist-credentials: false/,
   );
   assert.match(
     workflow,
-    /^concurrency:\n  group: .*github\.event\.pull_request\.number \|\| github\.run_id.*\n  cancel-in-progress: true$/m,
+    /^concurrency:\n {2}group: .*github\.event\.pull_request\.number \|\| github\.run_id.*\n {2}cancel-in-progress: true$/m,
   );
 });
 
@@ -28,7 +28,7 @@ test('CI checks main pushes, migration history, Node tests and both delivery tar
     new URL('../.github/workflows/ci.yml', import.meta.url),
     'utf8',
   );
-  assert.match(workflow, /  push:\n    branches: \[main\]/);
+  assert.match(workflow, / {2}push:\n {4}branches: \[main\]/);
   assert.match(workflow, /- run: npm run test:scripts/);
   assert.match(workflow, /- run: npm run db:check/);
   const afterBuild = workflow.split('- run: npm run build')[1];
