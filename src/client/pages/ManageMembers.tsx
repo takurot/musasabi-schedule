@@ -151,9 +151,7 @@ export function ManageMembers() {
                 <Button label="選手一覧を再取得" onClick={refresh} />
               </VStack>
             )}
-            {list.pending && (
-              <output role="status">選手一覧を再取得しています…</output>
-            )}
+            {list.pending && <output>選手一覧を再取得しています…</output>}
             <ul aria-label="選手一覧" className="grid gap-2">
               {(list.failed ? [] : (list.data?.members ?? previousMembers))
                 .filter((row) =>

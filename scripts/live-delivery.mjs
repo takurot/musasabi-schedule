@@ -32,6 +32,27 @@ const exactKeys = (value, keys) =>
   isDeepStrictEqual(Object.keys(value).sort(), [...keys].sort());
 class DeliveryError extends Error {}
 
+/**
+ * @typedef {{ id: number, login: string }} GitHubUser
+ * @typedef {{
+ *   id: number,
+ *   name: string,
+ *   deployment_branch_policy?: { protected_branches: boolean, custom_branch_policies: boolean },
+ *   protection_rules?: { type: string, prevent_self_review?: boolean, reviewers?: unknown[] }[],
+ * }} GitHubEnvironment
+ * @typedef {{ total_count: number, branch_policies?: { name: string, type: string }[] }} GitHubPolicies
+ * @typedef {{
+ *   id: number,
+ *   run_attempt: number,
+ *   event: string,
+ *   head_branch: string,
+ *   head_sha: string,
+ *   actor: GitHubUser,
+ *   triggering_actor: GitHubUser,
+ * }} GitHubRun
+ * @typedef {{ state: string, user: GitHubUser, environments?: Pick<GitHubEnvironment, 'id' | 'name'>[] }} GitHubReview
+ */
+
 export async function verifyReleaseProtection(
   environment,
   { repository, token, runId, attempt, sha },
@@ -48,6 +69,11 @@ export async function verifyReleaseProtection(
   )
     throw protectionError;
 
+  /**
+   * @template T
+   * @param {string} path
+   * @returns {Promise<T>}
+   */
   const get = async (path) => {
     const response = await fetcher(
       `https://api.github.com/repos/${repository}/${path}`,
@@ -62,9 +88,10 @@ export async function verifyReleaseProtection(
       },
     );
     if (!response.ok) throw new Error('GitHub read failed.');
-    return response.json();
+    return /** @type {T} */ (await response.json());
   };
   const environmentPath = `environments/${environment}`;
+  /** @type {GitHubEnvironment} */
   let configured;
   try {
     configured = await get(environmentPath);
@@ -83,6 +110,7 @@ export async function verifyReleaseProtection(
       )
     )
       throw protectionError;
+    /** @type {GitHubPolicies} */
     const policies = await get(`${environmentPath}/deployment-branch-policies`);
     if (
       policies?.total_count !== 1 ||
@@ -108,6 +136,7 @@ export async function verifyReleaseProtection(
     throw approvalError;
   try {
     const runPath = `actions/runs/${runId}`;
+    /** @type {[GitHubRun, GitHubReview[]]} */
     const [run, reviews] = await Promise.all([
       get(runPath),
       get(`${runPath}/approvals`),
@@ -190,6 +219,9 @@ export function selectTarget(environment, json) {
 
 export function makeLiveConfig(target, artifact) {
   const tracked = readTrackedConfig();
+  const limiter = tracked.ratelimits?.[0];
+  if (!limiter)
+    throw new DeliveryError('Tracked Worker rate limit is missing.');
   return {
     account_id: target.accountId,
     name: target.worker,
@@ -221,7 +253,7 @@ export function makeLiveConfig(target, artifact) {
       {
         name: 'API_RATE_LIMITER',
         namespace_id: target.namespace,
-        simple: tracked.ratelimits[0].simple,
+        simple: limiter.simple,
       },
     ],
   };
@@ -326,7 +358,12 @@ export async function verifyWorker(target, token, version, fetcher = fetch) {
   );
   const bucket = r2Bindings?.[0];
   const { ratelimits, triggers } = readTrackedConfig();
-  const { limit, period } = ratelimits[0].simple;
+  const configuredLimit = ratelimits?.[0];
+  if (!configuredLimit || !triggers)
+    throw new DeliveryError(
+      'Tracked Worker rate limit or schedule is missing.',
+    );
+  const { limit, period } = configuredLimit.simple;
   if (
     subdomain.enabled !== target.workersDev ||
     subdomain.previews_enabled !== false ||
@@ -355,6 +392,7 @@ export async function verifyWorker(target, token, version, fetcher = fetch) {
     );
 }
 
+/** @param {string[]} args */
 async function deploy([environment, artifact, ...extra]) {
   const {
     CLOUDFLARE_API_TOKEN: token,
@@ -365,6 +403,7 @@ async function deploy([environment, artifact, ...extra]) {
     extra.length ||
     !artifact ||
     !isAbsolute(artifact) ||
+    !sha ||
     !/^[a-f0-9]{40}$/.test(sha) ||
     !token
   )
@@ -424,7 +463,8 @@ async function deploy([environment, artifact, ...extra]) {
       },
     );
     version = output.match(/Current Version ID:\s+([a-f\d-]+)/)?.[1];
-    if (!uuid.test(version)) throw new Error('No Worker version in response.');
+    if (!version || !uuid.test(version))
+      throw new Error('No Worker version in response.');
   } catch {
     throw new DeliveryError(
       'Deployment could not be confirmed. Check the Worker status before retrying.',

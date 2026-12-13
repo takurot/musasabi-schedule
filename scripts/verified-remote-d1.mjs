@@ -1,5 +1,12 @@
 import { readFile } from 'node:fs/promises';
 
+/**
+ * @template T
+ * @param {string} url
+ * @param {string} token
+ * @param {RequestInit} [init]
+ * @returns {Promise<T>}
+ */
 async function d1Request(url, token, init = {}) {
   const response = await fetch(url, {
     ...init,
@@ -11,7 +18,9 @@ async function d1Request(url, token, init = {}) {
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error('D1 API error');
-  const body = await response.json();
+  const body = /** @type {{ success?: boolean, result: T } | null} */ (
+    await response.json()
+  );
   if (body?.success !== true) throw new Error('D1 API error');
   return body.result;
 }
@@ -33,13 +42,16 @@ export async function verifiedRemoteD1(configPath) {
     throw new Error('Invalid remote target');
 
   const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}`;
+  /** @type {{ uuid?: string, name?: string } | null} */
   const database = await d1Request(url, token);
   if (database?.uuid !== databaseId || database.name !== databaseName)
     throw new Error('Unexpected database identity');
 
-  return (sql, params) =>
+  /** @type {(sql: string, params: string[]) => Promise<{success: boolean, meta?: {changes: number}, results?: Record<string, unknown>[]}[]>} */
+  const query = (sql, params) =>
     d1Request(`${url}/query`, token, {
       method: 'POST',
       body: JSON.stringify({ sql, params }),
     });
+  return query;
 }

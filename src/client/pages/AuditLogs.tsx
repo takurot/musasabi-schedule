@@ -198,6 +198,7 @@ export function AuditLogs() {
               <section
                 key={nav.revision}
                 aria-label="操作履歴一覧"
+                // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- Keyboard users need focus to scroll this region.
                 tabIndex={0}
                 className="max-h-96 overflow-auto rounded-lg focus-visible:outline-2 focus-visible:outline-accent"
               >
