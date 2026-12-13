@@ -1,15 +1,13 @@
 {
-  "compilerOptions": {
-    "target": "ES2023",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "jsx": "react-jsx",
-    "strict": true,
-    "skipLibCheck": true,
-    "noEmit": true,
-    "isolatedModules": true,
-    "types": ["node", "vite/client", "@cloudflare/vitest-plugin/types"]
-  },
-  "include": ["src", "tests", "*.ts", "worker-configuration.d.ts"]
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.client.json" },
+    { "path": "./tsconfig.worker.json" },
+    { "path": "./tsconfig.service-worker.json" },
+    { "path": "./tsconfig.node.json" },
+    { "path": "./tsconfig.scripts.json" },
+    { "path": "./tsconfig.test.json" },
+    { "path": "./tsconfig.d1-test.json" },
+    { "path": "./tsconfig.e2e.json" }
+  ]
 }

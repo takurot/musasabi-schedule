@@ -1,3 +1,8 @@
+const scope = /** @type {ServiceWorkerGlobalScope} */ (
+  /** @type {unknown} */ (self)
+);
+
+/** @type {Partial<Record<string, [RequestDestination, ...string[]]>>} */
 const formats = {
   js: [
     'script',
@@ -26,11 +31,13 @@ const formats = {
   ico: ['image', 'image/x-icon', 'image/vnd.microsoft.icon'],
 };
 
+/** @param {Headers} headers */
 const cacheControlBlocksStorage = (headers) =>
   /(?:^|,)\s*(?:private|no-cache|no-store)\s*(?:=|,|$)/i.test(
     headers.get('Cache-Control') ?? '',
   );
 
+/** @param {Headers} headers */
 function explicitlyPublic(headers) {
   // Commas inside quoted extension values do not separate directives.
   const directives = (headers.get('Cache-Control') ?? '').replace(
@@ -42,6 +49,7 @@ function explicitlyPublic(headers) {
   );
 }
 
+/** @param {Request} request */
 function requestFormat(request) {
   const url = new URL(request.url);
   if (
@@ -56,16 +64,24 @@ function requestFormat(request) {
     request.headers.has('Authorization') ||
     request.headers.has('Range') ||
     cacheControlBlocksStorage(request.headers) ||
-    url.origin !== self.location.origin ||
+    url.origin !== scope.location.origin ||
     url.href !== `${url.origin}${url.pathname}` ||
     !ASSET_PATHS.has(url.pathname)
   )
     return;
 
-  const [destination, ...types] = formats[url.pathname.split('.').at(-1)];
+  const extension = url.pathname.slice(url.pathname.lastIndexOf('.') + 1);
+  const format = formats[extension];
+  if (!format) return;
+  const [destination, ...types] = format;
   if (request.destination === destination) return types;
 }
 
+/**
+ * @param {Response} response
+ * @param {string} url
+ * @param {string[]} types
+ */
 function cacheable(response, url, types) {
   const contentType = response.headers
     .get('Content-Type')
@@ -82,10 +98,15 @@ function cacheable(response, url, types) {
     explicitlyPublic(response.headers) &&
     !cacheControlBlocksStorage(response.headers) &&
     vary.every((field) => field.trim() === 'accept-encoding') &&
+    contentType !== undefined &&
     types.includes(contentType)
   );
 }
 
+/**
+ * @param {FetchEvent} event
+ * @param {string[]} types
+ */
 async function serveAsset(event, types) {
   const { request } = event;
   // Use only the public URL as the key; never persist the caller's request headers.
@@ -105,16 +126,16 @@ async function serveAsset(event, types) {
   return response;
 }
 
-self.addEventListener('fetch', (event) => {
+scope.addEventListener('fetch', (event) => {
   const types = requestFormat(event.request);
   if (types) event.respondWith(serveAsset(event, types));
 });
 
-self.addEventListener('message', (event) => {
-  if (event.data?.type === 'apply-update') event.waitUntil(self.skipWaiting());
+scope.addEventListener('message', (event) => {
+  if (event.data?.type === 'apply-update') event.waitUntil(scope.skipWaiting());
 });
 
-self.addEventListener('activate', (event) => {
+scope.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       try {
@@ -126,7 +147,7 @@ self.addEventListener('activate', (event) => {
       } catch {
         // Claim clients even when the browser refuses cache operations.
       }
-      await self.clients.claim();
+      await scope.clients.claim();
     })(),
   );
 });

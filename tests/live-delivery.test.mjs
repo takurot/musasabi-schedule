@@ -137,14 +137,16 @@ test('refuses mismatched DB identity, failed ledger reads, missing or extra migr
   const { verifyDatabase } = await release();
   const target = targets.production;
   const metadata = { uuid: target.databaseId, name: target.database };
-  for (const [identity, ledger] of [
+  /** @type {[typeof metadata, string[] | null][]} */
+  const cases = [
     [{ ...metadata, name: 'other' }, migrations],
     [{ ...metadata, uuid: targets.staging.databaseId }, migrations],
     [metadata, []],
     [metadata, migrations.slice(0, 1)],
     [metadata, [...migrations, '0002_unexpected.sql']],
     [metadata, null],
-  ]) {
+  ];
+  for (const [identity, ledger] of cases) {
     let calls = 0;
     const fetchFixture = async () => {
       calls++;
@@ -356,14 +358,14 @@ test('manual release verifies artifact and SHA before environment secrets reach 
     'utf8',
   );
   assert.match(workflow, /on:\s+workflow_dispatch:/);
-  assert.doesNotMatch(workflow, /^  (push|pull_request|workflow_run):/m);
+  assert.doesNotMatch(workflow, /^ {2}(push|pull_request|workflow_run):/m);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /inputs\.expected_sha == github\.sha/);
-  const [build, deploy] = workflow.split(/^  deploy:/m);
+  const [build, deploy] = workflow.split(/^ {2}deploy:/m);
   for (const job of [build, deploy]) {
     assert.match(
       job,
-      /- uses: actions\/setup-node@[a-f0-9]{40}\n        with:\n          node-version-file: \.node-version\n          package-manager-cache: false\n/,
+      /- uses: actions\/setup-node@[a-f0-9]{40}\n {8}with:\n {10}node-version-file: \.node-version\n {10}package-manager-cache: false\n/,
     );
   }
   assert.ok(deploy, 'live delivery has a distinct deploy job');

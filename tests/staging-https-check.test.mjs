@@ -39,6 +39,7 @@ function setup(t, artifact = html) {
   return dir;
 }
 
+/** @param {(path: string, authorized: boolean, callCount: number) => Response | undefined} [override] */
 function fixture(override = () => undefined) {
   const calls = [];
   const fetcher = async (url, options) => {
@@ -242,7 +243,8 @@ test('a transient 404 fails the current probe without retrying', async (t) => {
 test('fails on denial lookalikes, unexpected HTML references, byte drift and fallback', async (t) => {
   const { verifyStaging } = await load();
   const dir = setup(t);
-  for (const [route, authorized, build, expected] of [
+  /** @type {[string, boolean, () => Response, RegExp][]} */
+  const cases = [
     [
       '/login',
       false,
@@ -299,7 +301,8 @@ test('fails on denial lookalikes, unexpected HTML references, byte drift and fal
         ),
       /authorized.*\/api\/me.*HTTP 401/i,
     ],
-  ]) {
+  ];
+  for (const [route, authorized, build, expected] of cases) {
     const { fetcher } = fixture((path, allowed) =>
       path === route && allowed === authorized ? build() : undefined,
     );
@@ -318,6 +321,7 @@ test('sanitizes hidden transport failure and CLI exit output', async (t) => {
       throw new Error(credentials.CF_ACCESS_CLIENT_SECRET);
     }),
     (error) =>
+      error instanceof Error &&
       /round 1.*anonymous.*\/login.*request failed/i.test(error.message) &&
       !error.message.includes(credentials.CF_ACCESS_CLIENT_SECRET),
   );

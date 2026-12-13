@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.worker.json",
+  "compilerOptions": {
+    "types": ["vite/client", "@cloudflare/vitest-plugin/types"],
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.d1-test.tsbuildinfo"
+  },
+  "include": ["tests/integration", "worker-configuration.d.ts"]
+}

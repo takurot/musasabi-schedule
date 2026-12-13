@@ -207,8 +207,9 @@ function Editor({
   }>();
   const displayLifetime = useRef(0);
   useLayoutEffect(() => {
+    const lifetime = displayLifetime.current;
     return () => {
-      displayLifetime.current++;
+      displayLifetime.current = lifetime + 1;
     };
   }, []);
   async function updateDisplay(
