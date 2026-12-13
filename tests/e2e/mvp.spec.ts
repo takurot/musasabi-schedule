@@ -112,6 +112,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     const id = colorScheme === 'light' ? 'demo-member-02' : 'demo-member-03';
     const name = colorScheme === 'light' ? '架空 選手02' : '架空 選手03';
+    await resetAttendance(page, 'demo-event-01', id);
     try {
       const endpoint = `/api/events/demo-event-01/participants/${id}`;
       let patches = 0;
@@ -198,6 +199,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       );
     } finally {
       await context.setOffline(false);
+      await page.unrouteAll({ behavior: 'wait' });
       await resetAttendance(page, 'demo-event-01', id);
     }
   });
