@@ -178,6 +178,7 @@ export const eventNotifications = sqliteTable(
       foreignColumns: [events.teamId, events.id],
     }),
     index('notifications_team_created').on(t.teamId, t.createdAt),
+    index('notifications_created_at').on(t.createdAt),
     check(
       'notifications_kind',
       sql`${t.kind} IN ('event_created','event_changed','event_cancelled','attendance_due','deadline_reached','carpool_due','lunch_confirmed')`,
