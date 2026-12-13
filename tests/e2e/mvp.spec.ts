@@ -378,6 +378,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
           .first(),
         'weekday: secondary/background',
       );
+      await resetAttendance(page, 'demo-event-11', memberId);
       await page.goto('/events/demo-event-11');
       await assertRenderedContrast(
         page.getByText('中止', { exact: true }),
