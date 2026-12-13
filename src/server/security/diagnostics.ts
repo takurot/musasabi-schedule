@@ -1,4 +1,5 @@
-type ScheduledTask = 'deadline-notifications' | 'd1-retention';
+type ScheduledTask =
+  'deadline-notifications' | 'd1-retention' | 'lunch-image-audit';
 
 type ErrorSource =
   | { source: 'http'; route: string }
