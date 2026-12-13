@@ -216,7 +216,8 @@ export const reportExport =
     );
     if (!access.results[0]?.active) return failure(c, 'UNAUTHORIZED');
     if (!access.results[0].visible) return failure(c, 'NOT_FOUND');
-    if (audit.meta.changes !== 1) return failure(c, 'INTERNAL_ERROR');
+    if (audit.meta.changes !== 1)
+      throw new Error('Export audit did not write one row.');
     return c.body(body, 200, {
       'Content-Type': 'text/csv; charset=utf-8',
       'Cache-Control': 'private, no-store',

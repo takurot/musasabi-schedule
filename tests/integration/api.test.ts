@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { expect, it, beforeAll, beforeEach } from 'vitest';
+import { expect, it, beforeAll, beforeEach, vi } from 'vitest';
 import { migrate, seed } from './fixtures';
 import { createApp } from '../../src/server/index';
 import { digest } from '../../src/server/security/session';
@@ -38,6 +38,27 @@ const patch = async (
     body: JSON.stringify(value),
   });
 const read = async (path: string) => (await get(path)).json();
+
+async function expectCorrelatedServerError(response: Response) {
+  expect(response.status).toBe(500);
+  const body = await response.json<{
+    error: { details: { correlationId: string } };
+  }>();
+  expect(body).toEqual({
+    success: false,
+    data: null,
+    error: {
+      code: 'INTERNAL_ERROR',
+      message: '処理できませんでした',
+      details: {
+        correlationId: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+        ),
+      },
+    },
+  });
+  return body.error.details.correlationId;
+}
 
 beforeAll(async () => {
   await migrate(env.DB);
@@ -361,15 +382,21 @@ it('TC-029 real UPDATE failure is private and leaves version, DB rows and aggreg
   await env.DB.prepare(
     "CREATE TRIGGER fail_test_update BEFORE UPDATE ON event_participants BEGIN SELECT RAISE(ABORT, 'fixture opaque diagnostic'); END",
   ).run();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     const r = await patch({ version: 1, attendance: 'present' });
-    expect(r.status).toBe(500);
-    const body = await r.json();
-    expect(body).toMatchObject({
-      success: false,
-      error: { code: 'INTERNAL_ERROR' },
-    });
-    expect(JSON.stringify(body)).not.toContain('fixture opaque diagnostic');
+    const correlationId = await expectCorrelatedServerError(r);
+    expect(log.mock.calls).toEqual([
+      [
+        {
+          code: 'INTERNAL_ERROR',
+          correlationId,
+          source: 'http',
+          route: '/api/events/:id/participants/:memberId',
+          errorType: 'Error',
+        },
+      ],
+    ]);
     expect(await read(`${event}/summary`)).toEqual(before);
     expect(
       await env.DB.prepare(
@@ -377,9 +404,53 @@ it('TC-029 real UPDATE failure is private and leaves version, DB rows and aggreg
       ).first(),
     ).toEqual(original);
   } finally {
+    log.mockRestore();
     await env.DB.prepare('DROP TRIGGER fail_test_update').run();
   }
 });
+
+it.each(['TypeError', 'NonError'])(
+  'omits diagnostic and request sentinels for %s',
+  async (errorType) => {
+    const probe = createApp({ ip: () => '192.0.2.4' });
+    probe.post('/api/diagnostic-probe/:id', () => {
+      if (errorType === 'NonError')
+        throw { raw: 'fixture person and password' };
+      const error = new TypeError('fixture SQL parameter and password', {
+        cause: new Error('fixture private cause and Cookie'),
+      });
+      error.name = 'fixture private error name';
+      error.stack = 'fixture private stack';
+      throw error;
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = await probe.request(
+        `${base}/api/diagnostic-probe/fixture-private-id?name=fixture-person`,
+        {
+          method: 'POST',
+          headers: { Origin: base, Cookie: 'fixture-private-cookie' },
+          body: 'fixture-private-password',
+        },
+        bindings,
+      );
+      const correlationId = await expectCorrelatedServerError(response);
+      expect(log.mock.calls).toEqual([
+        [
+          {
+            code: 'INTERNAL_ERROR',
+            correlationId,
+            source: 'http',
+            route: '/api/diagnostic-probe/:id',
+            errorType,
+          },
+        ],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  },
+);
 
 it('MVP-TENANT rejects excluded rows and fails closed for absent or unknown sessions', async () => {
   const other = '/api/events/unknown';

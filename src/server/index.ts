@@ -4,6 +4,8 @@ import { scanDeadlineNotifications } from './services/deadline-notifications';
 import { pruneExpiredRows } from './services/retention';
 import { readOperation } from './routes/operation-receipt';
 import { Hono } from 'hono';
+import { routePath } from 'hono/route';
+import { reportInternalError, runScheduledTask } from './security/diagnostics';
 import { type AppEnv, type Ctx, success, failure } from './security/http';
 import { authenticate, cookieValue, tokenFrom } from './security/session';
 import {
@@ -68,6 +70,14 @@ import {
 } from './routes/admin-settings';
 import { listMembers, manageMembers } from './routes/member-management';
 
+function internalError(error: unknown, c: Ctx) {
+  const details = reportInternalError(error, {
+    source: 'http',
+    route: routePath(c) || '*',
+  });
+  return failure(c, 'INTERNAL_ERROR', details);
+}
+
 function createApp({
   now = Date.now,
   ip = trustedClientIP,
@@ -76,6 +86,14 @@ function createApp({
   const events = new Hono<AppEnv>();
   const respond = <T>(c: Ctx, data: T | null) =>
     data === null ? failure(c, 'NOT_FOUND') : success(c, data);
+  app.onError(internalError);
+  app.use('*', async (c, next) => {
+    try {
+      await next();
+    } catch (error) {
+      return internalError(error, c);
+    }
+  });
   app.use('/api/*', async (c, next) => {
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');
@@ -121,14 +139,6 @@ function createApp({
       );
     }
     return response;
-  });
-  app.onError((_error, c) => {
-    console.error({
-      code: 'INTERNAL_ERROR',
-      route: c.req.routePath,
-      correlationId: crypto.randomUUID(),
-    });
-    return failure(c, 'INTERNAL_ERROR');
   });
   const protect = async (c: Ctx, next: () => Promise<void>) => {
     const token = tokenFrom(c.req.raw);
@@ -353,8 +363,12 @@ export default {
   async scheduled(controller, env) {
     if (controller.cron !== notificationCron) return;
     const [scan, retention] = await Promise.allSettled([
-      scanDeadlineNotifications(env.DB, controller.scheduledTime),
-      pruneExpiredRows(env.DB, controller.scheduledTime),
+      runScheduledTask('deadline-notifications', () =>
+        scanDeadlineNotifications(env.DB, controller.scheduledTime),
+      ),
+      runScheduledTask('d1-retention', () =>
+        pruneExpiredRows(env.DB, controller.scheduledTime),
+      ),
     ]);
     if (scan.status === 'rejected') throw scan.reason;
     if (retention.status === 'rejected') throw retention.reason;

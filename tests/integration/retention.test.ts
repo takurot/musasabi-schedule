@@ -179,7 +179,9 @@ it('finishes retention and reports a failed deadline scan', async () => {
   ]);
 
   try {
-    await expect(runCron()).rejects.toThrow(/fixture deadline scan failed/);
+    await expect(runCron()).rejects.toThrow(
+      /^Scheduled task failed \([a-f0-9-]{36}\)$/,
+    );
     expect(await remaining(team)).toEqual([]);
   } finally {
     await db.prepare('DROP TRIGGER reject_deadline_notice').run();
@@ -204,7 +206,9 @@ it('reports failed retention, rolls back its deletes, and still generates deadli
   ]);
 
   try {
-    await expect(runCron()).rejects.toThrow(/fixture retention failed/);
+    await expect(runCron()).rejects.toThrow(
+      /^Scheduled task failed \([a-f0-9-]{36}\)$/,
+    );
     expect(await remaining(team)).toEqual([
       'invite:old',
       `notification:${tick}`,
