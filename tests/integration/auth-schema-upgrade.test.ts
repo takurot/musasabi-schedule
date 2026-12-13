@@ -145,10 +145,17 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
         ),
     );
   const afterSchema = unchangedSchema(schema);
-  const addedIndexes = ['events_team_recurrence_date', 'events_scheduled_date'];
-  for (const name of addedIndexes) {
+  const addedIndexes = [
+    ['events_team_recurrence_date', 'events'],
+    ['events_scheduled_date', 'events'],
+    ['events_lunch_photo_1_ref', 'events'],
+    ['events_lunch_photo_2_ref', 'events'],
+    ['lunch_menus_image_ref', 'lunch_menus'],
+    ['event_lunch_menus_image_ref', 'event_lunch_menus'],
+  ];
+  for (const [name, table] of addedIndexes) {
     expect(afterSchema).toContainEqual(
-      expect.objectContaining({ type: 'index', name, tbl_name: 'events' }),
+      expect.objectContaining({ type: 'index', name, tbl_name: table }),
     );
   }
   const eventSchema = afterSchema.find((row) => row.name === 'events');
@@ -162,7 +169,7 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
   const menuColumns =
     ', `price_yen` integer, `description` text, `image_key` text, `enabled` integer DEFAULT true NOT NULL';
   const normalizedSchema = afterSchema
-    .filter((row) => !addedIndexes.includes(String(row.name)))
+    .filter((row) => !addedIndexes.some(([name]) => row.name === name))
     .map((row) => {
       if (row.name === 'events')
         return {

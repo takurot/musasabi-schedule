@@ -139,6 +139,12 @@ export const events = sqliteTable(
     index('events_scheduled_date')
       .on(t.eventDate)
       .where(sql`${t.status} = 'scheduled' AND ${t.deletedAt} IS NULL`),
+    index('events_lunch_photo_1_ref')
+      .on(t.lunchPhoto1Key)
+      .where(sql`${t.lunchPhoto1Key} IS NOT NULL`),
+    index('events_lunch_photo_2_ref')
+      .on(t.lunchPhoto2Key)
+      .where(sql`${t.lunchPhoto2Key} IS NOT NULL`),
     check(
       'events_date',
       sql`${t.eventDate} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`,
@@ -322,6 +328,9 @@ export const lunchMenus = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.teamId, t.menuNumber] }),
+    index('lunch_menus_image_ref')
+      .on(t.imageKey)
+      .where(sql`${t.imageKey} IS NOT NULL`),
     check(
       'lunch_menus_number',
       sql`typeof(${t.menuNumber}) = 'integer' AND ${t.menuNumber} BETWEEN 1 AND 5`,
@@ -342,6 +351,9 @@ export const eventLunchMenus = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.eventId, t.menuNumber] }),
+    index('event_lunch_menus_image_ref')
+      .on(t.imageKey)
+      .where(sql`${t.imageKey} IS NOT NULL`),
     foreignKey({
       columns: [t.teamId, t.eventId],
       foreignColumns: [events.teamId, events.id],
@@ -502,4 +514,14 @@ export const teamSettings = sqliteTable(
       sql`${t.memberNameDisplay} IN ('full_name','last_name')`,
     ),
   ],
+);
+
+export const lunchImageAuditState = sqliteTable(
+  'lunch_image_audit_state',
+  {
+    id: integer().primaryKey().notNull(),
+    lastKey: text('last_key'),
+    scheduledAt: integer('scheduled_at').notNull(),
+  },
+  (t) => [check('lunch_image_audit_single_cursor', sql`${t.id} = 1`)],
 );
