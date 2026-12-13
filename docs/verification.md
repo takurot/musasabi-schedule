@@ -83,13 +83,13 @@ node scripts/create-team-login.mjs --local "$state" "$team_id" admin "$login_nam
 
 ## v0.2.0 B — 管理・端末設定
 
-| 範囲                                           | Red                                                                  | 検証の入口                                                                                                                                                                                                                     |
-| ---------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TC-023/036、SCR-001                            | `/login` にログイン見出しなし                                        | `tests/e2e/auth.spec.ts`: Chromium の実 `Set-Cookie`、属性と `/api/me` の往復、ログアウト後401。ローカル専用WorkerのIP注入と上限値は実環境の証拠ではない。                                                                     |
-| v0.2.0 TC-015、TC-004/005/006/020/021、SCR-006 | 実POST/DELETE/PATCHが404                                             | `tests/integration/event-management.test.ts`: 一般403、予定/対象/回答/監査の前後同一と管理成功対照、対象確認の版競合、保存済み回答の復帰、監査失敗の原子ロールバック、日付・時刻変更の `reschedule` 監査。通知配送は行わない。 |
-| TC-027/034、SCR-007                            | 選手API、明示追加と学年変更が404                                     | `tests/integration/member-management.test.ts`: 管理スコープ、CSVの訂正と無書込プレビュー、操作IDの再実行で二重登録なし、未来への明示追加、6年据え置き、表示名のプライバシー。`0003` ではnullableの4列のみ追加。                |
-| TC-033、TC-026/037、SCR-010/012                | スクリーンと端末の選択 UI が存在しない                               | `tests/e2e/product.spec.ts` と `tests/unit/product-ui.test.tsx`: 管理再認証、別端末失効、複数の子の抽出、ストレージ例外とチーム分離、操作者名を監査で確認。                                                                    |
-| TC-015-CSV                                     | v0.3.0 [#24](https://github.com/takurot/musasabi-schedule/issues/24) | v0.2.0 の対象外・未実行。CSV取込試験や仮の403で代用しない。                                                                                                                                                                    |
+| 範囲                                           | Red                                                                  | 検証の入口                                                                                                                                                                                                                           |
+| ---------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TC-023/036、SCR-001                            | `/login` にログイン見出しなし                                        | `tests/e2e/auth.spec.ts`: Chromium の実 `Set-Cookie`、属性と `/api/me` の往復、ログアウト後401。ローカル専用WorkerのIP注入と上限値は実環境の証拠ではない。                                                                           |
+| v0.2.0 TC-015、TC-004/005/006/020/021、SCR-006 | 実POST/DELETE/PATCHが404                                             | `tests/integration/event-management.test.ts`: 一般403、予定/対象/回答/監査の前後同一と管理成功対照、対象確認の版競合、保存済み回答の復帰、監査失敗の原子ロールバック、日付・時刻変更の `reschedule` 監査。通知配送は行わない。       |
+| TC-027/034、SCR-007                            | 選手API、明示追加と学年変更が404                                     | `tests/integration/member-management.test.ts`: 管理スコープ、CSVの訂正と無書込プレビュー、操作IDの再実行で二重登録なし、未来への明示追加、6年据え置き、表示名のプライバシー。`0003` ではnullableの4列のみ追加。                      |
+| TC-033、TC-026/037、SCR-010/012                | スクリーンと端末の選択 UI が存在しない                               | `tests/e2e/event-answers.spec.ts`、`tests/e2e/members.spec.ts`、`tests/e2e/session-recovery.spec.ts` と `tests/unit/product-ui.test.tsx`: 管理再認証、別端末失効、複数の子の抽出、ストレージ例外とチーム分離、操作者名を監査で確認。 |
+| TC-015-CSV                                     | v0.3.0 [#24](https://github.com/takurot/musasabi-schedule/issues/24) | v0.2.0 の対象外・未実行。CSV取込試験や仮の403で代用しない。                                                                                                                                                                          |
 
 ### #18・#19 の受け入れ追試（ローカルD1）
 
@@ -111,14 +111,14 @@ node scripts/create-team-login.mjs --local "$state" "$team_id" admin "$login_nam
 
 ## BASIC-CORE — 基本操作Aの通し確認
 
-[Chromium受け入れテスト](../tests/e2e/product.spec.ts) の `BASIC-CORE` は、管理者が実UIで合成選手を新規登録し、その1人だけを対象に乗合と弁当を有効にした未来の予定を保存する。別ブラウザコンテキストの同じチームの一般利用者が出席・乗合必要・弁当種類2を順に保存する。毎回実PATCHの成功と画面の保存状態を確認し、再読込で3値を照合する。管理者は予定を新規に読み込み、出席1・欠席0・未回答0、乗合必要1、種類2が1個・弁当総数1を表示で確認する。モバイル相当とデスクトップ相当の明暗4通りで、日付別集計見出しの実描画コントラストも判定する。
+[Chromium受け入れテスト](../tests/e2e/event-answers.spec.ts) の `BASIC-CORE` は、管理者が実UIで合成選手を新規登録し、その1人だけを対象に乗合と弁当を有効にした未来の予定を保存する。別ブラウザコンテキストの同じチームの一般利用者が出席・乗合必要・弁当種類2を順に保存する。毎回実PATCHの成功と画面の保存状態を確認し、再読込で3値を照合する。管理者は予定を新規に読み込み、出席1・欠席0・未回答0、乗合必要1、種類2が1個・弁当総数1を表示で確認する。モバイル相当とデスクトップ相当の明暗4通りで、日付別集計見出しの実描画コントラストも判定する。
 
 初回の失敗はアクセシブル名や回答セクションの探索範囲など、テスト側のロケーターが原因だった。対象4件はロケーター修正後、製品無変更で通過した。全体実行では既存のパスワード変更ケースが後続のプロジェクトに変更済みの一般資格情報を残すため、同ケースの後処理で合成fixtureを復元する。BASIC-COREの登録・回答・集計はモックせず、テスト用のローカルD1を使用する。実機・リモート環境、期限境界、LINEコピー、子供フィルターの追加検証はこの段階では行わない。
 
 ```sh
 npm run test:coverage
 npm run build
-npm run test:e2e -- tests/e2e/product.spec.ts --grep BASIC-CORE --workers=1
+npm run test:e2e -- tests/e2e/event-answers.spec.ts --grep BASIC-CORE --workers=1
 npm run test:e2e -- --workers=1
 ```
 
@@ -134,7 +134,7 @@ npm run test:e2e -- --workers=1
 npm test -- --project d1 tests/integration/answer-deadline.test.ts tests/integration/answer-audit.test.ts tests/integration/event-management.test.ts
 npm run test:coverage
 npm run build
-npm run test:e2e -- tests/e2e/product.spec.ts --grep BASIC-CORE --workers=1
+npm run test:e2e -- tests/e2e/event-answers.spec.ts --grep BASIC-CORE --workers=1
 npm run test:e2e -- --workers=1
 ```
 
@@ -151,7 +151,7 @@ Node 24.13.1 / npm 11.8.0 で直列実行し、関連D1 25件、Vitest全体99�
 ```sh
 npm run test:coverage
 npm run build
-npm run test:e2e -- tests/e2e/product.spec.ts --grep BASIC-CORE --workers=1
+npm run test:e2e -- tests/e2e/event-answers.spec.ts --grep BASIC-CORE --workers=1
 npm run test:e2e -- --workers=1
 ```
 
@@ -159,11 +159,11 @@ Redは整形の7件の期待差分と初回Chromiumでのコピー操作未実�
 
 ## 基本操作D — 回答の絞り込みと旧端末設定（#67、#70）
 
-[ChromiumのBASIC-COREとTC-026](../tests/e2e/product.spec.ts) で、学年を絞っても集計が全員分であること、旧端末設定を持つブラウザでも全員を表示すること、選手候補APIや月間予定の選手ID送信が発生しないことを確認する。#82 以降は旧端末設定の操作者名も無視する。
+[ChromiumのBASIC-COREとTC-026](../tests/e2e/event-answers.spec.ts) で、学年を絞っても集計が全員分であること、旧端末設定を持つブラウザでも全員を表示すること、選手候補APIや月間予定の選手ID送信が発生しないことを確認する。#82 以降は旧端末設定の操作者名も無視する。
 
 ## #27 — 管理者向け操作履歴（SCR-011）
 
-[ローカルD1](../tests/integration/audit-list.test.ts) で既存 `{ entries }`、公開列、no-store、匿名401・一般403、検索と続きの認証チーム境界、回答の複合ID、JST日付境界、同時刻ログと途中追加、不正な条件とカーソル、監査ログが読み取りで変化しないことを確認する。[UI単体](../tests/unit/product-ui.test.tsx) は旧応答の破棄・取得失敗時の再試行、[Chromium](../tests/e2e/product.spec.ts) は実ローカル設定変更から履歴を作り、絞り込み・空結果・前後ページ・リセット・キーボードと明暗コントラスト・一般直URL拒否を確認する。`BASIC-CORE` のATT-008も維持する。リモートや実データでは実行しない。
+[ローカルD1](../tests/integration/audit-list.test.ts) で既存 `{ entries }`、公開列、no-store、匿名401・一般403、検索と続きの認証チーム境界、回答の複合ID、JST日付境界、同時刻ログと途中追加、不正な条件とカーソル、監査ログが読み取りで変化しないことを確認する。[UI単体](../tests/unit/product-ui.test.tsx) は旧応答の破棄・取得失敗時の再試行、[Chromium](../tests/e2e/team-audit.spec.ts) は実ローカル設定変更から履歴を作り、絞り込み・空結果・前後ページ・リセット・キーボードと明暗コントラスト・一般直URL拒否を確認する。`BASIC-CORE` のATT-008も維持する。リモートや実データでは実行しない。
 
 対象種別の絞り込みで、#46 の月間CSVレポートと #47 の運転手操作を対象IDと組み合わせて検索できることを確認する。過去の運転手操作は配車機能廃止後も検索できる。
 
@@ -172,7 +172,7 @@ npm test -- --project d1 tests/integration/audit-list.test.ts tests/integration/
 npm test -- --project unit tests/unit/product-ui.test.tsx
 npm run test:coverage
 npm run build
-npm run test:e2e -- tests/e2e/product.spec.ts --grep 'SCR-011|BASIC-CORE|TC-026' --workers=1
+npm run test:e2e -- tests/e2e/team-audit.spec.ts tests/e2e/event-answers.spec.ts --grep 'SCR-011|BASIC-CORE|TC-026' --workers=1
 npm run test:e2e -- --workers=1
 ```
 

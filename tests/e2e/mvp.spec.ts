@@ -1,16 +1,8 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { assertRenderedContrast } from './contrast';
+import { login } from './login';
 
-async function login(page: Page) {
-  await page.goto('/login');
-  await page.getByLabel('ログイン名').fill('e2e-admin');
-  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
-  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
-  await expect(
-    page.getByRole('button', { name: 'メニュー', exact: true }),
-  ).toBeVisible();
-}
 test.beforeEach(async ({ page }) => login(page));
 
 async function resetAttendance(page: Page, eventId: string, memberId: string) {
