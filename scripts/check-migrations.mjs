@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -50,6 +51,46 @@ assert.deepEqual(
   'Migration snapshots must match the journal.',
 );
 
+/** @param {string[]} statements */
+function schemaShape(statements) {
+  const db = new DatabaseSync(':memory:');
+  try {
+    for (const sql of statements) db.exec(sql);
+    const objects = db
+      .prepare(
+        "SELECT type, name, tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all();
+    const columns = db.prepare(
+      'SELECT name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?) ORDER BY name',
+    );
+    const foreignKeys = db.prepare(
+      'SELECT "table", "from", "to", seq, on_update, on_delete, match FROM pragma_foreign_key_list(?) ORDER BY "from", "table", "to", seq',
+    );
+    const indexes = db.prepare(
+      'SELECT name, "unique", origin, partial FROM pragma_index_list(?) ORDER BY name',
+    );
+    const indexColumns = db.prepare(
+      'SELECT name, "desc", coll, "key" FROM pragma_index_xinfo(?) ORDER BY seqno',
+    );
+    return objects.map((object) => {
+      const name = String(object.name);
+      if (object.type !== 'table') return object;
+      return {
+        ...object,
+        columns: columns.all(name),
+        foreignKeys: foreignKeys.all(name),
+        indexes: indexes.all(name).map((index) => ({
+          ...index,
+          columns: indexColumns.all(String(index.name)),
+        })),
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
 const scratch = mkdtempSync(join(tmpdir(), 'musasabi-migrations-'));
 try {
   const out = relative(root, join(scratch, 'migrations'));
@@ -77,7 +118,28 @@ try {
     `Drizzle did not confirm that the schema matches migration history.
 ${drift}`,
   );
-  console.log('Migration journal, snapshots and Drizzle schema agree.');
+  const reference = execFileSync(
+    process.execPath,
+    [
+      kit,
+      'export',
+      '--dialect',
+      'sqlite',
+      '--schema',
+      './src/server/db/schema.ts',
+    ],
+    options,
+  );
+  assert.deepEqual(
+    schemaShape(
+      entries.map(({ tag }) =>
+        readFileSync(join(source, `${tag}.sql`), 'utf8'),
+      ),
+    ),
+    schemaShape([reference]),
+    'Migration SQL must produce the tables, columns, foreign keys and indexes declared in the Drizzle schema.',
+  );
+  console.log('Migration journal, snapshots and SQLite schema checks passed.');
 } finally {
   rmSync(scratch, { force: true, recursive: true });
 }
