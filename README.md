@@ -29,7 +29,7 @@ Playwrightはビルド済み画面をループバックで起動し、実行ご�
 
 DB再現・分離とアクセス制限付き検証の方針は [検証環境の手順](docs/deployment.md)、TDDとTCの対応は [実装証跡](docs/verification.md) を参照してください。
 
-CIでは `npm audit --omit=dev --audit-level=high` を実行します。npm依存関係とGitHub Actionsの更新は週次のDependabot PRで確認します。CIのActionsはコミットSHAで固定し、同じPRに新しいpushがあると実行中の旧CIをキャンセルします。開発依存関係を含めて調べる場合は `npm audit` を使います。
+PR と `main` への push で CI が実行されます。`npm run test:scripts` で Node のスクリプトテストを検出し、`npm run db:check` で Drizzle のスキーマとマイグレーション履歴を検証します。SQL をインメモリ SQLite に適用し、テーブル・列・外部キー・インデックスをスキーマ定義と照合します。ビルド後は staging と production の Worker 配信設定・バックアップ設定をローカル dry-run で検証します。CIでは `npm audit --omit=dev --audit-level=high` も実行します。npm依存関係とGitHub Actionsの更新は週次のDependabot PRで確認します。CIのActionsはコミットSHAで固定し、同じPRに新しいpushがあると実行中の旧CIをキャンセルします。開発依存関係を含めて調べる場合は `npm audit` を使います。
 
 ## 注意
 
