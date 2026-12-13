@@ -1,4 +1,5 @@
 import { e2eNow } from './clock';
+import { login } from './login';
 import { fixtureSuffix } from './fixture-name';
 import { expect, test } from '@playwright/test';
 
@@ -8,11 +9,7 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
   page,
 }, info) => {
   const title = `架空の弁当受付 ${fixtureSuffix(info)}`;
-  await page.goto('/login');
-  await page.getByLabel('ログイン名').fill('e2e-admin');
-  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
-  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'メニュー' })).toBeVisible();
+  await login(page);
 
   await page.goto('/admin/events/new?date=2026-12-11&kind=practice');
   await expect(page.getByLabel('開催日')).toHaveValue('2026-12-11');
@@ -192,11 +189,7 @@ test('registers without leaving the calendar and guards unsaved input', async ({
   page,
 }, info) => {
   const title = `モーダルの架空予定 ${fixtureSuffix(info)}`;
-  await page.goto('/login');
-  await page.getByLabel('ログイン名').fill('e2e-admin');
-  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
-  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'メニュー' })).toBeVisible();
+  await login(page);
 
   await page.goto('/?month=2026-12&type=other');
   const calendar = page.getByRole('button', {
@@ -278,11 +271,7 @@ test('registers without leaving the calendar and guards unsaved input', async ({
 test('reconciles an unknown registration against the submitted month before reopening', async ({
   page,
 }, info) => {
-  await page.goto('/login');
-  await page.getByLabel('ログイン名').fill('e2e-admin');
-  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
-  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'メニュー' })).toBeVisible();
+  await login(page);
   await page.goto('/?month=2026-12');
 
   let releaseReadback!: () => void;
@@ -338,10 +327,7 @@ test('registers only checked lunch numbers and reflects them in answers and tota
     width: mobile ? 320 : 1280,
     height: mobile ? 550 : 844,
   });
-  await page.goto('/login');
-  await page.getByLabel('ログイン名').fill('e2e-admin');
-  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
-  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await login(page);
   const open = page.getByRole('button', { name: '予定を登録', exact: true });
   await open.click();
 
@@ -440,10 +426,7 @@ test('persists duty and both shared photos with the compact answer layout', asyn
     width: info.project.name === 'mobile' ? 320 : 1280,
     height: 750,
   });
-  await page.goto('/login');
-  await page.getByLabel('ログイン名').fill('e2e-admin');
-  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
-  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  await login(page);
   await page.goto('/admin/events/new?date=2026-12-10&kind=practice');
   await page.getByLabel('予定名').fill(title);
   await page.getByRole('button', { name: '予定を保存' }).click();
@@ -519,13 +502,7 @@ test('compresses a large photo and keeps the saved preview after a failed replac
 }, info) => {
   const title = `架空の大きなお弁当写真 ${fixtureSuffix(info)}`;
   await page.setViewportSize({ width: 390, height: 760 });
-  await page.goto('/login');
-  await page.getByLabel('ログイン名').fill('e2e-admin');
-  await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
-  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
-  await expect(
-    page.getByRole('button', { name: 'メニュー', exact: true }),
-  ).toBeVisible();
+  await login(page);
   await page.goto('/admin/events/new?date=2026-12-10&kind=practice');
   await page.getByLabel('予定名').fill(title);
   await page.getByRole('button', { name: '予定を保存' }).click();
