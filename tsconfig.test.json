@@ -6,6 +6,5 @@
     "types": ["node", "vite/client"],
     "tsBuildInfoFile": "./node_modules/.cache/tsconfig.test.tsbuildinfo"
   },
-  "include": ["tests/**/*.ts", "tests/**/*.tsx", "worker-configuration.d.ts"],
-  "exclude": ["tests/e2e/worker.ts", "tests/integration"]
+  "include": ["tests/unit", "worker-configuration.d.ts"]
 }

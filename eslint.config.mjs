@@ -21,7 +21,8 @@ export default defineConfig(
   },
   { files: ['**/*.{js,mjs}'], extends: [js.configs.recommended] },
   {
-    files: ['eslint.config.mjs', 'scripts/*.mjs', 'tests/*.test.mjs'],
+    files: ['eslint.config.mjs', 'scripts/*.{js,mjs}', 'tests/*.test.mjs'],
+    ignores: ['scripts/pwa-service-worker.js'],
     languageOptions: { globals: globals.nodeBuiltin },
   },
   {
