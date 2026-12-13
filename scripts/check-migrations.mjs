@@ -58,7 +58,7 @@ function schemaShape(statements) {
     for (const sql of statements) db.exec(sql);
     const objects = db
       .prepare(
-        "SELECT type, name, tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+        "SELECT type, name, tbl_name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name",
       )
       .all();
     const columns = db.prepare(
