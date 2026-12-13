@@ -13,6 +13,22 @@ async function login(page: Page) {
 }
 test.beforeEach(async ({ page }) => login(page));
 
+async function resetAttendance(page: Page, eventId: string, memberId: string) {
+  const participantsPath = `/api/events/${eventId}/participants`;
+  const current = await page.request.get(participantsPath);
+  expect(current.ok()).toBe(true);
+  const { participants } = (await current.json()).data as {
+    participants: { memberId: string; version: number; attendance: string }[];
+  };
+  const answer = participants.find((entry) => entry.memberId === memberId)!;
+  if (answer.attendance === 'unanswered') return;
+  const restored = await page.request.patch(`${participantsPath}/${memberId}`, {
+    headers: { Origin: new URL(page.url()).origin },
+    data: { version: answer.version, attendance: 'unanswered' },
+  });
+  expect(restored.ok()).toBe(true);
+}
+
 async function fixedMonth(page: Page) {
   await page.addInitScript((instant) => {
     const RealDate = Date;
@@ -96,86 +112,96 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     const id = colorScheme === 'light' ? 'demo-member-02' : 'demo-member-03';
     const name = colorScheme === 'light' ? '架空 選手02' : '架空 選手03';
-    const endpoint = `/api/events/demo-event-01/participants/${id}`;
-    let patches = 0;
-    let committedVersion: number | undefined;
-    await page.route(`**${endpoint}`, async (route) => {
-      patches++;
-      const committed = await route.fetch();
-      if (committed.ok())
-        committedVersion = (await committed.json()).data.version;
-      await route.abort();
-    });
-    const participantsPath = '/api/events/demo-event-01/participants';
-    const summaryPath = '/api/events/demo-event-01/summary';
-    const initialParticipants = await (
-      await page.request.get(participantsPath)
-    ).json();
-    const initial = initialParticipants.data.participants.find(
-      (item: { memberId: string }) => item.memberId === id,
-    );
-    const initialSummary = (await (await page.request.get(summaryPath)).json())
-      .data;
-    await page.goto('/events/demo-event-01');
-    const row = page
-      .getByRole('listitem')
-      .filter({ has: page.getByRole('heading', { name: new RegExp(name) }) });
-    await page.getByLabel('出欠で絞り込み').selectOption('unanswered');
-    await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
-      'unanswered',
-    );
-    await row
-      .getByRole('combobox', { name: /の出欠$/ })
-      .selectOption('present');
-    await expect(
-      row.getByText('保存結果を確認できません。再取得してください'),
-    ).toBeVisible();
-    await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
-      'unanswered',
-    );
-    await context.setOffline(true);
-    await expect(
-      page.getByText('オフラインです。変更できません。'),
-    ).toBeVisible();
-    await expect(
-      row.getByRole('button', { name: '最新値を再取得' }),
-    ).toBeDisabled();
-    await context.setOffline(false);
-    const readback = page.waitForResponse(
-      (r) =>
-        new URL(r.url()).pathname === participantsPath &&
-        r.request().method() === 'GET',
-    );
-    await row.getByRole('button', { name: '最新値を再取得' }).click();
-    await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
-      'present',
-    );
-    const recovered = (await (await readback).json()).data.participants.find(
-      (item: { memberId: string }) => item.memberId === id,
-    );
-    expect(committedVersion).toBe(initial.version + 1);
-    expect(recovered).toMatchObject({
-      version: committedVersion,
-      attendance: 'present',
-    });
-    await expect(
-      page
-        .locator('#summary')
-        .getByText(`未回答 ${initialSummary.unanswered - 1}人`, {
-          exact: true,
-        }),
-    ).toBeVisible();
-    await expect(
-      row.getByText('最新値を取得しました。内容を確認してください'),
-    ).toBeVisible();
-    await row.getByRole('button', { name: '確認を閉じる' }).click();
-    await expect(row).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: '回答一覧' })).toBeFocused();
-    expect(patches).toBe(1);
-    await page.getByRole('button', { name: '絞り込みをリセット' }).click();
-    await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
-      'present',
-    );
+    await resetAttendance(page, 'demo-event-01', id);
+    try {
+      const endpoint = `/api/events/demo-event-01/participants/${id}`;
+      let patches = 0;
+      let committedVersion: number | undefined;
+      await page.route(`**${endpoint}`, async (route) => {
+        patches++;
+        const committed = await route.fetch();
+        if (committed.ok())
+          committedVersion = (await committed.json()).data.version;
+        await route.abort();
+      });
+      const participantsPath = '/api/events/demo-event-01/participants';
+      const summaryPath = '/api/events/demo-event-01/summary';
+      const initialParticipants = await (
+        await page.request.get(participantsPath)
+      ).json();
+      const initial = initialParticipants.data.participants.find(
+        (item: { memberId: string }) => item.memberId === id,
+      );
+      const initialSummary = (
+        await (await page.request.get(summaryPath)).json()
+      ).data;
+      await page.goto('/events/demo-event-01');
+      const row = page
+        .getByRole('listitem')
+        .filter({ has: page.getByRole('heading', { name: new RegExp(name) }) });
+      await page.getByLabel('出欠で絞り込み').selectOption('unanswered');
+      await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
+        'unanswered',
+      );
+      await row
+        .getByRole('combobox', { name: /の出欠$/ })
+        .selectOption('present');
+      await expect(
+        row.getByText('保存結果を確認できません。再取得してください'),
+      ).toBeVisible();
+      await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
+        'unanswered',
+      );
+      await context.setOffline(true);
+      await expect(
+        page.getByText('オフラインです。変更できません。'),
+      ).toBeVisible();
+      await expect(
+        row.getByRole('button', { name: '最新値を再取得' }),
+      ).toBeDisabled();
+      await context.setOffline(false);
+      const readback = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === participantsPath &&
+          r.request().method() === 'GET',
+      );
+      await row.getByRole('button', { name: '最新値を再取得' }).click();
+      await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
+        'present',
+      );
+      const recovered = (await (await readback).json()).data.participants.find(
+        (item: { memberId: string }) => item.memberId === id,
+      );
+      expect(committedVersion).toBe(initial.version + 1);
+      expect(recovered).toMatchObject({
+        version: committedVersion,
+        attendance: 'present',
+      });
+      await expect(
+        page
+          .locator('#summary')
+          .getByText(`未回答 ${initialSummary.unanswered - 1}人`, {
+            exact: true,
+          }),
+      ).toBeVisible();
+      await expect(
+        row.getByText('最新値を取得しました。内容を確認してください'),
+      ).toBeVisible();
+      await row.getByRole('button', { name: '確認を閉じる' }).click();
+      await expect(row).toHaveCount(0);
+      await expect(
+        page.getByRole('heading', { name: '回答一覧' }),
+      ).toBeFocused();
+      expect(patches).toBe(1);
+      await page.getByRole('button', { name: '絞り込みをリセット' }).click();
+      await expect(row.getByRole('combobox', { name: /の出欠$/ })).toHaveValue(
+        'present',
+      );
+    } finally {
+      await context.setOffline(false);
+      await page.unrouteAll({ behavior: 'wait' });
+      await resetAttendance(page, 'demo-event-01', id);
+    }
   });
 }
 
@@ -306,8 +332,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
       baseURL,
       viewport: { width: 900, height: 844 },
     });
+    const page = await context.newPage();
+    const memberId =
+      colorScheme === 'light' ? 'demo-member-07' : 'demo-member-08';
     try {
-      const page = await context.newPage();
       await login(page);
       await fixedMonth(page);
       await page.goto('/');
@@ -350,6 +378,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
           .first(),
         'weekday: secondary/background',
       );
+      await resetAttendance(page, 'demo-event-11', memberId);
       await page.goto('/events/demo-event-11');
       await assertRenderedContrast(
         page.getByText('中止', { exact: true }),
@@ -364,20 +393,25 @@ for (const colorScheme of ['light', 'dark'] as const) {
           name: colorScheme === 'light' ? /架空 選手07/ : /架空 選手08/,
         }),
       });
-      const attendance = row.getByRole('combobox', { name: /の出欠$/ });
-      await expect(attendance).toHaveValue('unanswered');
-      await assertRenderedContrast(attendance, 'unanswered');
-      for (const value of ['present', 'absent']) {
-        await attendance.selectOption(value);
-        await expect(row.getByText('保存済み')).toBeVisible();
-        await expect(attendance).toHaveValue(value);
-        await assertRenderedContrast(attendance, value);
+      try {
+        const attendance = row.getByRole('combobox', { name: /の出欠$/ });
+        await expect(attendance).toHaveValue('unanswered');
+        await assertRenderedContrast(attendance, 'unanswered');
+        for (const value of ['present', 'absent']) {
+          await attendance.selectOption(value);
+          await expect(row.getByText('保存済み')).toBeVisible();
+          await expect(attendance).toHaveValue(value);
+          await assertRenderedContrast(attendance, value);
+        }
+        await context.setOffline(true);
+        await assertRenderedContrast(
+          page.getByText(/オフラインです/),
+          'offline alert',
+        );
+      } finally {
+        await context.setOffline(false);
+        await resetAttendance(page, 'demo-event-11', memberId);
       }
-      await context.setOffline(true);
-      await assertRenderedContrast(
-        page.getByText(/オフラインです/),
-        'offline alert',
-      );
     } finally {
       await context.close();
     }

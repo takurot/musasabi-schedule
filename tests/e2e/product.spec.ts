@@ -1,3 +1,5 @@
+import { lunchMenuList } from '../../src/shared/lunch-menu';
+import { fixtureSuffix } from './fixture-name';
 import { readFile } from 'node:fs/promises';
 import { assertRenderedContrast } from './contrast';
 import { e2eNow } from './clock';
@@ -57,7 +59,7 @@ test('v0.5.2 displays event metadata and keeps an unsaved admin draft', async ({
 }, info) => {
   await page.clock.setFixedTime(new Date(e2eNow));
   await login(page);
-  const title = `架空大会 ${info.project.name}`;
+  const title = `架空大会 ${fixtureSuffix(info)}`;
   const created = await page.request.post('/api/events', {
     headers: { Origin: new URL(page.url()).origin },
     data: {
@@ -256,7 +258,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     baseURL,
     page,
   }, info) => {
-    const suffix = `${info.project.name}-${colorScheme}`;
+    const suffix = `${fixtureSuffix(info)}-${colorScheme}`;
     const firstName = `基本操作-${suffix}`;
     const player = `架空 ${firstName}`;
     const title = `架空の基本予定 ${suffix}`;
@@ -553,7 +555,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     page,
   }, info) => {
     await page.emulateMedia({ colorScheme });
-    const fixtureName = `${colorScheme}-${info.project.name}`;
+    const fixtureName = `${colorScheme}-${fixtureSuffix(info)}`;
     await login(page);
     await page.goto('/events/demo-event-01');
     await expect(
@@ -772,7 +774,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const event = await page.request.post('/api/events', {
       headers,
       data: {
-        title: `月間集計用の練習 ${number}`,
+        title: `月間集計用の練習 ${number} ${fixtureSuffix(info)}`,
         eventDate: '2026-11-29',
         eventType: 'practice',
         targetType: 'members',
@@ -783,54 +785,65 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const {
       data: { id },
     } = await event.json();
-    const answer = await page.request.patch(
-      `/api/events/${id}/participants/${memberId}`,
-      {
-        headers,
-        data: { version: 1, attendance: 'present' },
-      },
-    );
-    expect(answer.ok()).toBe(true);
+    try {
+      const answer = await page.request.patch(
+        `/api/events/${id}/participants/${memberId}`,
+        {
+          headers,
+          data: { version: 1, attendance: 'present' },
+        },
+      );
+      expect(answer.ok()).toBe(true);
 
-    await page.getByRole('button', { name: 'メニュー', exact: true }).click();
-    await page.getByRole('menuitem', { name: '月間集計', exact: true }).click();
-    await expect(page).toHaveURL(/\/reports$/);
-    await expect(page.getByRole('heading', { name: '月間集計' })).toBeVisible();
-    const playerRow = page.getByRole('row').filter({
-      has: page.getByText(player, { exact: true }),
-    });
-    await expect(playerRow).toBeVisible();
-    await expect(playerRow.getByText('―', { exact: true })).toBeVisible();
-    await expect(playerRow.getByText(/^未回答 [0-9]+$/)).toBeVisible();
-    expect(
-      await page.evaluate(
-        () =>
-          document.documentElement.scrollWidth -
-          document.documentElement.clientWidth,
-      ),
-    ).toBeLessThanOrEqual(0);
-    expect(
-      await page.getByRole('table').evaluate((table) => {
-        const { left, right } = table.getBoundingClientRect();
-        return left >= 0 && right <= document.documentElement.clientWidth;
-      }),
-    ).toBe(true);
-    await assertRenderedContrast(
-      playerRow.getByText(player, { exact: true }),
-      'monthly player',
-    );
-    await page.getByRole('button', { name: '前月' }).click();
-    await expect(page.getByText('2026年11月', { exact: true })).toBeVisible();
-    await expect(playerRow.getByText('100%', { exact: true })).toBeVisible();
-    await assertRenderedContrast(
-      playerRow.getByText('100%', { exact: true }),
-      'monthly attendance rate',
-    );
-    await page.getByRole('button', { name: '前月' }).click();
-    await expect(
-      page.getByText('対象の予定はありません', { exact: true }),
-    ).toBeVisible();
-    await expect(playerRow).toHaveCount(0);
+      await page.getByRole('button', { name: 'メニュー', exact: true }).click();
+      await page
+        .getByRole('menuitem', { name: '月間集計', exact: true })
+        .click();
+      await expect(page).toHaveURL(/\/reports$/);
+      await expect(
+        page.getByRole('heading', { name: '月間集計' }),
+      ).toBeVisible();
+      const playerRow = page.getByRole('row').filter({
+        has: page.getByText(player, { exact: true }),
+      });
+      await expect(playerRow).toBeVisible();
+      await expect(playerRow.getByText('―', { exact: true })).toBeVisible();
+      await expect(playerRow.getByText(/^未回答 [0-9]+$/)).toBeVisible();
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(0);
+      expect(
+        await page.getByRole('table').evaluate((table) => {
+          const { left, right } = table.getBoundingClientRect();
+          return left >= 0 && right <= document.documentElement.clientWidth;
+        }),
+      ).toBe(true);
+      await assertRenderedContrast(
+        playerRow.getByText(player, { exact: true }),
+        'monthly player',
+      );
+      await page.getByRole('button', { name: '前月' }).click();
+      await expect(page.getByText('2026年11月', { exact: true })).toBeVisible();
+      await expect(playerRow.getByText('100%', { exact: true })).toBeVisible();
+      await assertRenderedContrast(
+        playerRow.getByText('100%', { exact: true }),
+        'monthly attendance rate',
+      );
+      await page.getByRole('button', { name: '前月' }).click();
+      await expect(
+        page.getByText('対象の予定はありません', { exact: true }),
+      ).toBeVisible();
+      await expect(playerRow).toHaveCount(0);
+    } finally {
+      const removed = await page.request.delete(`/api/events/${id}`, {
+        headers,
+      });
+      expect(removed.ok()).toBe(true);
+    }
   });
 }
 
@@ -842,7 +855,7 @@ test('#65 keeps ride answers with no driver or allocation controls', async ({
   const created = await page.request.post('/api/events', {
     headers: { Origin: new URL(page.url()).origin },
     data: {
-      title: `架空 配車 ${info.project.name}`,
+      title: `架空 配車 ${fixtureSuffix(info)}`,
       eventType: 'practice',
       eventDate: '2026-12-07',
       targetType: 'members',
@@ -954,7 +967,7 @@ test('TC-022/TC-015-CSV keeps the event export API and monthly downloads for adm
 test('TC-035 creates a weekly series and edits following events without losing an answer', async ({
   page,
 }, info) => {
-  const title = `架空の繰り返し予定 ${info.project.name}`;
+  const title = `架空の繰り返し予定 ${fixtureSuffix(info)}`;
   await page.emulateMedia({
     colorScheme: info.project.name === 'mobile' ? 'dark' : 'light',
   });
@@ -1058,87 +1071,113 @@ test('TC-035 creates a weekly series and edits following events without losing a
 test('TC-030 preserves the event lunch price and image after the team preset changes', async ({
   page,
 }, info) => {
-  const menuName = `架空の弁当 ${info.project.name}`;
+  await page.clock.setFixedTime(new Date(e2eNow));
+  const menuName = `架空の弁当 ${fixtureSuffix(info)}`;
   await page.emulateMedia({
     colorScheme: info.project.name === 'mobile' ? 'dark' : 'light',
   });
   await login(page);
   const presetPath = '/api/lunch-menus/5';
   const headers = { Origin: new URL(page.url()).origin };
+  const currentPreset = await page.request.get('/api/lunch-menus');
+  expect(currentPreset.ok()).toBe(true);
+  const { menus } = lunchMenuList.parse((await currentPreset.json()).data);
+  const { imageUrl, name, priceYen, description, enabled } = menus[4]!;
+  const originalImage = imageUrl ? await page.request.get(imageUrl) : null;
+  if (originalImage) expect(originalImage.ok()).toBe(true);
+  const imagePath = `${presetPath}/image`;
   const preset = {
     name: menuName,
     priceYen: 650,
     description: '検証用メニュー',
     enabled: true,
   };
-  const savedPreset = await page.request.patch(presetPath, {
-    headers,
-    data: preset,
-  });
-  expect(savedPreset.status()).toBe(200);
-  const uploaded = await page.request.put(`${presetPath}/image`, {
-    headers: { ...headers, 'Content-Type': 'image/png' },
-    data: Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
-      'base64',
-    ),
-  });
-  expect(uploaded.status()).toBe(200);
+  try {
+    const savedPreset = await page.request.patch(presetPath, {
+      headers,
+      data: preset,
+    });
+    expect(savedPreset.status()).toBe(200);
+    const uploaded = await page.request.put(imagePath, {
+      headers: { ...headers, 'Content-Type': 'image/png' },
+      data: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+        'base64',
+      ),
+    });
+    expect(uploaded.status()).toBe(200);
 
-  const created = await page.request.post('/api/events', {
-    headers: { Origin: new URL(page.url()).origin },
-    data: {
-      title: `TC-030 ${info.project.name}`,
-      eventType: 'practice',
-      eventDate: '2026-12-11',
-      responseDeadline: '2026-12-08T12:00:00.000Z',
-      targetType: 'members',
-      targetFilter: ['demo-member-01'],
-    },
-  });
-  expect(created.status()).toBe(200);
-  const {
-    data: { id },
-  } = (await created.json()) as { data: { id: string } };
-  const path = `/events/${id}`;
-  await page.goto(path);
-  const attendance = page.getByRole('combobox', { name: /の出欠$/ });
-  await attendance.selectOption('present');
-  const participant = page
-    .getByRole('heading', { name: /^架空 選手01/ })
-    .locator('xpath=ancestor::li[1]');
-  const meal = await openLunchAnswer(page, participant);
-  const quantity = meal.getByRole('combobox', { name: '5番の個数' });
-  await expect(quantity).toHaveValue('0');
-  await quantity.selectOption('3');
-  await expect(
-    meal.getByRole('status').filter({ hasText: /^保存済み$/ }),
-  ).toBeVisible();
-  await meal.getByRole('button', { name: '閉じる', exact: true }).click();
-  const summary = page.locator('#summary');
-  await expect(summary.getByText(/合計 3個 · 1,950 円/)).toBeVisible();
+    const created = await page.request.post('/api/events', {
+      headers: { Origin: new URL(page.url()).origin },
+      data: {
+        title: `TC-030 ${fixtureSuffix(info)}`,
+        eventType: 'practice',
+        eventDate: '2026-12-11',
+        responseDeadline: '2026-12-08T12:00:00.000Z',
+        targetType: 'members',
+        targetFilter: ['demo-member-01'],
+      },
+    });
+    expect(created.status()).toBe(200);
+    const {
+      data: { id },
+    } = (await created.json()) as { data: { id: string } };
+    const path = `/events/${id}`;
+    await page.goto(path);
+    const attendance = page.getByRole('combobox', { name: /の出欠$/ });
+    await attendance.selectOption('present');
+    const participant = page
+      .getByRole('heading', { name: /^架空 選手01/ })
+      .locator('xpath=ancestor::li[1]');
+    const meal = await openLunchAnswer(page, participant);
+    const quantity = meal.getByRole('combobox', { name: '5番の個数' });
+    await expect(quantity).toHaveValue('0');
+    await quantity.selectOption('3');
+    await expect(
+      meal.getByRole('status').filter({ hasText: /^保存済み$/ }),
+    ).toBeVisible();
+    await meal.getByRole('button', { name: '閉じる', exact: true }).click();
+    const summary = page.locator('#summary');
+    await expect(summary.getByText(/合計 3個 · 1,950 円/)).toBeVisible();
 
-  const changedPreset = await page.request.patch(presetPath, {
-    headers,
-    data: { ...preset, priceYen: 725, enabled: false },
-  });
-  expect(changedPreset.status()).toBe(200);
-  const clearedImage = await page.request.delete(`${presetPath}/image`, {
-    headers,
-  });
-  expect(clearedImage.status()).toBe(200);
-  await page.goto(path);
-  await expect(summary.getByText(/合計 3個 · 1,950 円/)).toBeVisible();
-  await page.getByText('従来のお弁当の写真・説明', { exact: true }).click();
-  const oldImage = page.getByRole('img', { name: `${menuName}のお弁当` });
-  await expect(oldImage).toBeVisible();
-  await expect
-    .poll(() =>
-      oldImage.evaluate((image: HTMLImageElement) => image.naturalWidth),
-    )
-    .toBe(1);
-  await openLunchAnswer(page, participant);
-  await expect(quantity).toHaveValue('3');
+    const changedPreset = await page.request.patch(presetPath, {
+      headers,
+      data: { ...preset, priceYen: 725, enabled: false },
+    });
+    expect(changedPreset.status()).toBe(200);
+    const clearedImage = await page.request.delete(imagePath, {
+      headers,
+    });
+    expect(clearedImage.status()).toBe(200);
+    await page.goto(path);
+    await expect(summary.getByText(/合計 3個 · 1,950 円/)).toBeVisible();
+    await page.getByText('従来のお弁当の写真・説明', { exact: true }).click();
+    const oldImage = page.getByRole('img', { name: `${menuName}のお弁当` });
+    await expect(oldImage).toBeVisible();
+    await expect
+      .poll(() =>
+        oldImage.evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBe(1);
+    await openLunchAnswer(page, participant);
+    await expect(quantity).toHaveValue('3');
+  } finally {
+    const restoredImage = originalImage
+      ? await page.request.put(imagePath, {
+          headers: {
+            ...headers,
+            'Content-Type': originalImage.headers()['content-type']!,
+          },
+          data: await originalImage.body(),
+        })
+      : await page.request.delete(imagePath, { headers });
+    const restoredPreset = await page.request.patch(presetPath, {
+      headers,
+      data: { name, priceYen, description, enabled },
+    });
+    expect(restoredImage.ok()).toBe(true);
+    expect(restoredPreset.ok()).toBe(true);
+  }
 });
 
 test('NTF-001 retains the notification API without requesting it from schedules', async ({
@@ -1165,8 +1204,8 @@ test('NTF-001 retains the notification API without requesting it from schedules'
     const { data } = (await response.json()) as { data: { id: string } };
     return data.id;
   };
-  const openTitle = `架空の受付中予定 ${info.project.name}`;
-  const closedTitle = `架空の回答締切済み予定 ${info.project.name}`;
+  const openTitle = `架空の受付中予定 ${fixtureSuffix(info)}`;
+  const closedTitle = `架空の回答締切済み予定 ${fixtureSuffix(info)}`;
   const openId = await create(openTitle, '2026-12-02T00:00:00.000Z');
   const closedId = await create(closedTitle, '2026-11-30T15:00:00.000Z');
   const ride = await page.request.patch(
@@ -1292,41 +1331,48 @@ test('PWA registers on the real Worker and stores only immutable static assets',
     });
   await expect.poll(cachePaths).toContain(asset);
 
-  const testImages = await page.request.put('/api/lunch-menus/4/image', {
-    headers: {
-      Origin: new URL(page.url()).origin,
-      'Content-Type': 'image/png',
-    },
-    data: Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
-      'base64',
-    ),
-  });
-  expect(testImages.status()).toBe(200);
-  const {
-    data: { imageUrl },
-  } = (await testImages.json()) as { data: { imageUrl: string } };
-  const uncached = await page.evaluate(async (image) => {
-    const paths = [
-      '/login',
-      '/events/demo-event-01',
-      '/api/me',
-      '/api/events/demo-event-01/participants',
-      image,
-    ];
-    const responses = await Promise.all(paths.map((path) => fetch(path)));
-    await Promise.all(responses.map((response) => response.arrayBuffer()));
-    return responses.map(({ status, headers }) => [
-      status,
-      headers.get('Cache-Control'),
-    ]);
-  }, imageUrl);
-  expect(uncached).toEqual(
-    Array.from({ length: 5 }, () => [200, 'private, no-store']),
-  );
-  const stored = await cachePaths();
-  expect(stored.length).toBeGreaterThan(0);
-  expect(stored.every((path) => path.startsWith('/assets/'))).toBe(true);
+  const imagePath = '/api/lunch-menus/4/image';
+  const headers = { Origin: new URL(page.url()).origin };
+  try {
+    const testImages = await page.request.put(imagePath, {
+      headers: {
+        ...headers,
+        'Content-Type': 'image/png',
+      },
+      data: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+        'base64',
+      ),
+    });
+    expect(testImages.status()).toBe(200);
+    const {
+      data: { imageUrl },
+    } = (await testImages.json()) as { data: { imageUrl: string } };
+    const uncached = await page.evaluate(async (image) => {
+      const paths = [
+        '/login',
+        '/events/demo-event-01',
+        '/api/me',
+        '/api/events/demo-event-01/participants',
+        image,
+      ];
+      const responses = await Promise.all(paths.map((path) => fetch(path)));
+      await Promise.all(responses.map((response) => response.arrayBuffer()));
+      return responses.map(({ status, headers }) => [
+        status,
+        headers.get('Cache-Control'),
+      ]);
+    }, imageUrl);
+    expect(uncached).toEqual(
+      Array.from({ length: 5 }, () => [200, 'private, no-store']),
+    );
+    const stored = await cachePaths();
+    expect(stored.length).toBeGreaterThan(0);
+    expect(stored.every((path) => path.startsWith('/assets/'))).toBe(true);
+  } finally {
+    const removed = await page.request.delete(imagePath, { headers });
+    expect(removed.ok()).toBe(true);
+  }
 
   const member = page.locator('[data-answer-row="demo-member-20"]');
   const attendance = member.getByRole('combobox', { name: /の出欠$/ });
@@ -1384,7 +1430,7 @@ test('#192 reflects a duty assignment and its removal in the monthly list', asyn
     await page.setViewportSize({ width: 320, height: 750 });
   }
   await login(page);
-  const title = `架空の当番確認 ${info.project.name}`;
+  const title = `架空の当番確認 ${fixtureSuffix(info)}`;
   const created = await page.request.post('/api/events', {
     headers: { Origin: new URL(page.url()).origin },
     data: {
