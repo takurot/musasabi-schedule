@@ -20,6 +20,17 @@ node scripts/verify-delivery.mjs production
 
 保存・試験が失敗したときは、SHA、ローカル永続領域、時刻、終了値、読戻し結果を記録し、DBを削除せず保持します。別の新しい架空ローカル領域で開発seedを適用するのは初期状態の再現であり、元の回答の復旧ではありません。開発seedは決してリモートに使わないでください。
 
+## `main` のマージ保護（#123）
+
+#148 の取り込み後、`main` の正確なコミットSHAで push CI が成功したことを確認してから ruleset を更新します。PRの実行でも同じチェック名が成功していることを確認します。
+
+1. チェック実行の `name` と `app.slug` を読み戻し、`MVP CI / verify` と `github-actions` に一致することを確認します。
+2. GitHub の **Settings → Rules → Rulesets** で既定ブランチを対象にした有効な ruleset を更新します。削除禁止、force push 禁止、空のバイパスリストを保持します。
+3. **Require a pull request before merging** と **Require status checks to pass** を有効にします。GitHub Actions の `MVP CI / verify` を必須にし、マージ前に対象ブランチの最新状態を要求します。
+4. `gh api repos/takurot/musasabi-schedule/rules/branches/main` と ruleset の詳細を読み戻します。`pull_request`、`required_status_checks`、`deletion`、`non_fast_forward` が有効で、必須チェックの提供元が実行結果と一致していることを確認します。必須チェックが失敗したPRで GitHub がマージをブロックすることを確認し、実行URLと ruleset ID を #123 に記録します。
+
+配信に使う Environment の独立承認と対象ブランチ制限は #50 の手順で確認します。
+
 ## 手動配信（OPS-22-LIVE）
 
 [実配信用workflow](../.github/workflows/release.yml) は `main` から手動実行します。対象環境とレビュー済みの完全なコミットSHAを入力します。ビルドジョブはCloudflareの資格情報なしで固定lockfileからテスト・ビルドを行います。配信ジョブは同じ実行の成果物をIDで取得し、SHA-256とソースSHAを照合します。環境承認を待つ間に `main` が進んだ場合は停止します。
