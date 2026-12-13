@@ -22,3 +22,20 @@ test('CI pins actions, avoids checkout credentials and cancels superseded PR run
     /^concurrency:\n  group: .*github\.event\.pull_request\.number \|\| github\.run_id.*\n  cancel-in-progress: true$/m,
   );
 });
+
+test('CI checks main pushes, migration history, Node tests and both delivery targets', async () => {
+  const workflow = await readFile(
+    new URL('../.github/workflows/ci.yml', import.meta.url),
+    'utf8',
+  );
+  assert.match(workflow, /  push:\n    branches: \[main\]/);
+  assert.match(workflow, /- run: npm run test:scripts/);
+  assert.match(workflow, /- run: npm run db:check/);
+  const afterBuild = workflow.split('- run: npm run build')[1];
+  assert.ok(afterBuild);
+  for (const script of ['verify-delivery', 'verify-backup']) {
+    for (const target of ['staging', 'production']) {
+      assert.ok(afterBuild.includes(`node scripts/${script}.mjs ${target}`));
+    }
+  }
+});

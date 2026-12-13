@@ -50,7 +50,8 @@ jobs:
       - run: npm run policy:check
       - run: npm run theme:check
       - run: npm run typecheck
-      - run: node --test tests/delivery.test.mjs tests/live-delivery.test.mjs tests/remote-bootstrap.test.mjs tests/staging-https-check.test.mjs
+      - run: npm run test:scripts
+      - run: npm run db:check
       - run: npm run test:coverage
       - run: npm run build
       - run: npx --no-install playwright install --with-deps chromium
