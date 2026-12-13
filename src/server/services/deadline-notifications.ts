@@ -16,6 +16,7 @@ export const deadlineNotificationSql = `WITH events_with_cutoff AS (
        SELECT e.id,e.team_id,e.lunch_enabled,${eventDeadline} AS cutoff
        FROM events e
        WHERE e.status='scheduled' AND e.deleted_at IS NULL
+         AND e.event_date >= coalesce(date(?1/1000.0,'unixepoch','+09:00','-5 days'),'')
      ), kinds(kind) AS (VALUES ('attendance_due'),('deadline_reached'),('lunch_confirmed'))
      INSERT INTO event_notifications(team_id,event_id,kind,source_key,created_at,deadline_at)
      SELECT e.team_id,e.id,k.kind,CAST(e.cutoff AS TEXT),?1,e.cutoff
