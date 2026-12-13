@@ -1,3 +1,8 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { e2eWorkerIp } from './worker-ip';
+import { fixtureSuffix } from './fixture-name';
 import { assertRenderedContrast } from './contrast';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -74,7 +79,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.goto('/login');
     await page
       .getByLabel('ログイン名')
-      .fill(`fixture-${info.project.name}-${colorScheme}`);
+      .fill(`fixture-${fixtureSuffix(info)}-${colorScheme}`);
     for (let attempt = 1; attempt <= 5; attempt++) {
       await page.getByLabel(/^パスワード/).fill('unknown fixture password');
       const response = page.waitForResponse('**/api/auth/login');
@@ -204,11 +209,35 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
+function resetTeamCreationLimits() {
+  const state = process.env.MUSASABI_E2E_STATE;
+  if (!/^e2e-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(state ?? ''))
+    throw new Error('Missing local Playwright database');
+  const keys = ['signup', 'account'].map((scope) =>
+    createHash('sha256')
+      .update(JSON.stringify(['team-creation', scope, e2eWorkerIp]))
+      .digest('hex'),
+  );
+  execFileSync(process.execPath, [
+    'node_modules/wrangler/bin/wrangler.js',
+    'd1',
+    'execute',
+    'DB',
+    '--local',
+    '--persist-to',
+    join('.wrangler', state!),
+    '--command',
+    `DELETE FROM team_creation_limits WHERE key IN ('${keys.join("','")}')`,
+  ]);
+}
+
 test('personal onboarding and team switching preserve membership roles', async ({
   page,
   browser,
 }, info) => {
-  const name = 'e2e-owner-' + info.project.name;
+  resetTeamCreationLimits();
+  const name = 'e2e-owner-' + fixtureSuffix(info);
+  const guestName = 'e2e-guest-' + fixtureSuffix(info);
   const white = '架空チーム白'.repeat(8);
   const teamInHeader = page.getByRole('banner');
   await page.goto('/login');
@@ -270,9 +299,7 @@ test('personal onboarding and team switching preserve membership roles', async (
     const joined = await guest.newPage();
     await joined.goto('/login');
     await joined.getByRole('button', { name: 'アカウント作成' }).click();
-    await joined
-      .getByLabel('ログイン名')
-      .fill('e2e-guest-' + info.project.name);
+    await joined.getByLabel('ログイン名').fill(guestName);
     await joined.getByLabel(/^パスワード/).fill('synthetic personal password');
     await joined.getByLabel('チームへの参加方法').selectOption('join');
     await joined.getByRole('textbox', { name: /^招待コード/ }).fill(code);
@@ -341,7 +368,6 @@ test('personal onboarding and team switching preserve membership roles', async (
         joined.getByRole('link', { name: 'ホームに戻る', exact: true }),
       ).toHaveAttribute('href', '/');
     }
-    const guestName = 'e2e-guest-' + info.project.name;
     await expect(
       joined.getByRole('button', { name: /を管理者にする/ }),
     ).toHaveCount(0);
