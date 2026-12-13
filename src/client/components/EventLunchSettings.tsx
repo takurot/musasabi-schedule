@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
@@ -115,12 +115,13 @@ export function EventLunchSettings({
 
   // A parent readback can arrive after an answer or image edit. Keep pending
   // values attached to the baseline they were composed against.
-  useEffect(() => {
+  const adoptParentReadback = useEffectEvent((initial: MenuList) => {
     if (initial !== confirmed && !dirty && !busy.current) {
       setConfirmed(initial);
       setDraft(initialChoices(initial));
     }
-  }, [initial]);
+  });
+  useEffect(() => adoptParentReadback(initial), [initial]);
 
   function change(index: number, values: Partial<EditableMenu>) {
     setSaved(false);
@@ -192,9 +193,10 @@ export function EventLunchSettings({
     }
   }
 
+  const saveAfterPause = useEffectEvent(() => void persist());
   useEffect(() => {
     if (phase !== 'ready' || !dirty || !online || composing) return;
-    const timer = window.setTimeout(() => void persist(), 400);
+    const timer = window.setTimeout(() => saveAfterPause(), 400);
     return () => window.clearTimeout(timer);
   }, [confirmed, composing, dirty, draft, online, phase]);
 

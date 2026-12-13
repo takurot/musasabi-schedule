@@ -16,7 +16,7 @@
     "test:e2e": "playwright test",
     "format:check": "prettier --check .",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -b --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:seed:local": "wrangler d1 execute DB --local --file scripts/seed.sql",
@@ -57,7 +57,11 @@
     "@types/react-dom": "19.3.0",
     "drizzle-kit": "0.31.11",
     "@cloudflare/vitest-plugin": "1.11.1",
-    "jsdom": "31.0.1"
+    "jsdom": "31.0.1",
+    "@eslint/js": "10.0.1",
+    "eslint-plugin-jsx-a11y-x": "0.2.1",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.14.0"
   },
   "overrides": {
     "@esbuild-kit/core-utils": {

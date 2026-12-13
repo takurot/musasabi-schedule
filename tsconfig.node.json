@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.node.tsbuildinfo"
+  },
+  "include": ["*.ts", "scripts/*.ts"],
+  "exclude": ["worker-configuration.d.ts", "scripts/pwa-build-globals.d.ts"]
+}
