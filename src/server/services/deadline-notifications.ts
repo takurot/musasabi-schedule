@@ -12,13 +12,7 @@ const pending = (reason: string, select: '1' | 'count(*)') =>
 
 type Entry = z.infer<typeof notificationFeed>['entries'][number];
 
-export async function scanDeadlineNotifications(
-  db: D1Database,
-  scheduledTime: number,
-) {
-  await db
-    .prepare(
-      `WITH events_with_cutoff AS (
+export const deadlineNotificationSql = `WITH events_with_cutoff AS (
        SELECT e.id,e.team_id,e.lunch_enabled,${eventDeadline} AS cutoff
        FROM events e
        WHERE e.status='scheduled' AND e.deleted_at IS NULL
@@ -32,10 +26,13 @@ export async function scanDeadlineNotifications(
          WHEN 'deadline_reached' THEN e.cutoff<=?1
          WHEN 'lunch_confirmed' THEN e.cutoff<=?1 AND e.lunch_enabled=1
        END
-     ON CONFLICT(team_id,event_id,kind,source_key) DO NOTHING`,
-    )
-    .bind(scheduledTime, day)
-    .run();
+     ON CONFLICT(team_id,event_id,kind,source_key) DO NOTHING`;
+
+export async function scanDeadlineNotifications(
+  db: D1Database,
+  scheduledTime: number,
+) {
+  await db.prepare(deadlineNotificationSql).bind(scheduledTime, day).run();
 }
 
 export async function getNotificationFeed(

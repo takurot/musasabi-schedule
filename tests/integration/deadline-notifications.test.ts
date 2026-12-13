@@ -3,7 +3,10 @@ import { createScheduledController } from 'cloudflare:test';
 import { beforeAll, expect, it } from 'vitest';
 import worker, { createApp } from '../../src/server/index';
 import { digest } from '../../src/server/security/session';
-import { scanDeadlineNotifications } from '../../src/server/services/deadline-notifications';
+import {
+  deadlineNotificationSql,
+  scanDeadlineNotifications,
+} from '../../src/server/services/deadline-notifications';
 import { migrate } from './fixtures';
 
 const day = 86_400_000;
@@ -219,6 +222,60 @@ it('catches up using the earliest deadline or JST event end, and ignores old, in
     ['catchup-b-no-lunch', 'deadline_reached', end],
     ['catchup-g-no-ride', 'attendance_due', end + day],
     ['catchup-h-default-end', 'attendance_due', defaultEnd],
+  ]);
+});
+
+it('searches the active event date index without visiting the whole history', async () => {
+  const s = await fixture('history');
+  await s.event('recent');
+  await db
+    .prepare(
+      `WITH RECURSIVE history(n) AS (
+         VALUES (1) UNION ALL SELECT n+1 FROM history WHERE n<2000
+       )
+       INSERT INTO events(id,team_id,title,event_type,event_date)
+       SELECT 'history-event-' || n,'history','Historical fixture','practice','2020-01-01'
+       FROM history`,
+    )
+    .run();
+  const { results } = await db
+    .prepare(`EXPLAIN QUERY PLAN ${deadlineNotificationSql}`)
+    .bind(end, day)
+    .all<{ detail: string }>();
+  expect(results.map(({ detail }) => detail)).toContainEqual(
+    expect.stringMatching(/SEARCH e USING INDEX .* \(event_date>\?\)/),
+  );
+  await scanDeadlineNotifications(db, end);
+  expect((await s.notices()).map(({ eventId }) => eventId)).toEqual([
+    'history-recent',
+    'history-recent',
+  ]);
+});
+
+it('preserves exact cutoff boundaries for stored dates SQLite normalizes and far-future events', async () => {
+  const s = await fixture('range');
+  const normalizedEnd = Date.parse('2027-03-03T15:59:00Z');
+  const tick = normalizedEnd + day;
+  await s.event('normalized', {
+    date: '2027-02-31',
+    endTime: '24:59',
+    lunch: 0,
+  });
+  await s.event('stale', { date: '2027-02-31', endTime: '24:58' });
+  await s.event('far-future', {
+    date: '2028-01-01',
+    deadline: new Date(tick + day).toISOString(),
+  });
+  await scanDeadlineNotifications(db, tick);
+  expect(
+    (await s.notices()).map(({ eventId, kind, deadline }) => [
+      eventId,
+      kind,
+      deadline,
+    ]),
+  ).toEqual([
+    ['range-far-future', 'attendance_due', tick + day],
+    ['range-normalized', 'deadline_reached', normalizedEnd],
   ]);
 });
 
