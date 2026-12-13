@@ -12,13 +12,13 @@ test('CI pins actions, avoids checkout credentials and cancels superseded PR run
   for (const [, name, version] of actions) {
     assert.match(version, /^[a-f0-9]{40}$/, name);
   }
-  assert.match(workflow, /^permissions:\n  contents: read$/m);
+  assert.match(workflow, /^permissions:\n {2}contents: read$/m);
   assert.match(
     workflow,
     /uses: actions\/checkout@[^\n]+\n\s+with:\n\s+persist-credentials: false/,
   );
   assert.match(
     workflow,
-    /^concurrency:\n  group: .*github\.event\.pull_request\.number \|\| github\.run_id.*\n  cancel-in-progress: true$/m,
+    /^concurrency:\n {2}group: .*github\.event\.pull_request\.number \|\| github\.run_id.*\n {2}cancel-in-progress: true$/m,
   );
 });
