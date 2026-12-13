@@ -136,6 +136,9 @@ export const events = sqliteTable(
       t.eventDate,
     ),
     index('events_team_deleted').on(t.teamId, t.deletedAt),
+    index('events_scheduled_date')
+      .on(t.eventDate)
+      .where(sql`${t.status} = 'scheduled' AND ${t.deletedAt} IS NULL`),
     check(
       'events_date',
       sql`${t.eventDate} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`,

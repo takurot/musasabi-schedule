@@ -1,0 +1,1 @@
+CREATE INDEX `events_scheduled_date` ON `events` (`event_date`) WHERE "events"."status" = 'scheduled' AND "events"."deleted_at" IS NULL;

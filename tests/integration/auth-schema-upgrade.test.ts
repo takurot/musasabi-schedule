@@ -145,12 +145,12 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
         ),
     );
   const afterSchema = unchangedSchema(schema);
-  expect(afterSchema).toContainEqual(
-    expect.objectContaining({
-      type: 'index',
-      name: 'events_team_recurrence_date',
-    }),
-  );
+  const addedIndexes = ['events_team_recurrence_date', 'events_scheduled_date'];
+  for (const name of addedIndexes) {
+    expect(afterSchema).toContainEqual(
+      expect.objectContaining({ type: 'index', name, tbl_name: 'events' }),
+    );
+  }
   const eventSchema = afterSchema.find((row) => row.name === 'events');
   const addedColumn = ', `recurrence_id` text REFERENCES event_recurrences(id)';
   expect(eventSchema?.sql).toContain(addedColumn);
@@ -162,7 +162,7 @@ it('upgrades populated 0000 preserving old business data and adding nullable mem
   const menuColumns =
     ', `price_yen` integer, `description` text, `image_key` text, `enabled` integer DEFAULT true NOT NULL';
   const normalizedSchema = afterSchema
-    .filter((row) => row.name !== 'events_team_recurrence_date')
+    .filter((row) => !addedIndexes.includes(String(row.name)))
     .map((row) => {
       if (row.name === 'events')
         return {
