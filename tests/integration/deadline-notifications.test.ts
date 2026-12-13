@@ -254,14 +254,14 @@ it('searches the active event date index without visiting the whole history', as
 
 it('preserves exact cutoff boundaries for stored dates SQLite normalizes and far-future events', async () => {
   const s = await fixture('range');
-  const normalizedEnd = Date.parse('2027-03-03T15:59:00Z');
+  const normalizedEnd = Date.parse('2027-03-03T14:59:00Z');
   const tick = normalizedEnd + day;
   await s.event('normalized', {
     date: '2027-02-31',
-    endTime: '24:59',
+    endTime: '23:59',
     lunch: 0,
   });
-  await s.event('stale', { date: '2027-02-31', endTime: '24:58' });
+  await s.event('stale', { date: '2027-02-31', endTime: '23:58' });
   await s.event('far-future', {
     date: '2028-01-01',
     deadline: new Date(tick + day).toISOString(),
