@@ -1,8 +1,13 @@
+import { e2eNow } from './clock';
+import { fixtureSuffix } from './fixture-name';
 import { expect, test } from '@playwright/test';
+
+test.beforeEach(async ({ page }) => page.clock.setFixedTime(new Date(e2eNow)));
 
 test('予定から弁当の価格と受付状態を変更し、停止した注文は減らせる', async ({
   page,
 }, info) => {
+  const title = `架空の弁当受付 ${fixtureSuffix(info)}`;
   await page.goto('/login');
   await page.getByLabel('ログイン名').fill('e2e-admin');
   await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
@@ -14,14 +19,12 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
   await expect(
     page.getByRole('link', { name: '12月11日の予定に戻る' }),
   ).toHaveAttribute('href', '/schedule/2026-12-11?type=practice');
-  await page.getByLabel('予定名').fill('架空の弁当受付');
+  await page.getByLabel('予定名').fill(title);
   await expect(
     page.getByRole('checkbox', { name: '#5', exact: true }),
   ).toBeChecked();
   await page.getByRole('button', { name: '予定を保存' }).click();
-  await expect(
-    page.getByRole('heading', { name: '架空の弁当受付' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
 
   const detailUrl = page.url();
   const eventPath = new URL(detailUrl).pathname;
@@ -187,7 +190,8 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
 
 test('registers without leaving the calendar and guards unsaved input', async ({
   page,
-}) => {
+}, info) => {
+  const title = `モーダルの架空予定 ${fixtureSuffix(info)}`;
   await page.goto('/login');
   await page.getByLabel('ログイン名').fill('e2e-admin');
   await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
@@ -203,7 +207,7 @@ test('registers without leaving the calendar and guards unsaved input', async ({
   const open = page.getByRole('button', { name: '予定を登録', exact: true });
   await open.click();
   const dialog = page.getByRole('dialog', { name: '予定登録' });
-  await dialog.getByLabel('予定名').fill('モーダルの架空予定');
+  await dialog.getByLabel('予定名').fill(title);
   await dialog.getByLabel('開催日').fill('2026-12-15');
   await dialog.getByLabel('集合時刻', { exact: true }).fill('09:15');
   const start = dialog.getByLabel('開始時刻', { exact: true });
@@ -232,9 +236,7 @@ test('registers without leaving the calendar and guards unsaved input', async ({
   await expect(calendar).toHaveAttribute('aria-pressed', 'true');
   await expect(open).toBeFocused();
   await page.getByRole('link', { name: '登録した予定を開く' }).click();
-  await expect(
-    page.getByRole('heading', { name: 'モーダルの架空予定' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await expect(page.getByText('集合：09:15')).toBeVisible();
   await expect(page.getByText('開始：10:30')).toBeVisible();
   const eventPath = new URL(page.url()).pathname;
@@ -299,23 +301,29 @@ test('reconciles an unknown registration against the submitted month before reop
   });
 
   const open = page.getByRole('button', { name: '予定を登録', exact: true });
-  await open.click();
-  const dialog = page.getByRole('dialog', { name: '予定登録' });
-  const title = '結果を再確認する架空予定 ' + info.project.name;
-  await dialog.getByLabel('予定名').fill(title);
-  await dialog.getByLabel('開催日').fill('2027-01-02');
-  await dialog.getByRole('button', { name: '予定を保存' }).click();
-  await expect(dialog.getByText(/保存結果を確認できません/)).toBeVisible();
-  await expect(
-    dialog.getByRole('button', { name: '予定を保存' }),
-  ).toBeDisabled();
-  await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
-  const discard = dialog.getByRole('button', { name: '破棄する' });
-  if (await discard.isVisible()) await discard.click();
-  await expect(dialog).toHaveCount(0);
-  await expect(open).toBeDisabled();
-  await expect(page.getByText('登録先の予定を取得しています…')).toBeVisible();
-  releaseReadback();
+  const title = `結果を再確認する架空予定 ${fixtureSuffix(info)}`;
+  try {
+    await open.click();
+    const dialog = page.getByRole('dialog', { name: '予定登録' });
+    await dialog.getByLabel('予定名').fill(title);
+    await dialog.getByLabel('開催日').fill('2027-01-02');
+    await dialog.getByRole('button', { name: '予定を保存' }).click();
+    await expect(dialog.getByText(/保存結果を確認できません/)).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: '予定を保存' }),
+    ).toBeDisabled();
+    await dialog
+      .getByRole('button', { name: 'キャンセル', exact: true })
+      .click();
+    const discard = dialog.getByRole('button', { name: '破棄する' });
+    await expect(discard).toBeVisible();
+    await discard.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(open).toBeDisabled();
+    await expect(page.getByText('登録先の予定を取得しています…')).toBeVisible();
+  } finally {
+    releaseReadback();
+  }
   await expect(open).toBeEnabled();
   await page.getByRole('link', { name: /1月2日.*の予定/ }).click();
   await expect(page.getByRole('link', { name: title })).toBeVisible();
@@ -324,6 +332,7 @@ test('reconciles an unknown registration against the submitted month before reop
 test('registers only checked lunch numbers and reflects them in answers and totals', async ({
   page,
 }, info) => {
+  const title = `番号を絞った架空の弁当付き予定 ${fixtureSuffix(info)}`;
   const mobile = info.project.name === 'mobile';
   await page.setViewportSize({
     width: mobile ? 320 : 1280,
@@ -337,7 +346,7 @@ test('registers only checked lunch numbers and reflects them in answers and tota
   await open.click();
 
   const dialog = page.getByRole('dialog', { name: '予定登録' });
-  await dialog.getByLabel('予定名').fill('番号を絞った架空の弁当付き予定');
+  await dialog.getByLabel('予定名').fill(title);
   await dialog.getByLabel('開催日').fill('2026-12-13');
   const checkbox = (number: number) =>
     dialog.getByRole('checkbox', { name: `#${number}`, exact: true });
@@ -381,7 +390,7 @@ test('registers only checked lunch numbers and reflects them in answers and tota
   await page.getByRole('link', { name: '登録した予定を開く' }).click();
   await expect(
     page.getByRole('heading', {
-      name: '番号を絞った架空の弁当付き予定',
+      name: title,
       exact: true,
     }),
   ).toBeVisible();
@@ -426,6 +435,7 @@ test('registers only checked lunch numbers and reflects them in answers and tota
 test('persists duty and both shared photos with the compact answer layout', async ({
   page,
 }, info) => {
+  const title = `当番と写真を確認する架空予定 ${fixtureSuffix(info)}`;
   await page.setViewportSize({
     width: info.project.name === 'mobile' ? 320 : 1280,
     height: 750,
@@ -435,7 +445,7 @@ test('persists duty and both shared photos with the compact answer layout', asyn
   await page.getByLabel(/^パスワード/).fill('synthetic e2e password');
   await page.getByRole('button', { name: 'ログイン', exact: true }).click();
   await page.goto('/admin/events/new?date=2026-12-10&kind=practice');
-  await page.getByLabel('予定名').fill('当番と写真を確認する架空予定');
+  await page.getByLabel('予定名').fill(title);
   await page.getByRole('button', { name: '予定を保存' }).click();
   const duty = page.getByRole('combobox', { name: '当番', exact: true });
   await expect(duty).toBeEnabled();
@@ -506,7 +516,8 @@ test('persists duty and both shared photos with the compact answer layout', asyn
 
 test('compresses a large photo and keeps the saved preview after a failed replacement', async ({
   page,
-}) => {
+}, info) => {
+  const title = `架空の大きなお弁当写真 ${fixtureSuffix(info)}`;
   await page.setViewportSize({ width: 390, height: 760 });
   await page.goto('/login');
   await page.getByLabel('ログイン名').fill('e2e-admin');
@@ -516,10 +527,10 @@ test('compresses a large photo and keeps the saved preview after a failed replac
     page.getByRole('button', { name: 'メニュー', exact: true }),
   ).toBeVisible();
   await page.goto('/admin/events/new?date=2026-12-10&kind=practice');
-  await page.getByLabel('予定名').fill('架空の大きなお弁当写真');
+  await page.getByLabel('予定名').fill(title);
   await page.getByRole('button', { name: '予定を保存' }).click();
   await expect(
-    page.getByRole('heading', { name: '架空の大きなお弁当写真', exact: true }),
+    page.getByRole('heading', { name: title, exact: true }),
   ).toBeVisible();
 
   const photoArea = page.getByRole('region', { name: 'お弁当の写真' });

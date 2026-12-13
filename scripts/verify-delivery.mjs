@@ -1,6 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -120,39 +126,41 @@ function validate(target) {
   )
     throw new Error('Missing local build or migration directory.');
   const workspace = mkdtempSync(join(tmpdir(), 'musasabi-delivery-'));
-  const configPath = join(workspace, 'fixture.json');
-  writeFileSync(configPath, JSON.stringify(config), {
-    flag: 'wx',
-    mode: 0o600,
-  });
-  // The shipped entry point has fixed cloud-inert arguments and a fresh home/cwd.
-  // No auth/proxy settings, Process env or project `.dev.vars` are forwarded.
-  execFileSync(
-    process.execPath,
-    [
-      fileURLToPath(new URL('node_modules/wrangler/bin/wrangler.js', root)),
-      'deploy',
-      '--dry-run',
-      '--config',
-      configPath,
-      '--outdir',
-      join(workspace, 'bundle'),
-    ],
-    {
-      cwd: workspace,
-      env: {
-        PATH: process.env.PATH,
-        HOME: workspace,
-        TMPDIR: workspace,
-        XDG_CONFIG_HOME: workspace,
-        WRANGLER_SEND_METRICS: 'false',
+  try {
+    const configPath = join(workspace, 'fixture.json');
+    writeFileSync(configPath, JSON.stringify(config), {
+      flag: 'wx',
+      mode: 0o600,
+    });
+    // The shipped entry point has fixed cloud-inert arguments and a fresh home/cwd.
+    // No auth/proxy settings, Process env or project `.dev.vars` are forwarded.
+    execFileSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL('node_modules/wrangler/bin/wrangler.js', root)),
+        'deploy',
+        '--dry-run',
+        '--config',
+        configPath,
+        '--outdir',
+        join(workspace, 'bundle'),
+      ],
+      {
+        cwd: workspace,
+        env: {
+          PATH: process.env.PATH,
+          HOME: workspace,
+          TMPDIR: workspace,
+          XDG_CONFIG_HOME: workspace,
+          WRANGLER_SEND_METRICS: 'false',
+        },
+        stdio: 'inherit',
       },
-      stdio: 'inherit',
-    },
-  );
-  console.log(
-    `OPS-22-CONFIG: ${target} local dry-run only; scratch dir: ${workspace}`,
-  );
+    );
+    console.log(`OPS-22-CONFIG: ${target} local dry-run only`);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
 }
 
 if (

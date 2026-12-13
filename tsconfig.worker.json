@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": [],
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.worker.tsbuildinfo"
+  },
+  "include": [
+    "src/server",
+    "src/backup",
+    "src/shared",
+    "tests/e2e/worker.ts",
+    "worker-configuration.d.ts"
+  ]
+}

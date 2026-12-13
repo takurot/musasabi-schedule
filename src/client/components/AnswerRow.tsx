@@ -1,4 +1,5 @@
 import {
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -212,9 +213,11 @@ export function AnswerRow({
     onRemarksDirty(false);
   }
 
+  const flushRemarksAfterSave = useEffectEvent(() => {
+    if (saveRemarksAfterQueue.current) saveRemarks(remarksDraft);
+  });
   useLayoutEffect(() => {
-    if (queue.state === 'saved' && saveRemarksAfterQueue.current)
-      saveRemarks(remarksDraft);
+    if (queue.state === 'saved') flushRemarksAfterSave();
   }, [queue.state]);
 
   function editRemarks(value: string) {
@@ -569,6 +572,7 @@ export function AnswerRow({
               {lunchPhotos}
               <section
                 aria-label="お弁当の数量一覧"
+                // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- Keyboard users need focus to scroll this region.
                 tabIndex={0}
                 ref={panel}
                 className="min-h-0 max-h-64 overflow-y-auto overscroll-contain rounded-lg focus-visible:outline-2 focus-visible:outline-accent md:max-h-96"

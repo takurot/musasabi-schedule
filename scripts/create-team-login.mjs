@@ -55,6 +55,7 @@ async function localLogin(state, team, role, name) {
     throw new Error('Invalid local state');
   const params = await loginParameters(team, role, name);
   const { getPlatformProxy } = await import('wrangler');
+  /** @type {import('wrangler').PlatformProxy<{ DB: Awaited<ReturnType<import('miniflare').Miniflare['getD1Database']>> }>} */
   const proxy = await getPlatformProxy({
     configPath: 'wrangler.jsonc',
     persist: { path: join(state, 'v3') },

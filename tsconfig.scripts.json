@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "checkJs": true,
+    "allowImportingTsExtensions": true,
+    "noImplicitAny": false,
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.scripts.tsbuildinfo"
+  },
+  "include": [
+    "eslint.config.mjs",
+    "scripts/*.js",
+    "scripts/*.mjs",
+    "tests/*.test.mjs"
+  ],
+  "exclude": ["scripts/pwa-service-worker.js"]
+}

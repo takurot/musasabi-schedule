@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "WebWorker", "WebWorker.Iterable"],
+    "types": [],
+    "checkJs": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.service-worker.tsbuildinfo"
+  },
+  "include": ["scripts/pwa-service-worker.js", "scripts/pwa-build-globals.d.ts"]
+}

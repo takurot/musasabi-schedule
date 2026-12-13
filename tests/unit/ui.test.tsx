@@ -131,6 +131,7 @@ const select = (text: string) =>
     ?.querySelector('select') as HTMLSelectElement;
 
 beforeEach(() => {
+  vi.setSystemTime(new Date('2026-11-30T15:30:00Z'));
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal(
     'matchMedia',
@@ -172,11 +173,11 @@ afterEach(async () => {
   }
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  history.replaceState(null, '', '/');
 });
 
 it('shows the schedule, month changes, controls, filtered empty state and retries', async () => {
-  const old = new Date('2026-11-30T15:30:00Z');
-  vi.setSystemTime(old);
   const entries = [
     { ...evt, present: 0, absent: 0, unanswered: 2 },
     {
@@ -1423,7 +1424,6 @@ it.each(['/schedule/2028-02-29', '/schedule/2026-12-06'])(
 );
 
 it('F4 a late old month response cannot replace the selected month', async () => {
-  vi.setSystemTime(new Date('2026-11-30T15:30:00Z'));
   let finishOld!: (response: Response) => void;
   const old = new Promise<Response>((resolve) => {
     finishOld = resolve;

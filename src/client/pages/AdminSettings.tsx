@@ -201,6 +201,7 @@ function TeamSettings() {
         )}
         <ul
           aria-label="操作履歴"
+          // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- Keyboard users need focus to scroll this list.
           tabIndex={0}
           className="max-h-60 overflow-auto rounded-lg focus-visible:outline-2 focus-visible:outline-accent"
         >

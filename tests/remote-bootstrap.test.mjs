@@ -218,7 +218,7 @@ test('moves a verified personal admin onto the retained role and retires only th
       .prepare(
         "SELECT login_id FROM account_team_memberships WHERE account_id='admin-account'",
       )
-      .get().login_id,
+      .get()?.login_id,
     'shared-admin',
   );
   assert.equal(run('retire').status, 1);
@@ -232,7 +232,7 @@ test('moves a verified personal admin onto the retained role and retires only th
       .map(({ id_hash }) => id_hash),
     ['other-1', 'personal-1'],
   );
-  assert.equal(db.prepare('SELECT count(*) AS n FROM team_logins').get().n, 3);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM team_logins').get()?.n, 3);
   assert.equal(run('retire', confirm).status, 0);
   db.exec("INSERT INTO sessions VALUES ('leftover','shared-admin',NULL)");
   assert.equal(run('restore').status, 1);
