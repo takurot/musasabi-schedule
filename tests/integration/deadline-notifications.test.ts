@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { createScheduledController } from 'cloudflare:test';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import worker, { createApp } from '../../src/server/index';
 import { digest } from '../../src/server/security/session';
 import {
@@ -163,6 +163,51 @@ it('dispatches a real Workers scheduled controller only for the notification tri
   expect((await s.notices()).map(({ kind }) => kind)).toEqual([
     'attendance_due',
   ]);
+});
+
+it('logs a safe diagnostic and rejects a failed notification tick without the SQL error', async () => {
+  const s = await fixture('failure');
+  await s.event('scheduled', { deadline: at });
+  await db
+    .prepare(
+      "CREATE TRIGGER fail_test_notification BEFORE INSERT ON event_notifications BEGIN SELECT RAISE(ABORT, 'fixture private SQL parameter'); END",
+    )
+    .run();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const failure: unknown = await worker
+      .scheduled(
+        createScheduledController({
+          scheduledTime: end - 15 * 60_000,
+          cron: '*/15 * * * *',
+        }),
+        env,
+      )
+      .catch((error: unknown) => error);
+    expect(log).toHaveBeenCalledOnce();
+    const record: unknown = log.mock.calls[0][0];
+    expect(record).toEqual({
+      code: 'INTERNAL_ERROR',
+      source: 'scheduled',
+      task: 'deadline-notifications',
+      correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      errorType: 'Error',
+    });
+    const correlationId = (record as { correlationId: string }).correlationId;
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).toHaveProperty(
+      'message',
+      `Scheduled task failed (${correlationId})`,
+    );
+    expect(failure).not.toHaveProperty('cause');
+    expect((failure as Error).stack).not.toContain(
+      'fixture private SQL parameter',
+    );
+    expect(await s.notices()).toEqual([]);
+  } finally {
+    log.mockRestore();
+    await db.prepare('DROP TRIGGER fail_test_notification').run();
+  }
 });
 
 it('deduplicates exact-time reminders and closing notices across overlapping ticks', async () => {

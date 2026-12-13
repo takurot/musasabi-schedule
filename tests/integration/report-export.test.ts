@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/server/index';
 import { digest } from '../../src/server/security/session';
 import { migrate } from './fixtures';
@@ -327,5 +327,42 @@ it('fails closed if the export audit cannot be written', async () => {
     expect(await auditCount()).toBe(before);
   } finally {
     await db.prepare('DROP TRIGGER export_audit_failure').run();
+  }
+});
+
+it('correlates a 500 when the export audit writes no rows', async () => {
+  await db
+    .prepare(
+      `CREATE TRIGGER export_audit_ignored BEFORE INSERT ON audit_logs
+    WHEN NEW.action='export' BEGIN SELECT RAISE(IGNORE); END`,
+    )
+    .run();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const before = await auditCount();
+    const response = await request(daily('attendance'));
+    expect(response.status).toBe(500);
+    expect(response.headers.get('Content-Disposition')).toBeNull();
+    const body = await response.json<{
+      error: { code: string; details: { correlationId: string } };
+    }>();
+    expect(body.error.code).toBe('INTERNAL_ERROR');
+    const correlationId = body.error.details?.correlationId;
+    expect(correlationId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(log.mock.calls).toEqual([
+      [
+        {
+          code: 'INTERNAL_ERROR',
+          correlationId,
+          source: 'http',
+          route: '/api/events/:id/export',
+          errorType: 'Error',
+        },
+      ],
+    ]);
+    expect(await auditCount()).toBe(before);
+  } finally {
+    log.mockRestore();
+    await db.prepare('DROP TRIGGER export_audit_ignored').run();
   }
 });
