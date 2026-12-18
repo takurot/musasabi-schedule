@@ -6,8 +6,10 @@ import { compareMemberDisplay } from '../../shared/member-order';
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
 import {
+  clearLunchImageObservation,
   isImageType,
   isTeamMenuImageKey,
+  lunchImageRetired,
   readMenuImageUpload,
   storeMenuImage,
 } from '../services/menu-image';
@@ -119,6 +121,7 @@ async function saveDisplay(
   const actor = c.get('principal');
   const db = c.env.DB;
   const target = [actor.teamId, id];
+  const imageKey = slot ? value : null;
   const column = slot ? photoColumns[slot] : 'duty_surname';
   const editable = slot ? photosOpen : dutyOpen;
   const valid = slot ? '1' : validSurname;
@@ -134,11 +137,16 @@ async function saveDisplay(
 
   const [active, state, staged, updated] = await db.batch<{
     active?: number;
+    retired?: number;
     current?: string | null;
     editable?: number;
     valid?: number;
   }>([
-    db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
+    db
+      .prepare(
+        `SELECT ${currentSession} AS active,${lunchImageRetired} AS retired`,
+      )
+      .bind(...identity, imageKey),
     db
       .prepare(
         `SELECT e.${column} AS current,(${editable}) AS editable,(${valid}) AS valid
@@ -150,7 +158,8 @@ async function saveDisplay(
         `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,after_json,created_at)
          SELECT ?,e.team_id,?,?,?,'event',e.id,${snapshot(`e.${column}`)},${snapshot('?')},?
          FROM events e WHERE ${visible} AND (${editable}) AND (${valid})
-           AND e.${column} IS ? AND e.${column} IS NOT ? AND ${currentSession}`,
+           AND e.${column} IS ? AND e.${column} IS NOT ? AND ${currentSession}
+           AND NOT ${lunchImageRetired}`,
       )
       .bind(
         receipt,
@@ -164,6 +173,7 @@ async function saveDisplay(
         baseline,
         value,
         ...identity,
+        imageKey,
       ),
     db
       .prepare(
@@ -175,12 +185,14 @@ async function saveDisplay(
         `SELECT CASE WHEN changes()!=1 AND ${marker} THEN json('invalid') END`,
       )
       .bind(receipt),
+    ...(imageKey ? [clearLunchImageObservation(db, imageKey, receipt)] : []),
   ]);
   if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
   const observed = state.results[0];
   if (!observed) return failure(c, 'NOT_FOUND');
   if (!observed.editable) return failure(c, 'EVENT_CLOSED');
-  if (observed.current !== baseline) return failure(c, 'VERSION_CONFLICT');
+  if (observed.current !== baseline || active.results[0]?.retired)
+    return failure(c, 'VERSION_CONFLICT');
   if (value !== baseline) {
     if (!observed.valid) return failure(c, 'VALIDATION_ERROR');
     if (staged.meta.changes !== 1 || updated.meta.changes !== 1)
@@ -229,7 +241,13 @@ export const writeEventPhoto =
       if (!image) return failure(c, 'VALIDATION_ERROR');
       const bucket = c.env.LUNCH_IMAGES;
       if (!bucket) throw new Error('Lunch image bucket is missing');
-      value = await storeMenuImage(bucket, actor.teamId, image);
+      value = await storeMenuImage(
+        c.env.DB,
+        bucket,
+        actor.teamId,
+        baseline,
+        image,
+      );
     }
     return saveDisplay(c, id, { value, baseline, slot: slot }, clock());
   };

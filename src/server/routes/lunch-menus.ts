@@ -7,8 +7,10 @@ import {
 import { failure, success, type Ctx } from '../security/http';
 import { currentSession, sessionBindings } from '../security/session';
 import {
+  clearLunchImageObservation,
   isImageType,
   isTeamMenuImageKey,
+  lunchImageRetired,
   readMenuImageUpload,
   storeMenuImage,
 } from '../services/menu-image';
@@ -107,14 +109,19 @@ async function saveMenu(
       ? [changes.image_key, team, number]
       : [team, number, ...values];
   const marker = 'EXISTS(SELECT 1 FROM audit_logs WHERE id=?)';
+  const imageKey = 'image_key' in changes ? changes.image_key : null;
   const [active, staged, , , , , result] = await db.batch<
-    LunchMenuRow & { active?: number }
+    LunchMenuRow & { active?: number; retired?: number }
   >([
-    db.prepare(`SELECT ${currentSession} AS active`).bind(...identity),
+    db
+      .prepare(
+        `SELECT ${currentSession} AS active,${lunchImageRetired} AS retired`,
+      )
+      .bind(...identity, imageKey),
     db
       .prepare(
         `INSERT INTO audit_logs(id,team_id,login_id,operator_name,action,entity_type,entity_id,before_json,created_at)
-      SELECT ?,?,?,?,'update','lunch_menu',?,(${snapshot}),? WHERE ${currentSession} AND ${changed}`,
+      SELECT ?,?,?,?,'update','lunch_menu',?,(${snapshot}),? WHERE ${currentSession} AND ${changed} AND NOT ${lunchImageRetired}`,
       )
       .bind(
         receipt,
@@ -127,6 +134,7 @@ async function saveMenu(
         at,
         ...identity,
         ...checkValues,
+        imageKey,
       ),
     db
       .prepare(
@@ -151,8 +159,10 @@ async function saveMenu(
     db
       .prepare(`SELECT ${projection} FROM lunch_menus WHERE ${slot}`)
       .bind(team, number),
+    ...(imageKey ? [clearLunchImageObservation(db, imageKey, receipt)] : []),
   ]);
   if (!active.results[0]?.active) return failure(c, 'UNAUTHORIZED');
+  if (active.results[0]?.retired) return failure(c, 'VERSION_CONFLICT');
   if (staged.meta.changes && !result.results[0])
     throw new Error('Lunch menu write did not commit');
   return success(c, projectLunchMenu(number, result.results[0]));
@@ -192,7 +202,12 @@ export const writeLunchMenuImage =
       if (!image) return failure(c, 'VALIDATION_ERROR');
       const bucket = c.env.LUNCH_IMAGES;
       if (!bucket) throw new Error('Lunch image bucket is missing');
-      key = await storeMenuImage(bucket, actor.teamId, image);
+      const db = c.env.DB;
+      const currentKey = await db
+        .prepare(`SELECT image_key FROM lunch_menus WHERE ${slot}`)
+        .bind(actor.teamId, number)
+        .first<string>('image_key');
+      key = await storeMenuImage(db, bucket, actor.teamId, currentKey, image);
     }
     return saveMenu(c, number, { image_key: key }, clock());
   };

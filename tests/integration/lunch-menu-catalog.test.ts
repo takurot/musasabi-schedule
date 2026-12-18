@@ -2,6 +2,8 @@ import { env } from 'cloudflare:workers';
 import { beforeAll, expect, it } from 'vitest';
 import { createApp } from '../../src/server/index';
 import { digest } from '../../src/server/security/session';
+import { hex } from '../../src/server/security/password';
+import { auditLunchImagePage } from '../../src/server/services/lunch-image-audit';
 import { migrate } from './fixtures';
 
 const origin = 'https://schedule.test';
@@ -174,6 +176,12 @@ it('bounds actual image bytes and validates structure and dimensions before touc
 });
 
 it('keeps previous snapshots and current references after replace, failed write and remove', async () => {
+  const orphanKey = `lunch/${team}/${hex(new Uint8Array(await crypto.subtle.digest('SHA-256', png)))}`;
+  await env.DB.prepare(
+    'INSERT INTO lunch_image_gc(image_key,orphaned_at) VALUES (?,1)',
+  )
+    .bind(orphanKey)
+    .run();
   const created = await put(png, 'image/png');
   expect(created.status).toBe(200);
   expect(await created.json()).toMatchObject({
@@ -185,6 +193,14 @@ it('keeps previous snapshots and current references after replace, failed write 
   });
   const originalKey = await key();
   if (!originalKey) throw new Error('Fixture image reference not written');
+  expect(originalKey).toBe(orphanKey);
+  expect(
+    await env.DB.prepare(
+      'SELECT orphaned_at FROM lunch_image_gc WHERE image_key=?',
+    )
+      .bind(orphanKey)
+      .first(),
+  ).toBeNull();
   const originalVersion = `?v=${originalKey.slice(-64)}`;
   const stored = await bucket().head(originalKey);
   expect(stored).not.toBeNull();
@@ -327,4 +343,71 @@ it('does not commit an image reference if the admin session is revoked during up
       .bind(hash, 'other', new Date(now).toISOString())
       .run();
   }
+});
+
+it('rejects a GC retirement during upload and allows a same-byte retry on a fresh key', async () => {
+  const actual = bucket();
+  const db = env.DB;
+  let retired = '';
+  const race = {
+    put: async (imageKey: string, bytes: Uint8Array, options: R2PutOptions) => {
+      const stored = await actual.put(imageKey, bytes, options);
+      retired = imageKey;
+      const day = 86_400_000;
+      const sweepAt = Date.now();
+      await db
+        .prepare(
+          'INSERT INTO lunch_image_gc(image_key,orphaned_at) VALUES (?,?)',
+        )
+        .bind(imageKey, sweepAt - 32 * day)
+        .run();
+      const page = {
+        list: async () => ({
+          objects: [{ key: imageKey, uploaded: new Date(sweepAt - 2 * day) }],
+          truncated: false,
+        }),
+        delete: actual.delete.bind(actual),
+      };
+      expect(await auditLunchImagePage(db, page, sweepAt, '31')).toMatchObject({
+        deleted: 1,
+      });
+      return stored;
+    },
+    head: actual.head.bind(actual),
+  } as unknown as R2Bucket;
+  const before = await audit();
+  const currentKey = () =>
+    db
+      .prepare(
+        'SELECT image_key FROM lunch_menus WHERE team_id=? AND menu_number=1',
+      )
+      .bind(otherTeam)
+      .first<string>('image_key');
+  const upload = (images = actual) =>
+    request(
+      'PUT',
+      image,
+      'other',
+      png,
+      { 'Content-Type': 'image/png' },
+      images,
+    );
+  const previous = await currentKey();
+  expect((await upload(race)).status).toBe(409);
+  expect(await currentKey()).toEqual(previous);
+  expect(await audit()).toEqual(before);
+
+  expect((await upload()).status).toBe(200);
+  const fresh = await currentKey();
+  expect(fresh).toMatch(/^lunch\/[^/]+\/[a-f0-9]{64}$/);
+  expect(fresh).not.toBe(retired);
+  const checksum = (await actual.head(fresh!))?.checksums.sha256;
+  expect(checksum && hex(new Uint8Array(checksum))).toBe(retired.slice(-64));
+  const saved = await audit();
+  expect((await upload()).status).toBe(200);
+  expect(await currentKey()).toEqual(fresh);
+  expect(await audit()).toEqual(saved);
+  expect(await actual.head(retired)).toBeNull();
+  const response = await request('GET', image, 'other');
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(png);
 });

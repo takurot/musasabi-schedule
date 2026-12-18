@@ -377,6 +377,7 @@ export default {
           env.DB,
           env.LUNCH_IMAGES,
           controller.scheduledTime,
+          env.LUNCH_IMAGE_GC_VERIFIED_RECOVERY_DAYS,
         );
         if (report) console.info({ code: 'LUNCH_IMAGE_AUDIT', ...report });
       }),
