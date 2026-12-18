@@ -200,11 +200,20 @@ const accountTeam = z.object({
   teamName: z.string(),
   role: z.enum(['admin', 'general']),
 });
+const membershipRole = z.enum(['admin', 'general']);
 const teamMembership = z.object({
   accountId: z.string(),
   loginName: z.string(),
-  role: z.enum(['admin', 'general']),
+  role: membershipRole,
+  revision: z.string(),
+  isOwner: z.boolean(),
 });
+type MembershipExpectation = {
+  expectedRole: z.infer<typeof membershipRole>;
+  revision: string;
+};
+const membershipPath = (accountId: string) =>
+  `/admin/team-memberships/${encodeURIComponent(accountId)}`;
 export type Session = z.infer<typeof session>;
 export const api = {
   me: () => request('/me', session),
@@ -231,31 +240,60 @@ export const api = {
       method: 'POST',
       body: { teamId },
     }),
-  inviteToTeam: () =>
+  inviteToTeam: (teamId: string) =>
     request(
       '/admin/team-invites',
       z.object({ code: z.string(), expiresAt: z.string() }),
       { method: 'POST', body: {} },
-    ),
-  teamMemberships: (teamId?: string) =>
-    request(
-      '/admin/team-memberships',
-      z.object({ members: z.array(teamMembership) }),
-      undefined,
-      teamId || undefined,
-    ),
-  promoteMembership: (accountId: string, teamId: string) =>
-    request(
-      `/admin/team-memberships/${encodeURIComponent(accountId)}`,
-      z.object({ role: z.literal('admin') }),
-      { method: 'PATCH' },
       teamId,
     ),
-  removeMembership: (accountId: string) =>
+  teamMemberships: (teamId: string) =>
     request(
-      `/admin/team-memberships/${encodeURIComponent(accountId)}`,
+      '/admin/team-memberships',
+      z.object({
+        members: z.array(teamMembership),
+        ownerStatus: z.enum(['owner', 'managed', 'unset']),
+      }),
+      undefined,
+      teamId,
+    ),
+  changeMembershipRole: (
+    teamId: string,
+    accountId: string,
+    action: 'promote' | 'demote',
+    expectation: MembershipExpectation,
+  ) =>
+    request(
+      membershipPath(accountId),
+      z.object({ role: z.literal(action === 'promote' ? 'admin' : 'general') }),
+      { method: 'PATCH', body: { action, ...expectation } },
+      teamId,
+    ),
+  transferTeamOwnership: (
+    teamId: string,
+    accountId: string,
+    expectation: MembershipExpectation,
+    password: string,
+  ) =>
+    request(
+      membershipPath(accountId),
+      z.object({ transferred: z.literal(true) }),
+      {
+        method: 'PATCH',
+        body: { action: 'transfer', ...expectation, password },
+      },
+      teamId,
+    ),
+  removeMembership: (
+    teamId: string,
+    accountId: string,
+    expectation: MembershipExpectation,
+  ) =>
+    request(
+      membershipPath(accountId),
       z.object({ removed: z.literal(true) }),
-      { method: 'DELETE' },
+      { method: 'DELETE', body: expectation },
+      teamId,
     ),
   eventDisplay: (id: string) =>
     request(`${eventPath(id)}/display`, eventDisplay),

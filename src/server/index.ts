@@ -33,12 +33,13 @@ import {
   joinAccountTeam,
   loginPersonal,
   readAccountTeams,
-  readTeamMemberships,
-  promoteTeamMembership,
-  removeTeamMembership,
   signupPersonal,
   switchAccountTeam,
 } from './routes/personal-teams';
+import {
+  changeTeamMembership,
+  readTeamMemberships,
+} from './routes/team-memberships';
 import { passwordChange } from './routes/password-change';
 import {
   createEvent,
@@ -182,12 +183,12 @@ function createApp({
   app.patch(
     '/api/admin/team-memberships/:accountId',
     protect,
-    promoteTeamMembership(now),
+    changeTeamMembership(now, ip, 'patch'),
   );
   app.delete(
     '/api/admin/team-memberships/:accountId',
     protect,
-    removeTeamMembership(now),
+    changeTeamMembership(now, ip, 'delete'),
   );
   app.get('/api/members', protect, listMembers);
   app.get('/api/notifications', protect, readNotifications(now));

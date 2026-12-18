@@ -78,15 +78,18 @@ async function run(args) {
   if (action === 'attach-admin') {
     if (before.retired || before.nameCollisions)
       throw new Error('Migration prerequisites unmet');
-    await singleStatement(
-      query,
-      `INSERT INTO account_team_memberships(account_id,team_id,login_id)
-       SELECT a.id,t.id,l.id FROM personal_accounts a
-       JOIN teams t ON ${identity} JOIN team_logins l ON l.team_id=t.id AND l.role='admin'
-       WHERE a.login_name=? AND t.shared_login_disabled_at IS NULL AND NOT EXISTS (${nameCollisions})
-       ON CONFLICT(account_id,team_id) DO UPDATE SET login_id=excluded.login_id`,
-      [teamId, teamName, admin],
-    );
+    if (!before.adminAttached)
+      await singleStatement(
+        query,
+        `INSERT INTO account_team_memberships(account_id,team_id,login_id,revision)
+         SELECT a.id,t.id,l.id,? FROM personal_accounts a
+         JOIN teams t ON ${identity} JOIN team_logins l ON l.team_id=t.id AND l.role='admin'
+         WHERE a.login_name=? AND t.shared_login_disabled_at IS NULL AND NOT EXISTS (${nameCollisions})
+           AND NOT EXISTS (SELECT 1 FROM team_owners o WHERE o.team_id=t.id)
+           AND NOT EXISTS (SELECT 1 FROM account_team_memberships m WHERE m.team_id=t.id AND m.login_id=l.id)
+         ON CONFLICT(account_id,team_id) DO NOTHING`,
+        [crypto.randomUUID(), teamId, teamName, admin],
+      );
   }
   if (action === 'retire') {
     if (

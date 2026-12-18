@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { api, Rejected, type Session } from '../api/client';
+import {
+  api,
+  currentSessionGeneration,
+  Rejected,
+  type Session,
+} from '../api/client';
 import { useResource } from '../hooks/useResource';
 
 const roleName = { admin: '管理', general: '一般' };
@@ -30,6 +36,12 @@ export function MyTeams({
   const [inviteCode, setInviteCode] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const readbackTeam = teams?.find(
+    (team) =>
+      team.teamId !== session.teamId &&
+      team.role === 'admin' &&
+      pendingTransfer(team.teamId),
+  );
 
   const activate = async (request: () => Promise<Session>) => {
     if (pending) return;
@@ -50,6 +62,12 @@ export function MyTeams({
         <Heading level={2}>所属チーム</Heading>
         {!teams && !failed && <output>所属チームを読み込み中…</output>}
         {failed && <Button label="所属チームを再取得" clickAction={retry} />}
+        {readbackTeam && (
+          <Text>
+            オーナーの引き継ぎ結果を確認するには「{readbackTeam.teamName}
+            」に切り替え、設定を開いてください。
+          </Text>
+        )}
         <VStack gap={2}>
           {teams?.map((team) => (
             <HStack gap={2} wrap="wrap" vAlign="center" key={team.teamId}>
@@ -119,11 +137,80 @@ type Membership = Awaited<
   ReturnType<typeof api.teamMemberships>
 >['members'][number];
 
+const membershipRoleName = { admin: '管理者', general: '一般' };
+const actions = {
+  promote: {
+    label: '管理者にする',
+    title: '管理者にしますか？',
+    confirm: '昇格を確定',
+    impact:
+      '一般から管理者になります。対象者は再ログインまたはこのチームへの入り直しが必要です。',
+  },
+  demote: {
+    label: '一般に戻す',
+    title: '一般に戻しますか？',
+    confirm: '降格を確定',
+    impact:
+      '管理者から一般に戻ります。対象者は再ログインまたはこのチームへの入り直し後に、一般として参加・回答できます。',
+  },
+  remove: {
+    label: 'チームから外す',
+    title: 'チームから外しますか？',
+    confirm: '所属解除を確定',
+    impact:
+      '対象者はこのチームにアクセスできなくなります。他チームの所属や過去の回答は保持されます。',
+  },
+  transfer: {
+    label: 'オーナーを引き継ぐ',
+    title: 'オーナーを引き継ぎますか？',
+    confirm: '引き継ぎを確定',
+    impact:
+      '対象者は管理者からオーナーになり、あなたは管理者として残ります。双方のこのチームのセッションが失効します。再ログイン後にこのチームの設定で所属一覧を確認してください。',
+  },
+};
+type Action = keyof typeof actions;
+type Confirmation = {
+  action: Action;
+  member: Membership;
+  teamId: string;
+  teamName: string;
+};
+type Readback = {
+  action: Exclude<Action, 'transfer'>;
+  member: Membership;
+  result: 'acknowledged' | 'unknown' | 'rejected';
+  error?: string;
+};
+const transferKey = (teamId: string) => 'musasabi:ownership-readback:' + teamId;
+const transferReadbacks = new Map<string, string>();
+
+function pendingTransfer(teamId: string) {
+  try {
+    return (
+      transferReadbacks.get(teamId) ??
+      sessionStorage.getItem(transferKey(teamId))
+    );
+  } catch {
+    return null;
+  }
+}
+
+function rememberTransfer(teamId: string, accountId: string | null) {
+  if (accountId) transferReadbacks.set(teamId, accountId);
+  else transferReadbacks.delete(teamId);
+  try {
+    if (accountId) sessionStorage.setItem(transferKey(teamId), accountId);
+    else sessionStorage.removeItem(transferKey(teamId));
+  } catch {
+    return;
+  }
+}
+
 export function TeamMemberships({
-  teamId = '',
+  teamId,
   promotionTeamName,
 }: {
-  teamId?: string;
+  teamId: string;
   promotionTeamName?: string;
 }) {
   const roster = useResource(teamId, api.teamMemberships);
@@ -132,24 +219,17 @@ export function TeamMemberships({
   const restoreRosterFocus = useRef(false);
   const [invite, setInvite] =
     useState<Awaited<ReturnType<typeof api.inviteToTeam>>>();
-  const [remove, setRemove] = useState<string>();
-  const [promotion, setPromotion] = useState<{
-    member: Membership;
-    teamId: string;
-    teamName: string;
-  }>();
-  const [lastPromotion, setLastPromotion] = useState<{
-    member: Membership;
-    result: 'acknowledged' | 'unknown' | 'rejected';
-    error?: string;
-  }>();
+  const [change, setChange] = useState<Confirmation>();
+  const [password, setPassword] = useState('');
+  const [lastChange, setLastChange] = useState<Readback>();
+  const [transferTarget, setTransferTarget] = useState(() =>
+    pendingTransfer(teamId),
+  );
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState('');
-  const canPromote = Boolean(teamId && promotionTeamName);
 
   useEffect(() => {
-    if (!canPromote) return;
     const dialog = confirmation.current;
     if (!dialog) return;
     const restoreFocus = () => {
@@ -159,7 +239,11 @@ export function TeamMemberships({
     };
     dialog.addEventListener('close', restoreFocus);
     return () => dialog.removeEventListener('close', restoreFocus);
-  }, [canPromote]);
+  }, []);
+
+  useEffect(() => {
+    if (transferTarget && roster.data) rememberTransfer(teamId, null);
+  }, [roster.data, teamId, transferTarget]);
 
   async function run(action: () => Promise<void>) {
     if (inFlight.current) return;
@@ -176,12 +260,77 @@ export function TeamMemberships({
     }
   }
 
-  let feedback: { message: string; error?: true } | undefined;
-  if (lastPromotion) {
-    const { accountId, loginName } = lastPromotion.member;
-    const readback = roster.data?.members.find(
-      (member) => member.accountId === accountId,
-    );
+  function clearConfirmation() {
+    setPassword('');
+    setChange(undefined);
+  }
+
+  async function submitChange() {
+    if (!change || change.teamId !== teamId) return;
+    const { action, member } = change;
+    const expectation = {
+      expectedRole: member.role,
+      revision: member.revision,
+    };
+    if (action === 'transfer' && !password) return;
+    const generation = currentSessionGeneration();
+    await run(async () => {
+      setLastChange(undefined);
+      setTransferTarget(null);
+      if (action === 'transfer') {
+        setPassword('');
+        try {
+          await api.transferTeamOwnership(
+            teamId,
+            member.accountId,
+            expectation,
+            password,
+          );
+        } catch (cause) {
+          if (cause instanceof Rejected) {
+            setError(cause.message);
+            return;
+          }
+          rememberTransfer(teamId, member.accountId);
+          setTransferTarget(member.accountId);
+          return;
+        } finally {
+          clearConfirmation();
+          roster.retry();
+        }
+        rememberTransfer(teamId, member.accountId);
+        if (generation === currentSessionGeneration())
+          window.dispatchEvent(new Event('musasabi:unauthorized'));
+        return;
+      }
+
+      try {
+        if (action === 'remove')
+          await api.removeMembership(teamId, member.accountId, expectation);
+        else
+          await api.changeMembershipRole(
+            teamId,
+            member.accountId,
+            action,
+            expectation,
+          );
+        setLastChange({ action, member, result: 'acknowledged' });
+      } catch (cause) {
+        setLastChange(
+          cause instanceof Rejected
+            ? { action, member, result: 'rejected', error: cause.message }
+            : { action, member, result: 'unknown' },
+        );
+      } finally {
+        restoreRosterFocus.current = true;
+        clearConfirmation();
+        roster.retry();
+      }
+    });
+  }
+
+  let feedback: { message: string; error?: boolean } | undefined;
+  if (lastChange || transferTarget) {
     if (roster.pending) {
       feedback = { message: '所属一覧を再取得しています…' };
     } else if (roster.failed) {
@@ -189,22 +338,57 @@ export function TeamMemberships({
         message: '現在の権限を確認できません。所属一覧を再取得してください。',
         error: true,
       };
-    } else if (readback?.role === 'admin') {
-      feedback = {
-        message:
-          lastPromotion.result === 'acknowledged'
-            ? `${loginName} を管理者にしました`
-            : `${loginName} の現在の権限は管理者です`,
-      };
-    } else if (lastPromotion.result === 'rejected' && lastPromotion.error) {
-      feedback = { message: lastPromotion.error, error: true };
-    } else {
-      feedback = {
-        message: '現在の所属一覧で管理者権限を確認できませんでした。',
-        error: true,
-      };
+    } else if (transferTarget) {
+      const owner = roster.data?.members.find((member) => member.isOwner);
+      feedback =
+        owner?.accountId === transferTarget
+          ? { message: `${owner.loginName} が現在のオーナーです` }
+          : {
+              message: '所属一覧で引き継ぎを確認できませんでした。',
+              error: true,
+            };
+    } else if (lastChange) {
+      const { action, member, result, error } = lastChange;
+      const readback = roster.data?.members.find(
+        (row) => row.accountId === member.accountId,
+      );
+      const role = action === 'promote' ? 'admin' : 'general';
+      const verified =
+        action === 'remove' ? !readback : readback?.role === role;
+      if (result === 'rejected') {
+        feedback = { message: error ?? '変更が拒否されました。', error: true };
+      } else if (verified) {
+        const name = member.loginName;
+        const label = membershipRoleName[role];
+        feedback = {
+          message:
+            result === 'acknowledged'
+              ? action === 'remove'
+                ? `${name} をチームから外しました`
+                : `${name} を${label}にしました`
+              : action === 'remove'
+                ? `${name} は現在このチームに所属していません`
+                : `${name} の現在の権限は${label}です`,
+        };
+      } else {
+        feedback = {
+          message: '所属一覧で変更を確認できませんでした。',
+          error: true,
+        };
+      }
     }
   }
+
+  const description = change
+    ? `チーム「${change.teamName}」の「${change.member.loginName}」（${membershipRoleName[change.member.role]}）。${actions[change.action].impact}`
+    : '';
+  const confirmationAction =
+    change && change.action !== 'transfer'
+      ? actions[change.action]
+      : actions.promote;
+  const close = (open: boolean) => {
+    if (!open && !inFlight.current) clearConfirmation();
+  };
 
   return (
     <section aria-label="チームへの招待と所属">
@@ -216,7 +400,7 @@ export function TeamMemberships({
           label="一般メンバーの招待コードを発行"
           isDisabled={pending}
           clickAction={() =>
-            void run(async () => setInvite(await api.inviteToTeam()))
+            void run(async () => setInvite(await api.inviteToTeam(teamId)))
           }
         />
         {invite && (
@@ -234,6 +418,11 @@ export function TeamMemberships({
             </Text>
           </VStack>
         )}
+        {roster.data?.ownerStatus === 'unset' && (
+          <Text>
+            オーナー未設定。所属の変更が必要な場合は運用担当に連絡してください。
+          </Text>
+        )}
         {feedback && (
           <output role={feedback.error ? 'alert' : 'status'}>
             {feedback.message}
@@ -242,96 +431,96 @@ export function TeamMemberships({
         {roster.failed && (
           <Button label="所属一覧を再取得" clickAction={roster.retry} />
         )}
-        {roster.data?.members.map((member) => (
-          <HStack gap={2} wrap="wrap" vAlign="center" key={member.accountId}>
-            <Text className="min-w-0 wrap-anywhere">
-              {member.loginName}（{roleName[member.role]}）
-            </Text>
-            {member.role === 'general' &&
-              (remove === member.accountId ? (
-                <>
+        {roster.data?.members.map((member) => {
+          const available: Action[] =
+            member.role === 'general'
+              ? ['promote', 'remove']
+              : ['demote', 'remove', 'transfer'];
+          return (
+            <HStack gap={2} wrap="wrap" vAlign="center" key={member.accountId}>
+              <Text className="min-w-0 wrap-anywhere">
+                {member.loginName}（
+                {member.isOwner ? 'オーナー' : membershipRoleName[member.role]}
+                ）
+              </Text>
+              {promotionTeamName &&
+                roster.data?.ownerStatus === 'owner' &&
+                !member.isOwner &&
+                available.map((action) => (
                   <Button
-                    label="所属解除を確定"
+                    key={action}
+                    label={`${member.loginName} ${action === 'transfer' ? 'に' : 'を'}${actions[action].label}`}
+                    className="min-h-tap"
                     isDisabled={pending}
-                    clickAction={() =>
-                      void run(async () => {
-                        await api.removeMembership(member.accountId);
-                        setRemove(undefined);
-                        roster.retry();
-                      })
-                    }
-                  />
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      setChange({
+                        action,
+                        member,
+                        teamId,
+                        teamName: promotionTeamName,
+                      });
+                    }}
+                  >
+                    {actions[action].label}
+                  </Button>
+                ))}
+            </HStack>
+          );
+        })}
+        <AlertDialog
+          ref={confirmation}
+          isOpen={!!change && change.action !== 'transfer'}
+          onOpenChange={close}
+          title={confirmationAction.title}
+          description={description}
+          actionLabel={confirmationAction.confirm}
+          cancelLabel="キャンセル"
+          isActionLoading={pending}
+          onAction={submitChange}
+        />
+        {change?.action === 'transfer' && (
+          <Dialog
+            isOpen
+            onOpenChange={close}
+            purpose={pending ? 'required' : 'form'}
+          >
+            <DialogHeader title={actions.transfer.title} />
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitChange();
+              }}
+            >
+              <VStack gap={4}>
+                <Text>{description}</Text>
+                <TextInput
+                  type="password"
+                  label="現在のパスワード"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={setPassword}
+                  isRequired
+                  isDisabled={pending}
+                />
+                <HStack gap={2} wrap="wrap">
                   <Button
                     label="キャンセル"
-                    clickAction={() => setRemove(undefined)}
+                    type="button"
                     isDisabled={pending}
+                    onClick={clearConfirmation}
                   />
-                </>
-              ) : (
-                <>
-                  {teamId && promotionTeamName && (
-                    <Button
-                      label={member.loginName + ' を管理者にする'}
-                      className="min-h-tap"
-                      isDisabled={pending}
-                      onClick={(event) => {
-                        event.currentTarget.focus({ preventScroll: true });
-                        setPromotion({
-                          member,
-                          teamId,
-                          teamName: promotionTeamName,
-                        });
-                      }}
-                    >
-                      管理者にする
-                    </Button>
-                  )}
                   <Button
-                    label={member.loginName + ' の所属を解除'}
-                    clickAction={() => setRemove(member.accountId)}
-                    isDisabled={pending}
+                    label={actions.transfer.confirm}
+                    type="submit"
+                    variant="destructive"
+                    isDisabled={!password || pending}
+                    isLoading={pending}
                   />
-                </>
-              ))}
-          </HStack>
-        ))}
-        {canPromote && (
-          <AlertDialog
-            ref={confirmation}
-            isOpen={!!promotion}
-            onOpenChange={(open) => {
-              if (!open && !inFlight.current) setPromotion(undefined);
-            }}
-            title="管理者にしますか？"
-            description={
-              promotion
-                ? `チーム「${promotion.teamName}」の「${promotion.member.loginName}」に管理権限を付与します。対象者はこのチームに入り直すと管理機能を使えます。`
-                : ''
-            }
-            actionLabel="昇格を確定"
-            cancelLabel="キャンセル"
-            isActionLoading={pending}
-            onAction={() =>
-              run(async () => {
-                if (!promotion) return;
-                const { member, teamId } = promotion;
-                try {
-                  await api.promoteMembership(member.accountId, teamId);
-                  setLastPromotion({ member, result: 'acknowledged' });
-                } catch (cause) {
-                  setLastPromotion(
-                    cause instanceof Rejected
-                      ? { member, result: 'rejected', error: cause.message }
-                      : { member, result: 'unknown' },
-                  );
-                } finally {
-                  restoreRosterFocus.current = true;
-                  setPromotion(undefined);
-                  roster.retry();
-                }
-              })
-            }
-          />
+                </HStack>
+              </VStack>
+            </form>
+          </Dialog>
         )}
         {error && <output role="alert">{error}</output>}
       </VStack>

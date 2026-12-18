@@ -315,6 +315,7 @@ it('redeems a general invitation only once, limits general authority, and revoke
   ).data;
   expect(members.map((item) => item.role).sort()).toEqual(['admin', 'general']);
   const accountId = members.find((item) => item.role === 'general')!.accountId;
+  const revision = await membershipRevision(accountId, admin.teamId);
   const expired = await invite(admin);
   now += 25 * 60 * 60 * 1000;
   expect(
@@ -325,7 +326,7 @@ it('redeems a general invitation only once, limits general authority, and revoke
       await request(
         '/admin/team-memberships/' + accountId,
         'DELETE',
-        undefined,
+        { expectedRole: 'general', revision },
         admin.cookie,
         admin.teamId,
       )
@@ -459,6 +460,16 @@ async function accountId(login: string) {
     .first<string>('id'))!;
 }
 
+async function membershipRevision(accountId: string, teamId: string) {
+  const revision = await env.DB.prepare(
+    'SELECT revision FROM account_team_memberships WHERE account_id=? AND team_id=?',
+  )
+    .bind(accountId, teamId)
+    .first<string>('revision');
+  expect(revision).not.toBeNull();
+  return revision!;
+}
+
 it('promotes only a same-team general account and revokes only its selected-team sessions', async () => {
   const operator = 'promotion-owner';
   const targetLogin = 'promotion-target';
@@ -481,9 +492,11 @@ it('promotes only a same-team general account and revokes only its selected-team
   );
   const targetId = await accountId(targetLogin);
   const path = '/admin/team-memberships/' + targetId;
+  const revision = await membershipRevision(targetId, admin.teamId);
+  const confirmation = { action: 'promote', expectedRole: 'general', revision };
   const promote = (
     session: { cookie: string; teamId: string },
-    body?: object,
+    body: object = confirmation,
   ) => request(path, 'PATCH', body, session.cookie, session.teamId);
   const auditRows = () =>
     env.DB.prepare(
@@ -516,7 +529,7 @@ it('promotes only a same-team general account and revokes only its selected-team
   expect((await promote(target)).status).toBe(403);
   expect((await promote(shared)).status).toBe(403);
   expect(
-    (await request(path, 'PATCH', undefined, admin.cookie, other.teamId))
+    (await request(path, 'PATCH', confirmation, admin.cookie, other.teamId))
       .status,
   ).toBe(409);
   expect(
@@ -533,21 +546,21 @@ it('promotes only a same-team general account and revokes only its selected-team
         await request(
           '/admin/team-memberships/' + deniedId,
           'PATCH',
-          undefined,
+          confirmation,
           admin.cookie,
           admin.teamId,
         )
       ).status,
-    ).toBe(404);
+    ).toBe(deniedId === 'invalid-account' ? 404 : 409);
   }
   expect((await auditRows()).results).toEqual([]);
 
   const [a, b] = await Promise.all([promote(admin), promote(admin)]);
-  expect([a.status, b.status].sort()).toEqual([200, 404]);
+  expect([a.status, b.status].sort()).toEqual([200, 409]);
   expect(await (a.ok ? a : b).json()).toMatchObject({
     data: { role: 'admin' },
   });
-  expect((await promote(admin)).status).toBe(404);
+  expect((await promote(admin)).status).toBe(409);
   expect((await auditRows()).results).toEqual([
     {
       operator_name: operator,
@@ -627,14 +640,22 @@ it('does not leave an audit, promoted membership or revoked session if the promo
   );
   const targetId = await accountId(loginName);
   const path = '/admin/team-memberships/' + targetId;
+  const revision = await membershipRevision(targetId, admin.teamId);
   await env.DB.prepare(
     `CREATE TRIGGER fixture_promotion_write BEFORE UPDATE OF login_id ON account_team_memberships
      BEGIN SELECT RAISE(IGNORE); END`,
   ).run();
   try {
     expect(
-      (await request(path, 'PATCH', undefined, admin.cookie, admin.teamId))
-        .status,
+      (
+        await request(
+          path,
+          'PATCH',
+          { action: 'promote', expectedRole: 'general', revision },
+          admin.cookie,
+          admin.teamId,
+        )
+      ).status,
     ).toBe(500);
   } finally {
     await env.DB.prepare('DROP TRIGGER fixture_promotion_write').run();
@@ -666,7 +687,7 @@ function beforeBatch(effect: () => Promise<void>) {
   });
 }
 
-it('audits a shared administrator removing a same-team general membership once', async () => {
+it('allows a shared administrator to invite and read, with owner operations disabled', async () => {
   const admin = await loginResult(
     await request('/auth/login', 'POST', {
       loginName: 'fixture-shared',
@@ -678,29 +699,29 @@ it('audits a shared administrator removing a same-team general membership once',
     await signup(targetLogin, { inviteCode: await invite(admin) }),
   );
   const targetId = await accountId(targetLogin);
-  const path = '/admin/team-memberships/' + targetId;
-  const remove = () =>
-    request(path, 'DELETE', undefined, admin.cookie, admin.teamId);
-  expect((await remove()).status).toBe(200);
-  expect((await remove()).status).toBe(404);
-  expect((await request('/me', 'GET', undefined, target.cookie)).status).toBe(
-    401,
+  const roster = await request(
+    '/admin/team-memberships',
+    'GET',
+    undefined,
+    admin.cookie,
+    admin.teamId,
   );
-  const audits = await env.DB.prepare(
-    `SELECT login_id, operator_name, action, before_json, after_json FROM audit_logs
-     WHERE team_id=? AND entity_type='team_membership' AND entity_id=?`,
-  )
-    .bind(admin.teamId, targetId)
-    .all();
-  expect(audits.results).toEqual([
+  expect(roster.status).toBe(200);
+  expect(await roster.json()).toMatchObject({ data: { ownerStatus: 'unset' } });
+  const response = await request(
+    '/admin/team-memberships/' + targetId,
+    'DELETE',
     {
-      login_id: 'fixture-shared',
-      operator_name: 'fixture-shared',
-      action: 'team_membership.remove',
-      before_json: '{"role":"general"}',
-      after_json: null,
+      expectedRole: 'general',
+      revision: await membershipRevision(targetId, admin.teamId),
     },
-  ]);
+    admin.cookie,
+    admin.teamId,
+  );
+  expect(response.status).toBe(403);
+  expect((await request('/me', 'GET', undefined, target.cookie)).status).toBe(
+    200,
+  );
 });
 
 it.each(['account_team_memberships', 'sessions'])(
@@ -724,7 +745,10 @@ it.each(['account_team_memberships', 'sessions'])(
       const removed = await request(
         '/admin/team-memberships/' + targetId,
         'DELETE',
-        undefined,
+        {
+          expectedRole: 'general',
+          revision: await membershipRevision(targetId, admin.teamId),
+        },
         admin.cookie,
         admin.teamId,
       );
@@ -771,7 +795,12 @@ it.each(['remove', 'switch'] as const)(
         ? '/admin/team-memberships/' + targetId
         : '/account/teams/switch',
       action === 'remove' ? 'DELETE' : 'POST',
-      action === 'remove' ? undefined : { teamId: admin.teamId },
+      action === 'remove'
+        ? {
+            expectedRole: 'general',
+            revision: await membershipRevision(targetId, admin.teamId),
+          }
+        : { teamId: admin.teamId },
       admin.cookie,
       admin.teamId,
       undefined,
@@ -816,7 +845,11 @@ it('returns the role attached to the new session when a switch races with a prom
     const promoted = await request(
       '/admin/team-memberships/' + targetId,
       'PATCH',
-      undefined,
+      {
+        action: 'promote',
+        expectedRole: 'general',
+        revision: await membershipRevision(targetId, admin.teamId),
+      },
       admin.cookie,
       admin.teamId,
     );
@@ -987,4 +1020,270 @@ it('creation limits gate concurrent creation at ten memberships and preserve inv
     teamId: invitationOwner.teamId,
     role: 'general',
   });
+});
+
+it('provisions an owner in both creation flows and authorizes only that owner after transfer', async () => {
+  const ownerName = 'fixture-transfer-owner';
+  const targetName = 'fixture-transfer-target';
+  const first = await loginResult(
+    await signup(ownerName, { teamName: '最初のチーム' }),
+  );
+  const admin = await loginResult(
+    await write('/account/teams', first, { teamName: '引き継ぎチーム' }),
+  );
+  const target = await loginResult(
+    await signup(targetName, { inviteCode: await invite(admin) }),
+  );
+  const id = await accountId(targetName);
+  const path = '/admin/team-memberships/' + id;
+  const roster = async (actor: { cookie: string; teamId: string }) => {
+    const response = await request(
+      '/admin/team-memberships',
+      'GET',
+      undefined,
+      actor.cookie,
+      actor.teamId,
+    );
+    expect(response.status).toBe(200);
+    return (
+      await response.json<{
+        data: {
+          ownerStatus: string;
+          members: {
+            loginName: string;
+            role: string;
+            revision: string;
+            isOwner: boolean;
+          }[];
+        };
+      }>()
+    ).data;
+  };
+  expect(await roster(admin)).toMatchObject({
+    ownerStatus: 'owner',
+    members: [
+      { loginName: ownerName, role: 'admin', isOwner: true },
+      { loginName: targetName, role: 'general', isOwner: false },
+    ],
+  });
+  const general = (await roster(admin)).members[1];
+  const promote = {
+    action: 'promote',
+    expectedRole: 'general',
+    revision: general.revision,
+  };
+  expect(
+    (await request(path, 'PATCH', promote, admin.cookie, admin.teamId)).status,
+  ).toBe(200);
+  expect((await request('/me', 'GET', undefined, target.cookie)).status).toBe(
+    401,
+  );
+  const promoted = (await roster(admin)).members[1];
+  const transfer = {
+    action: 'transfer',
+    expectedRole: 'admin',
+    revision: promoted.revision,
+    password,
+  };
+  expect(
+    (
+      await request(
+        path,
+        'PATCH',
+        { ...transfer, revision: general.revision },
+        admin.cookie,
+        admin.teamId,
+      )
+    ).status,
+  ).toBe(409);
+  const before = await loginResult(
+    await request('/auth/login', 'POST', { loginName: targetName, password }),
+  );
+  expect((await roster(before)).ownerStatus).toBe('managed');
+  expect(
+    (await request(path, 'PATCH', transfer, before.cookie, before.teamId))
+      .status,
+  ).toBe(403);
+  expect(
+    (
+      await request(
+        path,
+        'PATCH',
+        { ...transfer, password: 'wrong-password' },
+        admin.cookie,
+        admin.teamId,
+      )
+    ).status,
+  ).toBe(403);
+  const transfers = await Promise.all([
+    request(path, 'PATCH', transfer, admin.cookie, admin.teamId),
+    request(path, 'PATCH', transfer, admin.cookie, admin.teamId),
+  ]);
+  expect(transfers.map(({ status }) => status).sort()).toEqual([200, 401]);
+  for (const session of [admin, before]) {
+    expect(
+      (await request('/me', 'GET', undefined, session.cookie)).status,
+    ).toBe(401);
+  }
+  expect(await membershipRevision(id, admin.teamId)).not.toBe(
+    promoted.revision,
+  );
+  const newOwner = await loginResult(
+    await request('/auth/login', 'POST', { loginName: targetName, password }),
+  );
+  const after = await roster(newOwner);
+  expect(after).toMatchObject({
+    ownerStatus: 'owner',
+    members: [
+      { loginName: ownerName, role: 'admin', isOwner: false },
+      { loginName: targetName, role: 'admin', isOwner: true },
+    ],
+  });
+  const former = await loginResult(
+    await request('/auth/login', 'POST', { loginName: ownerName, password }),
+  );
+  const original = await loginResult(
+    await write('/account/teams/switch', former, { teamId: first.teamId }),
+  );
+  expect((await roster(original)).ownerStatus).toBe('owner');
+  const formerId = await accountId(ownerName);
+  const formerPath = '/admin/team-memberships/' + formerId;
+  const revision = await membershipRevision(formerId, admin.teamId);
+  expect(
+    (
+      await request(
+        formerPath,
+        'DELETE',
+        { expectedRole: 'admin', revision },
+        newOwner.cookie,
+        newOwner.teamId,
+      )
+    ).status,
+  ).toBe(200);
+  expect(
+    (await roster(newOwner)).members.map(({ loginName }) => loginName),
+  ).toEqual([targetName]);
+  expect((await roster(original)).ownerStatus).toBe('owner');
+  const invitation = await invite(newOwner);
+  const rejoined = await loginResult(
+    await write('/account/teams/join', original, { inviteCode: invitation }),
+  );
+  expect(rejoined).toMatchObject({ teamId: admin.teamId, role: 'general' });
+  expect(
+    (
+      await request(
+        formerPath,
+        'DELETE',
+        { expectedRole: 'admin', revision },
+        newOwner.cookie,
+        newOwner.teamId,
+      )
+    ).status,
+  ).toBe(409);
+});
+
+it('rejects a stale removal after demotion and allows removal with a fresh confirmation', async () => {
+  const admin = await loginResult(
+    await signup('fixture-revision-owner', { teamName: '所属変更チーム' }),
+  );
+  const loginName = 'fixture-revision-member';
+  await loginResult(
+    await signup(loginName, { inviteCode: await invite(admin) }),
+  );
+  const id = await accountId(loginName);
+  const path = '/admin/team-memberships/' + id;
+  const mutate = (method: string, body?: object) =>
+    request(path, method, body, admin.cookie, admin.teamId);
+  const first = await membershipRevision(id, admin.teamId);
+  expect(
+    (
+      await mutate('PATCH', {
+        action: 'promote',
+        expectedRole: 'general',
+        revision: first,
+      })
+    ).status,
+  ).toBe(200);
+  await env.DB.prepare(
+    "DELETE FROM team_logins WHERE team_id=? AND role='general'",
+  )
+    .bind(admin.teamId)
+    .run();
+  expect(
+    (
+      await mutate('PATCH', {
+        action: 'demote',
+        expectedRole: 'admin',
+        revision: await membershipRevision(id, admin.teamId),
+      })
+    ).status,
+  ).toBe(200);
+  expect((await mutate('DELETE')).status).toBe(400);
+  expect(
+    (await mutate('DELETE', { expectedRole: 'general', revision: first }))
+      .status,
+  ).toBe(409);
+  const fresh = await membershipRevision(id, admin.teamId);
+  expect(
+    (await mutate('DELETE', { expectedRole: 'general', revision: fresh }))
+      .status,
+  ).toBe(200);
+  const ownerId = await accountId('fixture-revision-owner');
+  const me = '/admin/team-memberships/' + ownerId;
+  const self = {
+    expectedRole: 'admin',
+    revision: await membershipRevision(ownerId, admin.teamId),
+  };
+  expect(
+    (await request(me, 'DELETE', self, admin.cookie, admin.teamId)).status,
+  ).toBe(409);
+  expect(
+    (
+      await request(
+        me,
+        'PATCH',
+        { action: 'demote', ...self },
+        admin.cookie,
+        admin.teamId,
+      )
+    ).status,
+  ).toBe(409);
+});
+
+it('rolls back team creation when its owner insert fails on either entry point', async () => {
+  const actor = await loginResult(
+    await signup('fixture-owner-provision-actor', { teamName: '所有者作成元' }),
+  );
+  await env.DB.prepare(
+    `CREATE TRIGGER fixture_owner_write BEFORE INSERT ON team_owners
+     BEGIN SELECT RAISE(IGNORE); END`,
+  ).run();
+  try {
+    expect(
+      (
+        await signup('fixture-owner-provision-new', {
+          teamName: '失敗した新規チーム',
+        })
+      ).status,
+    ).toBe(500);
+    expect(
+      (await write('/account/teams', actor, { teamName: '失敗した追加チーム' }))
+        .status,
+    ).toBe(500);
+  } finally {
+    await env.DB.prepare('DROP TRIGGER fixture_owner_write').run();
+  }
+  expect(
+    await env.DB.prepare(
+      "SELECT id FROM teams WHERE name LIKE '失敗した%チーム'",
+    ).first(),
+  ).toBeNull();
+  expect(
+    await env.DB.prepare(
+      "SELECT id FROM personal_accounts WHERE login_name='fixture-owner-provision-new'",
+    ).first(),
+  ).toBeNull();
+  expect((await request('/me', 'GET', undefined, actor.cookie)).status).toBe(
+    200,
+  );
 });

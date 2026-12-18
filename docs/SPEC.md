@@ -751,11 +751,14 @@ WHERE event_id = ? AND member_id = ? AND version = ?;
 | PUT | `/api/admin/logins/:role/password` | 共有パスワード変更（role: admin / general） |
 | GET | `/api/admin/settings` | チーム設定取得 |
 | PATCH | `/api/admin/settings` | チーム設定更新 |
-| PATCH | `/api/admin/team-memberships/:accountId` | 現在のチームの一般所属に管理権限を付与（個人管理者、本文なし） |
-| DELETE | `/api/admin/team-memberships/:accountId` | 現在のチームの一般所属を解除（管理者、本文なし） |
+| GET | `/api/admin/team-memberships` | 管理者向けの所属一覧とオーナー状態 |
+| PATCH | `/api/admin/team-memberships/:accountId` | オーナーによる昇格、降格、引き継ぎ。本文に `action`、`expectedRole`、`revision`。引き継ぎ時は本人の `password` も必須 |
+| DELETE | `/api/admin/team-memberships/:accountId` | オーナーによる所属解除。本文に `expectedRole` と `revision` |
 | GET | `/api/admin/audit-logs` | 操作履歴取得 |
 
-一般所属の解除、対象チームのセッション失効、変更履歴への記録（`team_membership.remove`）は同じトランザクションで確定する。チーム切替または所属解除の確定時に操作者のセッションが失効している場合は `401 UNAUTHORIZED` を返す。
+個人アカウントがチームを作成すると、そのチームのオーナーになります。オーナーは同じチームの個人管理者1人です。管理者には予定・選手管理と一般招待の権限があります。オーナー未設定チームはオーナー専用操作を保留し、[初期設定と復旧手順](team-ownership.md)を使います。
+
+所属一覧は `ownerStatus`、各メンバーの `role`、`isOwner`、`revision` を返します。変更時は確認画面のチームを `X-Team-Context` に設定します。確定時にセッション、オーナー、対象の所属と版を照合します。変更、対象チームのセッション失効と監査は同じトランザクションで確定します。引き継ぎでは新旧両者の対象チームのセッションを失効します。失効は `401`、権限不足は `403`、確認時からの変更は `409` を返します。
 
 状態を変更するリクエスト（POST/PATCH/PUT/DELETE）は、`Origin`ヘッダーの検証を必須とする。旧クライアントの `X-Operator-Name` は無視し、新規の履歴に認証済みログイン名を記録する。
 

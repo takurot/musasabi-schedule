@@ -140,7 +140,8 @@ test('moves a verified personal admin onto the retained role and retires only th
     CREATE TABLE teams(id TEXT PRIMARY KEY, name TEXT, shared_login_disabled_at TEXT);
     CREATE TABLE team_logins(id TEXT PRIMARY KEY, team_id TEXT, role TEXT, login_name TEXT);
     CREATE TABLE personal_accounts(id TEXT PRIMARY KEY, login_name TEXT);
-    CREATE TABLE account_team_memberships(account_id TEXT, team_id TEXT, login_id TEXT, PRIMARY KEY (account_id, team_id));
+    CREATE TABLE account_team_memberships(account_id TEXT, team_id TEXT, login_id TEXT, revision TEXT DEFAULT '', PRIMARY KEY (account_id, team_id));
+    CREATE TABLE team_owners(team_id TEXT PRIMARY KEY, account_id TEXT);
     CREATE TABLE sessions(id_hash TEXT PRIMARY KEY, login_id TEXT, account_id TEXT);
     INSERT INTO teams VALUES ('fixture-team','架空チーム',NULL),('other-team','別のチーム',NULL);
     INSERT INTO team_logins VALUES
@@ -148,7 +149,7 @@ test('moves a verified personal admin onto the retained role and retires only th
       ('shared-general','fixture-team','general','old-general'),
       ('other-admin','other-team','admin','other-login');
     INSERT INTO personal_accounts VALUES ('admin-account','actual-manager'),('general-account','general-person');
-    INSERT INTO account_team_memberships VALUES ('general-account','fixture-team','shared-general');
+    INSERT INTO account_team_memberships(account_id,team_id,login_id) VALUES ('general-account','fixture-team','shared-general');
     INSERT INTO sessions VALUES
       ('shared-1','shared-admin',NULL), ('shared-2','shared-general',NULL),
       ('personal-1','shared-general','general-account'), ('other-1','other-admin',NULL);
@@ -210,6 +211,9 @@ test('moves a verified personal admin onto the retained role and retires only th
   );
   assert.equal(run('attach-admin').status, 1);
   db.exec("DELETE FROM personal_accounts WHERE id='conflict-account'");
+  db.exec("INSERT INTO team_owners VALUES ('fixture-team','general-account')");
+  assert.equal(run('attach-admin').status, 1);
+  db.exec('DELETE FROM team_owners');
   const attached = run('attach-admin');
   assert.equal(attached.status, 0, attached.stderr);
   assert.equal(JSON.parse(attached.stdout).adminAttached, 1);
