@@ -154,22 +154,63 @@ export const isTeamMenuImageKey = (key: string, teamId: string) => {
   );
 };
 
+export const lunchImageRetired = `EXISTS(
+  SELECT 1 FROM lunch_image_gc WHERE image_key=? AND retired_at IS NOT NULL
+)`;
+
+export const clearLunchImageObservation = (
+  db: D1Database,
+  key: string,
+  receipt: string,
+) =>
+  db
+    .prepare(
+      `DELETE FROM lunch_image_gc WHERE image_key=? AND retired_at IS NULL
+   AND EXISTS(SELECT 1 FROM audit_logs WHERE id=?)`,
+    )
+    .bind(key, receipt);
+
 export async function storeMenuImage(
+  db: D1Database,
   bucket: R2Bucket,
   teamId: string,
+  currentKey: string | null,
   { bytes, type }: NonNullable<Awaited<ReturnType<typeof readMenuImageUpload>>>,
 ) {
   const checksum = hex(
     new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   );
-  const key = menuImagePrefix(teamId) + checksum;
+  const retired = (key: string) =>
+    db
+      .prepare(`SELECT ${lunchImageRetired} AS retired`)
+      .bind(key)
+      .first<number>('retired');
+  const prefix = menuImagePrefix(teamId);
+  let key = prefix + checksum;
+  if (await retired(key)) {
+    if (
+      currentKey &&
+      currentKey !== key &&
+      isTeamMenuImageKey(currentKey, teamId)
+    ) {
+      const stored = await bucket.head(currentKey);
+      const hash = stored?.checksums.sha256;
+      if (
+        hash &&
+        hex(new Uint8Array(hash)) === checksum &&
+        !(await retired(currentKey))
+      )
+        return currentKey;
+    }
+    key = prefix + hex(crypto.getRandomValues(new Uint8Array(32)));
+  }
   const object = await bucket.put(key, bytes, {
     onlyIf: new Headers({ 'If-None-Match': '*' }),
     httpMetadata: { contentType: type },
     sha256: checksum,
   });
-  // A conditional conflict can only reuse an already committed digest object.
   const stored = object ?? (await bucket.head(key));
+  if (!stored && (await retired(key))) return key;
   if (
     stored?.size !== bytes.byteLength ||
     stored.httpMetadata?.contentType !== type

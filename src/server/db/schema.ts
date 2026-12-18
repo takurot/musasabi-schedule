@@ -543,3 +543,9 @@ export const lunchImageAuditState = sqliteTable(
   },
   (t) => [check('lunch_image_audit_single_cursor', sql`${t.id} = 1`)],
 );
+
+export const lunchImageGc = sqliteTable('lunch_image_gc', {
+  imageKey: text('image_key').primaryKey().notNull(),
+  orphanedAt: integer('orphaned_at').notNull(),
+  retiredAt: integer('retired_at'),
+});

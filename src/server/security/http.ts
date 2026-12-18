@@ -8,6 +8,7 @@ export type AppEnv = {
     API_RATE_LIMITER?: RateLimit;
     ASSETS?: Pick<Fetcher, 'fetch'>;
     LUNCH_IMAGES?: R2Bucket;
+    LUNCH_IMAGE_GC_VERIFIED_RECOVERY_DAYS?: string;
   };
   Variables: { principal: Principal };
 };

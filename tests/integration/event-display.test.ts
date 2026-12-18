@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeAll, expect, it } from 'vitest';
 import { createApp } from '../../src/server';
 import { digest } from '../../src/server/security/session';
+import { hex } from '../../src/server/security/password';
 import { migrate } from './fixtures';
 
 const origin = 'https://schedule.test';
@@ -34,6 +35,7 @@ function request(
   method = 'GET',
   body?: BodyInit,
   extraHeaders?: HeadersInit,
+  images = bucket(),
 ) {
   const headers = new Headers(extraHeaders);
   headers.set('Origin', origin);
@@ -43,7 +45,7 @@ function request(
     { method, headers, body },
     {
       ...env,
-      LUNCH_IMAGES: bucket(),
+      LUNCH_IMAGES: images,
       API_RATE_LIMITER: { limit: async () => ({ success: true }) },
     },
   );
@@ -275,4 +277,64 @@ it('keeps the two private photo slots independent and honors the current object 
   expect(
     (await bucket().list({ prefix: 'lunch/display-team/' })).objects,
   ).toHaveLength(2);
+});
+
+it('resets an orphan observation when a photo commits and rejects a retired key in the guarded batch', async () => {
+  const db = env.DB;
+  const path = event + '/photos/1';
+  const hash = hex(
+    new Uint8Array(await crypto.subtle.digest('SHA-256', replacementPng)),
+  );
+  const key = 'lunch/display-team/' + hash;
+  await db
+    .prepare('INSERT INTO lunch_image_gc(image_key,orphaned_at) VALUES (?,1)')
+    .bind(key)
+    .run();
+  expect((await put(path, 'empty', 'admin', replacementPng)).status).toBe(200);
+  expect(
+    await db
+      .prepare('SELECT orphaned_at FROM lunch_image_gc WHERE image_key=?')
+      .bind(key)
+      .first(),
+  ).toBeNull();
+  expect(
+    (
+      await request(path, 'admin', 'DELETE', undefined, {
+        'If-Match': `"${hash}"`,
+      })
+    ).status,
+  ).toBe(200);
+
+  const actual = bucket();
+  const race = {
+    put: async (imageKey: string, bytes: Uint8Array, options: R2PutOptions) => {
+      const stored = await actual.put(imageKey, bytes, options);
+      await db
+        .prepare('INSERT INTO lunch_image_gc VALUES (?,1,2)')
+        .bind(imageKey)
+        .run();
+      await actual.delete(imageKey);
+      return stored;
+    },
+    head: actual.head.bind(actual),
+  } as unknown as R2Bucket;
+  const count = () =>
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM audit_logs WHERE action='update_event_lunch_photo'",
+      )
+      .first('n');
+  const previous = await count();
+  const conflict = await request(
+    path,
+    'admin',
+    'PUT',
+    replacementPng,
+    { 'Content-Type': 'image/png', 'If-Match': '"empty"' },
+    race,
+  );
+  expect(conflict.status).toBe(409);
+  expect(await count()).toBe(previous);
+  expect((await request(path + '?v=' + hash, 'admin')).status).toBe(404);
+  expect((await put(path, 'empty', 'admin', replacementPng)).status).toBe(200);
 });
