@@ -56,6 +56,8 @@ const columns = [
     key: 'action',
     header: '操作',
     renderCell: (row: AuditEntry) => {
+      if (row.action === 'team_membership.bootstrap_admin')
+        return '最初の個人管理者の設定';
       if (row.action === 'team_membership.owner_setup')
         return 'オーナーの初期設定';
       if (row.action === 'team_membership.owner_recover')
