@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { applyOwnership } from '../scripts/set-team-owner.mjs';
+import {
+  applyOwnership,
+  readOwnershipStatus,
+} from '../scripts/set-team-owner.mjs';
 
 const [old, replacement, other] = [
   crypto.randomUUID(),
@@ -83,6 +86,17 @@ test('enrollment and recovery require the approved team and admin, and commit wi
   assert.match(String(await applyOwnership(db, base)), /^[a-f0-9-]{36}$/);
   assert.equal(await applyOwnership(db, base), null);
   assert.equal(owner(), old);
+  const query = async (statement, args) => [
+    { success: true, results: sql.prepare(statement).all(...args) },
+  ];
+  assert.equal(await readOwnershipStatus(query, base), 'confirmed');
+  assert.equal(
+    await readOwnershipStatus(query, {
+      ...base,
+      approval: 'different-approval',
+    }),
+    'changed',
+  );
   sql
     .prepare(
       "INSERT INTO sessions VALUES ('old-session','fixture-admin','2026-01-01',?),('new-session','fixture-general','2026-01-01',?),('other-session','other-admin','2026-01-01',?)",
@@ -123,6 +137,52 @@ test('enrollment and recovery require the approved team and admin, and commit wi
       .map((row) => row.id_hash),
     ['other-session'],
   );
+  sql.exec(`
+    INSERT INTO teams(id,name) VALUES ('legacy-team','旧チーム');
+    INSERT INTO team_logins(id,team_id,role,login_name,password_hash,salt,iterations) VALUES
+      ('legacy-admin','legacy-team','admin','!legacy-admin','','',1),
+      ('legacy-general','legacy-team','general','!legacy-general','','',1);
+  `);
+  sql
+    .prepare(
+      "INSERT INTO account_team_memberships(account_id,team_id,login_id) VALUES (?,'legacy-team','legacy-general')",
+    )
+    .run(other);
+  sql
+    .prepare(
+      "INSERT INTO sessions VALUES ('legacy-session','legacy-general','2026-01-01',?)",
+    )
+    .run(other);
+  const legacy = {
+    ...base,
+    teamId: 'legacy-team',
+    teamName: '旧チーム',
+    accountId: other,
+    loginName: 'fixture-other',
+  };
+  const bootstrap = {
+    ...legacy,
+    bootstrap: true,
+    approval: 'legacy-bootstrap',
+  };
+  assert.equal(await readOwnershipStatus(query, bootstrap), 'pending');
+  assert.equal(await applyOwnership(db, legacy), null);
+  assert.match(String(await applyOwnership(db, bootstrap)), /^[a-f0-9-]{36}$/);
+  assert.equal(await readOwnershipStatus(query, bootstrap), 'confirmed');
+  assert.equal(await applyOwnership(db, bootstrap), null);
+  assert.equal(
+    sql
+      .prepare("SELECT account_id FROM team_owners WHERE team_id='legacy-team'")
+      .get(),
+    undefined,
+  );
+  assert.equal(
+    sql
+      .prepare("SELECT id_hash FROM sessions WHERE id_hash='legacy-session'")
+      .get(),
+    undefined,
+  );
+  assert.match(String(await applyOwnership(db, legacy)), /^[a-f0-9-]{36}$/);
   const audits = sql
     .prepare(
       'SELECT action,operator_name,before_json,after_json FROM audit_logs ORDER BY rowid',
@@ -130,7 +190,12 @@ test('enrollment and recovery require the approved team and admin, and commit wi
     .all();
   assert.deepEqual(
     audits.map((row) => row.action),
-    ['team_membership.owner_setup', 'team_membership.owner_recover'],
+    [
+      'team_membership.owner_setup',
+      'team_membership.owner_recover',
+      'team_membership.bootstrap_admin',
+      'team_membership.owner_setup',
+    ],
   );
   assert.equal(audits[1].operator_name, '運用担当 fixture-operator');
   assert.equal(

@@ -20,19 +20,44 @@ const ownership = z
     expectedOwnerId: z.uuid().nullable(),
     operator: label,
     approval: label,
+    bootstrap: z.boolean().default(false),
   })
-  .refine(({ accountId, expectedOwnerId }) => accountId !== expectedOwnerId);
+  .refine(
+    ({ accountId, expectedOwnerId, bootstrap }) =>
+      accountId !== expectedOwnerId && (!bootstrap || expectedOwnerId === null),
+  );
 
 const target = `FROM teams t JOIN account_team_memberships m ON m.team_id=t.id
   JOIN personal_accounts a ON a.id=m.account_id
   JOIN team_logins l ON l.id=m.login_id AND l.team_id=t.id
   WHERE t.id=? AND t.name=? AND a.id=? AND a.login_name=?`;
 
-const eligible = `(l.role='admin' OR (nullif(?, '') IS NOT NULL AND l.role='general'
-  AND NOT EXISTS (
-    SELECT 1 FROM account_team_memberships m2 JOIN team_logins l2 ON l2.id=m2.login_id
-    WHERE m2.team_id=t.id AND l2.role='admin' AND m2.account_id<>?
-  )))`;
+const noOtherAdmin = `NOT EXISTS (
+  SELECT 1 FROM account_team_memberships m2 JOIN team_logins l2 ON l2.id=m2.login_id
+  WHERE m2.team_id=t.id AND l2.role='admin' AND m2.account_id IS NOT nullif(?, '')
+)`;
+
+function ownerOperation({ bootstrap, expectedOwnerId }) {
+  if (bootstrap)
+    return {
+      action: 'team_membership.bootstrap_admin',
+      eligible: `l.role='general' AND t.shared_login_disabled_at IS NULL AND ${noOtherAdmin}
+        AND EXISTS (SELECT 1 FROM team_logins WHERE team_id=t.id AND role='admin')
+        AND NOT EXISTS (
+          SELECT 1 FROM team_logins shared JOIN teams st ON st.id=shared.team_id
+          WHERE shared.login_name=a.login_name AND st.shared_login_disabled_at IS NULL
+        )`,
+      bindings: [''],
+    };
+  return {
+    action:
+      expectedOwnerId === null
+        ? 'team_membership.owner_setup'
+        : 'team_membership.owner_recover',
+    eligible: `(l.role='admin' OR (nullif(?, '') IS NOT NULL AND l.role='general' AND ${noOtherAdmin}))`,
+    bindings: [expectedOwnerId ?? '', expectedOwnerId ?? ''],
+  };
+}
 
 export async function applyOwnership(db, change) {
   const input = ownership.parse(change);
@@ -44,14 +69,13 @@ export async function applyOwnership(db, change) {
     expectedOwnerId,
     operator,
     approval,
+    bootstrap,
   } = input;
   const audit = crypto.randomUUID();
   const marker = 'EXISTS (SELECT 1 FROM audit_logs WHERE id=?)';
   const affectedSessions = `account_id IN (?,?) AND login_id IN (SELECT id FROM team_logins WHERE team_id=?)`;
-  const action =
-    expectedOwnerId === null
-      ? 'team_membership.owner_setup'
-      : 'team_membership.owner_recover';
+  const { action, eligible, bindings } = ownerOperation(input);
+  const nextOwner = bootstrap ? null : accountId;
   const recorded = await db.batch([
     db
       .prepare(
@@ -65,7 +89,7 @@ export async function applyOwnership(db, change) {
         action,
         expectedOwnerId,
         JSON.stringify({
-          ownerAccountId: accountId,
+          ownerAccountId: nextOwner,
           targetRole: 'admin',
           approval,
         }),
@@ -75,15 +99,18 @@ export async function applyOwnership(db, change) {
         accountId,
         loginName,
         expectedOwnerId,
-        expectedOwnerId,
-        expectedOwnerId,
+        ...bindings,
       ),
-    db
-      .prepare(
-        `INSERT INTO team_owners(team_id,account_id) SELECT ?,? WHERE ${marker}
-       ON CONFLICT(team_id) DO UPDATE SET account_id=excluded.account_id`,
-      )
-      .bind(teamId, accountId, audit),
+    ...(bootstrap
+      ? []
+      : [
+          db
+            .prepare(
+              `INSERT INTO team_owners(team_id,account_id) SELECT ?,? WHERE ${marker}
+        ON CONFLICT(team_id) DO UPDATE SET account_id=excluded.account_id`,
+            )
+            .bind(teamId, accountId, audit),
+        ]),
     db
       .prepare(
         `UPDATE account_team_memberships SET revision=?,
@@ -111,23 +138,34 @@ export async function applyOwnership(db, change) {
       .prepare(
         `SELECT CASE WHEN ${marker} AND (
         EXISTS (SELECT 1 FROM sessions WHERE ${affectedSessions})
-        OR NOT EXISTS (SELECT 1 FROM team_owners WHERE team_id=? AND account_id=?)
+        OR (SELECT account_id FROM team_owners WHERE team_id=?) IS NOT ?
       ) THEN json('invalid') END`,
       )
-      .bind(audit, accountId, expectedOwnerId, teamId, teamId, accountId),
+      .bind(audit, accountId, expectedOwnerId, teamId, teamId, nextOwner),
     db.prepare('SELECT id FROM audit_logs WHERE id=?').bind(audit),
   ]);
   return recorded.at(-1).results.length === 1 ? audit : null;
 }
 
-async function status(query, input, audit) {
+export async function readOwnershipStatus(query, change, audit) {
+  const input = ownership.parse(change);
+  const { action, eligible, bindings } = ownerOperation(input);
   const results = await query(
-    `SELECT (SELECT account_id FROM team_owners WHERE team_id=t.id) AS owner, ${eligible} AS eligible,
-       EXISTS (SELECT 1 FROM audit_logs WHERE id=? AND team_id=t.id AND entity_id=a.id) AS audited ${target}`,
+    `SELECT (SELECT account_id FROM team_owners WHERE team_id=t.id) AS owner, l.role, ${eligible} AS eligible,
+       EXISTS (SELECT 1 FROM audit_logs
+         WHERE team_id=t.id AND entity_id=a.id AND entity_type='team_membership'
+           AND action=? AND operator_name=? AND (?='' OR id=?)
+           AND json_extract(before_json,'$.ownerAccountId') IS nullif(?, '')
+           AND json_extract(after_json,'$.approval')=?
+       ) AS audited ${target}`,
     [
-      input.expectedOwnerId ?? '',
-      input.expectedOwnerId ?? '',
+      ...bindings,
+      action,
+      '運用担当 ' + input.operator,
       audit ?? '',
+      audit ?? '',
+      input.expectedOwnerId ?? '',
+      input.approval,
       input.teamId,
       input.teamName,
       input.accountId,
@@ -136,8 +174,12 @@ async function status(query, input, audit) {
   );
   const row = results[0]?.results?.[0];
   if (results.length !== 1 || !results[0].success || !row)
-    throw new Error('Team and candidate administrator not verified');
-  if (row.owner === input.accountId && (!audit || row.audited === 1))
+    throw new Error('Team and candidate account not verified');
+  if (
+    row.role === 'admin' &&
+    row.audited === 1 &&
+    (input.bootstrap || row.owner === input.accountId)
+  )
     return 'confirmed';
   if (row.owner === input.expectedOwnerId && row.eligible === 1)
     return 'pending';
@@ -159,7 +201,7 @@ async function run(args) {
   const query = await verifiedRemoteD1(approvedDatabase);
   if (action === 'status') {
     process.stdout.write(
-      JSON.stringify({ owner: await status(query, input) }) + '\n',
+      JSON.stringify({ state: await readOwnershipStatus(query, input) }) + '\n',
     );
     return;
   }
@@ -214,9 +256,9 @@ async function run(args) {
     proxy = await getPlatformProxy({ configPath, persist: false });
     const audit = await applyOwnership(proxy.env.DB, input);
     if (!audit) throw new Error('Approved change did not commit');
-    const current = await status(query, input, audit);
+    const current = await readOwnershipStatus(query, input, audit);
     if (current !== 'confirmed') throw new Error('Readback changed');
-    process.stdout.write(JSON.stringify({ owner: current }) + '\n');
+    process.stdout.write(JSON.stringify({ state: current }) + '\n');
   } finally {
     try {
       await proxy?.dispose();
