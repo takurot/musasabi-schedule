@@ -160,6 +160,7 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   localStorage.clear();
+  sessionStorage.clear();
   setActiveTeam();
 });
 afterEach(async () => {
@@ -380,6 +381,20 @@ it('shows and filters report, driver and team membership audit targets', async (
           entityType: 'team_membership',
           entityId: 'd540b6d1-0842-4e05-ad25-baeb38772d09',
         },
+        {
+          ...common,
+          id: 'd',
+          action: 'team_membership.demote',
+          entityType: 'team_membership',
+          entityId: 'd540b6d1-0842-4e05-ad25-baeb38772d09',
+        },
+        {
+          ...common,
+          id: 'e',
+          action: 'team_membership.transfer',
+          entityType: 'team_membership',
+          entityId: 'd540b6d1-0842-4e05-ad25-baeb38772d09',
+        },
       ],
       nextCursor: null,
     });
@@ -388,6 +403,8 @@ it('shows and filters report, driver and team membership audit targets', async (
   expect(body()).toContain('帳票 · 2026-12');
   expect(body()).toContain('配車担当 · driver-1');
   expect(body()).toContain('管理権限の付与');
+  expect(body()).toContain('管理権限の解除');
+  expect(body()).toContain('オーナーの引き継ぎ');
   expect(body()).toContain('チーム所属 · d540b6d1-0842-4e05-ad25-baeb38772d09');
   for (const [kind, entityId] of [
     ['report', '2026-12'],
@@ -1050,7 +1067,12 @@ it('locks the grade confirmation while processing and allows a fresh preview aft
 });
 
 it('reconciles an unconfirmed promotion with the selected team roster before reporting the role', async () => {
-  const target = { accountId: 'target-account', loginName: 'fixture-guest' };
+  const target = {
+    accountId: 'target-account',
+    loginName: 'fixture-guest',
+    revision: 'fixture-revision',
+    isOwner: false,
+  };
   const readTeams: string[] = [];
   const patch = vi.fn();
   setActiveTeam('other-team');
@@ -1060,6 +1082,7 @@ it('reconciles an unconfirmed promotion with the selected team roster before rep
       readTeams.push(team);
       if (readTeams.length === 2) return failure();
       return ok({
+        ownerStatus: 'owner',
         members: [
           { ...target, role: readTeams.length > 2 ? 'admin' : 'general' },
         ],
@@ -1086,21 +1109,214 @@ it('reconciles an unconfirmed promotion with the selected team roster before rep
   expect(patch).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       method: 'PATCH',
-      headers: { 'X-Team-Context': 'fixture-team' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Team-Context': 'fixture-team',
+      },
+      body: JSON.stringify({
+        action: 'promote',
+        expectedRole: 'general',
+        revision: 'fixture-revision',
+      }),
     }),
   );
-  expect(patch.mock.calls[0][0]).not.toHaveProperty('body');
   expect(body()).toContain('現在の権限を確認できません');
   expect(body()).not.toContain('fixture-guest（一般）');
   expect(body()).not.toContain('管理者にしました');
 
   await click('所属一覧を再取得');
-  expect(body()).toContain('fixture-guest（管理）');
+  expect(body()).toContain('fixture-guest（管理者）');
   expect(body()).toContain('fixture-guest の現在の権限は管理者です');
   expect(body()).not.toContain('管理者にしました');
-  expect(body()).not.toContain('管理者にする');
+  expect(body()).toContain('一般に戻す');
   expect(readTeams).toEqual(['fixture-team', 'fixture-team', 'fixture-team']);
 });
+
+const ownerMember = {
+  accountId: 'owner-account',
+  loginName: 'fixture-owner',
+  role: 'admin',
+  revision: 'owner-revision',
+  isOwner: true,
+};
+const managerMember = {
+  accountId: 'manager-account',
+  loginName: 'fixture-manager',
+  role: 'admin',
+  revision: 'manager-revision',
+  isOwner: false,
+};
+
+it.each(['managed', 'unset'])(
+  'keeps the %s roster and invitations available without owner controls',
+  async (ownerStatus) => {
+    mock(() => ok({ ownerStatus, members: [managerMember] }));
+    await render(
+      <TeamMemberships teamId="fixture-team" promotionTeamName="架空チーム" />,
+    );
+    expect(body()).toContain('fixture-manager（管理者）');
+    expect(findButton('一般メンバーの招待コードを発行')).toBeDefined();
+    expect(findButton('fixture-manager を一般に戻す')).toBeUndefined();
+    expect(findButton('fixture-manager をチームから外す')).toBeUndefined();
+    expect(findButton('fixture-manager にオーナーを引き継ぐ')).toBeUndefined();
+    expect(body()?.includes('オーナー未設定')).toBe(ownerStatus === 'unset');
+  },
+);
+
+it('refreshes a stale demotion and removes an administrator only after confirmation', async () => {
+  let current = managerMember;
+  let removed = false;
+  const mutation = vi.fn();
+  mock((path, init) => {
+    if (path === '/api/admin/team-memberships')
+      return ok({
+        ownerStatus: 'owner',
+        members: removed ? [ownerMember] : [ownerMember, current],
+      });
+    mutation(
+      init?.method,
+      JSON.parse(String(init?.body)),
+      new Headers(init?.headers).get('X-Team-Context'),
+    );
+    if (init?.method === 'PATCH') {
+      current = { ...managerMember, revision: 'fresh-revision' };
+      return denied(409, 'VERSION_CONFLICT');
+    }
+    removed = true;
+    return ok({ removed: true });
+  });
+  await render(
+    <TeamMemberships teamId="fixture-team" promotionTeamName="架空チーム" />,
+  );
+  expect(body()).toContain('fixture-owner（オーナー）');
+  expect(findButton('fixture-owner をチームから外す')).toBeUndefined();
+  await click('fixture-manager を一般に戻す');
+  await click('キャンセル');
+  expect(mutation).not.toHaveBeenCalled();
+  await click('fixture-manager を一般に戻す');
+  await click('降格を確定');
+  expect(body()).toContain('拒否しました');
+  expect(mutation).toHaveBeenNthCalledWith(
+    1,
+    'PATCH',
+    { action: 'demote', expectedRole: 'admin', revision: 'manager-revision' },
+    'fixture-team',
+  );
+  await click('fixture-manager をチームから外す');
+  await click('所属解除を確定');
+  expect(mutation).toHaveBeenNthCalledWith(
+    2,
+    'DELETE',
+    { expectedRole: 'admin', revision: 'fresh-revision' },
+    'fixture-team',
+  );
+  expect(body()).not.toContain('fixture-manager（管理者）');
+  expect(body()).toContain('fixture-manager をチームから外しました');
+});
+
+it('keeps the roster and requires fresh password entry after transfer is rejected', async () => {
+  const transfer = vi.fn();
+  mock((path, init) => {
+    if (path === '/api/admin/team-memberships')
+      return ok({
+        ownerStatus: 'owner',
+        members: [ownerMember, managerMember],
+      });
+    transfer(init?.body);
+    return denied(403, 'FORBIDDEN');
+  });
+  await render(
+    <TeamMemberships teamId="fixture-team" promotionTeamName="架空チーム" />,
+  );
+  await click('fixture-manager にオーナーを引き継ぐ');
+  await fill(0, 'synthetic wrong password');
+  await click('引き継ぎを確定');
+  expect(transfer).toHaveBeenCalledTimes(1);
+  expect(body()).toContain('拒否しました');
+  expect(body()).toContain('fixture-owner（オーナー）');
+  expect(body()).toContain('fixture-manager（管理者）');
+  await click('fixture-manager にオーナーを引き継ぐ');
+  expect(textFields()[0].value).toBe('');
+  await click('キャンセル');
+  expect(transfer).toHaveBeenCalledTimes(1);
+});
+
+it.each(['acknowledged', 'lost'])(
+  'reads the same-team roster after re-entry following a %s transfer',
+  async (outcome) => {
+    if (outcome === 'lost') {
+      const blocked = () => {
+        throw new Error('storage disabled');
+      };
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+    }
+    let transferred = false;
+    let signedIn = true;
+    const mutation = vi.fn();
+    const rosterTeams: string[] = [];
+    history.replaceState(null, '', '/settings');
+    mock((path, init) => {
+      if (path === '/api/me') return ok({ ...session, personal: true });
+      if (path === '/api/auth/login') {
+        signedIn = true;
+        return ok({ ...session, personal: true });
+      }
+      if (path === '/api/account/teams')
+        return ok({ teams: [{ ...session, teamName: '架空チーム' }] });
+      if (path === '/api/admin/team-memberships') {
+        rosterTeams.push(
+          new Headers(init?.headers).get('X-Team-Context') ?? '',
+        );
+        if (!signedIn) return denied(401, 'UNAUTHORIZED');
+        return ok({
+          ownerStatus: transferred ? 'managed' : 'owner',
+          members: [
+            { ...ownerMember, isOwner: !transferred },
+            { ...managerMember, isOwner: transferred },
+          ],
+        });
+      }
+      if (path === '/api/admin/team-memberships/manager-account') {
+        mutation(JSON.parse(String(init?.body)));
+        transferred = true;
+        signedIn = false;
+        return outcome === 'lost' ? failure() : ok({ transferred: true });
+      }
+      return failure();
+    });
+    await render(<App />);
+    await click('fixture-manager にオーナーを引き継ぐ');
+    expect(document.querySelector('dialog[open]')?.textContent).toContain(
+      '再ログイン',
+    );
+    expect(findButton('引き継ぎを確定')).toBeDefined();
+    await click('引き継ぎを確定');
+    expect(mutation).not.toHaveBeenCalled();
+    await fill(
+      textFields().findIndex((field) => field.type === 'password'),
+      'synthetic password',
+    );
+    await click('引き継ぎを確定');
+    expect(mutation).toHaveBeenCalledExactlyOnceWith({
+      action: 'transfer',
+      expectedRole: 'admin',
+      revision: 'manager-revision',
+      password: 'synthetic password',
+    });
+    expect(host.querySelector('h1')?.textContent).toBe('ログイン');
+    expect(body()).not.toContain('fixture-manager（オーナー）');
+    expect(textFields()[1].value).toBe('');
+    await fill(0, 'fixture-owner');
+    await fill(1, 'synthetic password');
+    await submit();
+    expect(body()).toContain('fixture-manager（オーナー）');
+    expect(body()).toContain('fixture-owner（管理者）');
+    expect(body()).toContain('fixture-manager が現在のオーナーです');
+    expect(findButton('fixture-owner をチームから外す')).toBeUndefined();
+    expect(rosterTeams.every((team) => team === 'fixture-team')).toBe(true);
+  },
+);
 
 it('prevents resending after an unconfirmed member save and reloads on dismissal', async () => {
   const writes = vi.fn();

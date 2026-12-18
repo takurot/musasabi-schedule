@@ -85,6 +85,10 @@ for migration in sorted(pathlib.Path(sys.argv[1]).glob('*.sql')):
     database.executescript(migration.read_text(encoding='utf-8'))
     database.execute('INSERT INTO d1_migrations (name) VALUES (?)', (migration.name,))
 database.execute('INSERT INTO teams (id,name) VALUES (?,?)', ('synthetic-team', '架空チーム'))
+database.execute("INSERT INTO team_logins (id,team_id,role,login_name,password_hash,salt,iterations) VALUES ('admin','synthetic-team','admin','!admin','','',1)")
+database.execute("INSERT INTO personal_accounts VALUES ('owner','fixture-owner','hash','salt',1)")
+database.execute("INSERT INTO account_team_memberships (account_id,team_id,login_id,revision) VALUES ('owner','synthetic-team','admin','synthetic-revision')")
+database.execute("INSERT INTO team_owners VALUES ('synthetic-team','owner')")
 with pathlib.Path(sys.argv[2]).open('w', encoding='utf-8') as stream:
     for statement in database.iterdump():
         stream.write(statement + '\\n')
@@ -97,7 +101,27 @@ with pathlib.Path(sys.argv[2]).open('w', encoding='utf-8') as stream:
     expect(generated.status, generated.stderr).toBe(0);
     const result = normalize(input, output);
     expect(result.status, result.stderr).toBe(0);
-    expect(readFileSync(output, 'utf8')).toContain('架空チーム');
+    const sql = readFileSync(output, 'utf8');
+    expect(sql).toContain('架空チーム');
+    expect(sql.indexOf('INSERT INTO "account_team_memberships"')).toBeLessThan(
+      sql.indexOf('INSERT INTO "team_owners"'),
+    );
+    const replay = spawnSync(
+      'python3',
+      [
+        '-c',
+        `import pathlib, sqlite3, sys
+connection = sqlite3.connect(':memory:')
+connection.execute('PRAGMA foreign_keys=ON')
+connection.executescript(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
+assert connection.execute('SELECT team_id, account_id FROM team_owners').fetchone() == ('synthetic-team', 'owner')
+assert not connection.execute('PRAGMA foreign_key_check').fetchall()
+`,
+        output,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(replay.status, replay.stderr).toBe(0);
   });
 });
 

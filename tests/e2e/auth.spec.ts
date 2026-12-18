@@ -413,7 +413,7 @@ test('personal onboarding and team switching preserve membership roles', async (
     await promote.press('Enter');
     await confirmation.getByRole('button', { name: '昇格を確定' }).click();
     await expect(
-      page.getByText(guestName + '（管理）', { exact: true }),
+      page.getByText(guestName + '（管理者）', { exact: true }),
     ).toBeVisible();
     await expect(
       page.getByText(guestName + ' を管理者にしました', { exact: true }),
@@ -438,6 +438,56 @@ test('personal onboarding and team switching preserve membership roles', async (
     const audit = page.getByRole('region', { name: '操作履歴一覧' });
     await expect(
       audit.getByText('管理権限の付与', { exact: true }),
+    ).toBeVisible();
+    const roster = page.getByRole('region', { name: 'チームへの招待と所属' });
+    await expect(
+      joined.getByRole('button', {
+        name: /を一般に戻す|をチームから外す|にオーナーを引き継ぐ/,
+      }),
+    ).toHaveCount(0);
+    await page.goto('/settings');
+    await expect(roster.getByText(name + '（オーナー）')).toBeVisible();
+    await roster
+      .getByRole('button', { name: guestName + ' にオーナーを引き継ぐ' })
+      .click();
+    const transfer = page.getByRole('dialog', {
+      name: 'オーナーを引き継ぎますか？',
+    });
+    await expect(transfer).toContainText('再ログイン');
+    await expect(
+      transfer.getByRole('button', { name: '引き継ぎを確定' }),
+    ).toBeDisabled();
+    await transfer
+      .getByLabel('現在のパスワード')
+      .fill('synthetic personal password');
+    await transfer.getByRole('button', { name: '引き継ぎを確定' }).click();
+    await expect(
+      page.getByRole('heading', { name: 'ログイン', exact: true }),
+    ).toBeVisible();
+    await page.getByLabel('ログイン名').fill(name);
+    await page.getByLabel(/^パスワード/).fill('synthetic personal password');
+    await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+    const backToBlue = page.getByRole('button', {
+      name: '架空チーム青 に切り替え',
+    });
+    await expect(
+      page
+        .getByRole('region', { name: '所属チーム' })
+        .getByText('架空チーム青（管理）'),
+    ).toBeVisible();
+    if (await backToBlue.isVisible()) {
+      await backToBlue.click();
+      await expect(page).toHaveURL(/\/$/);
+      await chooseMenu(page, '設定');
+    }
+    await expect(roster.getByText(guestName + '（オーナー）')).toBeVisible();
+    await expect(roster.getByText(name + '（管理者）')).toBeVisible();
+    await expect(
+      roster.getByText(guestName + ' が現在のオーナーです'),
+    ).toBeVisible();
+    await page.getByRole('link', { name: '変更履歴' }).click();
+    await expect(
+      audit.getByText('オーナーの引き継ぎ', { exact: true }),
     ).toBeVisible();
   } finally {
     await guest.close();

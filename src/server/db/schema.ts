@@ -404,6 +404,7 @@ export const accountTeamMemberships = sqliteTable(
       .references(() => personalAccounts.id),
     teamId: teamId(),
     loginId: text('login_id').notNull(),
+    revision: text().notNull().default(''),
   },
   (t) => [
     primaryKey({ columns: [t.accountId, t.teamId] }),
@@ -412,6 +413,23 @@ export const accountTeamMemberships = sqliteTable(
       foreignColumns: [teamLogins.teamId, teamLogins.id],
     }),
     index('account_team_memberships_team').on(t.teamId, t.accountId),
+  ],
+);
+
+export const teamOwners = sqliteTable(
+  'team_owners',
+  {
+    teamId: text('team_id').primaryKey().notNull(),
+    accountId: text('account_id').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.accountId, t.teamId],
+      foreignColumns: [
+        accountTeamMemberships.accountId,
+        accountTeamMemberships.teamId,
+      ],
+    }),
   ],
 );
 

@@ -56,7 +56,16 @@ const columns = [
     key: 'action',
     header: '操作',
     renderCell: (row: AuditEntry) => {
+      if (row.action === 'team_membership.bootstrap_admin')
+        return '最初の個人管理者の設定';
+      if (row.action === 'team_membership.owner_setup')
+        return 'オーナーの初期設定';
+      if (row.action === 'team_membership.owner_recover')
+        return 'オーナーの復旧';
       if (row.action === 'team_membership.promote') return '管理権限の付与';
+      if (row.action === 'team_membership.demote') return '管理権限の解除';
+      if (row.action === 'team_membership.transfer')
+        return 'オーナーの引き継ぎ';
       if (row.action === 'team_membership.remove') return 'チーム所属の解除';
       return row.action;
     },

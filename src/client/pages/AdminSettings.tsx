@@ -26,10 +26,13 @@ export function AdminSettings({
           <Button label="選手管理" href="/admin/members" />
           {teams}
           <TeamSettings />
-          <TeamMemberships
-            teamId={teamId}
-            promotionTeamName={personal ? teamName : undefined}
-          />
+          {teamId && (
+            <TeamMemberships
+              key={teamId}
+              teamId={teamId}
+              promotionTeamName={personal ? teamName : undefined}
+            />
+          )}
           {!personal && <SharedPasswordSettings />}
         </VStack>
       </LayoutContent>
