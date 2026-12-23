@@ -160,28 +160,20 @@ function CalendarGrid({
   return (
     <ol
       aria-label="月間カレンダー"
-      className="grid grid-cols-4 gap-1 min-[26rem]:grid-cols-7"
+      className="-mx-1 grid grid-cols-7 gap-y-1 min-[22rem]:mx-0 min-[22rem]:gap-x-1"
     >
       {weekdays.map((d) => (
-        <li
-          key={d}
-          className="hidden text-center text-secondary min-[26rem]:block"
-        >
+        <li key={d} className="text-center text-secondary">
           {d}
         </li>
       ))}
       {Array.from({ length: first.getUTCDay() }, (_, i) => (
-        <li
-          aria-hidden="true"
-          key={`blank-${i}`}
-          className="hidden min-[26rem]:block"
-        />
+        <li aria-hidden="true" key={`blank-${i}`} />
       ))}
       {Array.from({ length: days / 86400000 }, (_, i) => {
         const day = i + 1,
           date = `${month}-${String(day).padStart(2, '0')}`,
           entries = events.filter((e) => e.eventDate === date);
-        const weekday = weekdays[(first.getUTCDay() + i) % 7];
         const path =
           entries.length === 1
             ? eventPath(entries[0].id, date, kind)
@@ -192,17 +184,13 @@ function CalendarGrid({
               <a
                 aria-label={`${day}日 ${entries.length}件`}
                 href={path}
-                className={`grid min-w-tap content-center border border-border bg-surface ${links}`}
+                className={`grid content-center border border-border bg-surface ${links}`}
               >
                 {day}
-                <small className="min-[26rem]:hidden">{weekday}</small>
                 <small>{entries.length}件</small>
               </a>
             ) : (
-              <p className="grid min-h-tap content-center">
-                {day}
-                <small className="min-[26rem]:hidden">{weekday}</small>
-              </p>
+              <p className="grid min-h-tap content-center">{day}</p>
             )}
           </li>
         );
