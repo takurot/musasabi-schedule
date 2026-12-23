@@ -158,7 +158,10 @@ function CalendarGrid({
   const days =
     new Date(`${moveMonth(month, 1)}-01T00:00:00Z`).getTime() - first.getTime();
   return (
-    <ol aria-label="月間カレンダー" className="grid grid-cols-7 gap-1">
+    <ol
+      aria-label="月間カレンダー"
+      className="-mx-1 grid grid-cols-7 gap-y-1 min-[22rem]:mx-0 min-[22rem]:gap-x-1"
+    >
       {weekdays.map((d) => (
         <li key={d} className="text-center text-secondary">
           {d}
@@ -181,7 +184,7 @@ function CalendarGrid({
               <a
                 aria-label={`${day}日 ${entries.length}件`}
                 href={path}
-                className={`grid min-h-tap content-center border border-border bg-surface ${links}`}
+                className={`grid content-center border border-border bg-surface ${links}`}
               >
                 {day}
                 <small>{entries.length}件</small>

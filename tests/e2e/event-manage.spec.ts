@@ -55,63 +55,81 @@ test('#214 keeps weekday columns and event links on narrow screens', async ({
 }, info) => {
   await login(page);
   const month = info.project.name === 'desktop' ? '2027-05' : '2026-08';
-  const create = (day: string, suffix: string) =>
-    createEvent(page, {
+  const ids: string[] = [];
+  const origin = new URL(page.url()).origin;
+  const create = async (day: string, suffix: string) => {
+    const id = await createEvent(page, {
       title: `架空カレンダー ${fixtureSuffix(info)} ${suffix}`,
       eventType: 'practice',
       eventDate: `${month}-${day}`,
       targetType: 'all',
     });
-  const first = await create('01', 'first');
-  await create('02', 'second');
-  await create('02', 'third');
-
-  const openCalendar = async () => {
-    await page.goto(`/?month=${month}`);
-    await page.getByRole('button', { name: 'カレンダー', exact: true }).click();
+    ids.push(id);
+    return id;
   };
-  await openCalendar();
-  const calendar = page.getByRole('list', { name: '月間カレンダー' });
-  const weekdays = ['日', '月', '火', '水', '木', '金', '土'].map((day) =>
-    calendar
-      .getByRole('listitem', { includeHidden: true })
-      .filter({ hasText: new RegExp(`^${day}$`) }),
-  );
-  const one = calendar.getByRole('link', { name: '1日 1件', exact: true });
-  const two = calendar.getByRole('link', { name: '2日 2件', exact: true });
-  const bounds = async (element: typeof one) => {
-    await expect(element).toBeVisible();
-    const box = await element.boundingBox();
-    if (!box) throw new Error('Expected a visible calendar cell');
-    return box;
-  };
+  try {
+    const first = await create('01', 'first');
+    await create('02', 'second');
+    await create('02', 'third');
 
-  for (const width of [320, 360, 390, 416, 1280]) {
-    await page.setViewportSize({ width, height: 900 });
-    const headers = await Promise.all(weekdays.map(bounds));
-    const firstDay = await bounds(one);
-    const secondDay = await bounds(two);
-    expect(new Set(headers.map(({ y }) => y)).size).toBe(1);
-    expect(headers.map(({ x }) => x)).toEqual(
-      headers.map(({ x }) => x).sort((a, b) => a - b),
+    const openCalendar = async () => {
+      await page.goto(`/?month=${month}`);
+      await page
+        .getByRole('button', { name: 'カレンダー', exact: true })
+        .click();
+    };
+    await openCalendar();
+    const calendar = page.getByRole('list', { name: '月間カレンダー' });
+    const weekdays = ['日', '月', '火', '水', '木', '金', '土'].map((day) =>
+      calendar
+        .getByRole('listitem', { includeHidden: true })
+        .filter({ hasText: new RegExp(`^${day}$`) }),
     );
-    expect(firstDay.x).toBeCloseTo(headers[6].x);
-    expect(secondDay.x).toBeCloseTo(headers[0].x);
-    expect(secondDay.y).toBeGreaterThan(firstDay.y);
-    expect(firstDay.width).toBeLessThanOrEqual(headers[6].width);
-    expect(secondDay.width).toBeLessThanOrEqual(headers[0].width);
-    expect(firstDay.height).toBeGreaterThanOrEqual(44);
-    expect(secondDay.height).toBeGreaterThanOrEqual(44);
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBe(width);
+    const one = calendar.getByRole('link', { name: '1日 1件', exact: true });
+    const two = calendar.getByRole('link', { name: '2日 2件', exact: true });
+    const bounds = async (element: typeof one) => {
+      await expect(element).toBeVisible();
+      const box = await element.boundingBox();
+      if (!box) throw new Error('Expected a visible calendar cell');
+      return box;
+    };
+
+    for (const width of [320, 360, 390, 416, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const headers = await Promise.all(weekdays.map(bounds));
+      const firstDay = await bounds(one);
+      const secondDay = await bounds(two);
+      expect(new Set(headers.map(({ y }) => y)).size).toBe(1);
+      expect(headers.map(({ x }) => x)).toEqual(
+        headers.map(({ x }) => x).sort((a, b) => a - b),
+      );
+      expect(firstDay.x).toBeCloseTo(headers[6].x);
+      expect(secondDay.x).toBeCloseTo(headers[0].x);
+      expect(secondDay.y).toBeGreaterThan(firstDay.y);
+      expect(firstDay.width).toBeLessThanOrEqual(headers[6].width);
+      expect(secondDay.width).toBeLessThanOrEqual(headers[0].width);
+      expect(firstDay.width).toBeGreaterThanOrEqual(44);
+      expect(secondDay.width).toBeGreaterThanOrEqual(44);
+      expect(firstDay.height).toBeGreaterThanOrEqual(44);
+      expect(secondDay.height).toBeGreaterThanOrEqual(44);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+    }
+    await page.setViewportSize({ width: 320, height: 900 });
+    await one.click();
+    await expect(page).toHaveURL(new RegExp(`/events/${first}(?:\\?|$)`));
+    await openCalendar();
+    await two.click();
+    await expect(page).toHaveURL(new RegExp(`/schedule/${month}-02(?:\\?|$)`));
+  } finally {
+    for (const id of ids) {
+      const removed = await page.request.delete(`/api/events/${id}`, {
+        headers: { Origin: origin },
+      });
+      expect(removed.ok()).toBe(true);
+    }
   }
-  await page.setViewportSize({ width: 320, height: 900 });
-  await one.click();
-  await expect(page).toHaveURL(new RegExp(`/events/${first}(?:\\?|$)`));
-  await openCalendar();
-  await two.click();
-  await expect(page).toHaveURL(new RegExp(`/schedule/${month}-02(?:\\?|$)`));
 });
 
 test('#214 validates the recurrence end date before saving', async ({
@@ -122,7 +140,7 @@ test('#214 validates the recurrence end date before saving', async ({
   const title = `架空の終了日検証 ${fixtureSuffix(info)}`;
   await page.getByLabel('予定名').fill(title);
   const start = page.getByLabel('開催日');
-  await start.fill('2026-12-05');
+  await start.fill('2027-07-03');
   await page.getByRole('radio', { name: '毎週', exact: true }).click();
   await page.getByRole('checkbox', { name: '土曜日' }).check();
   const end = page.getByLabel('繰り返し終了日');
@@ -134,9 +152,9 @@ test('#214 validates the recurrence end date before saving', async ({
       hasText: '繰り返しの曜日と終了日を確認してください。',
     }),
   ).toBeVisible();
-  await end.fill('2026-12-19');
-  await start.fill('2026-12-26');
-  for (const invalidEnd of ['2026-12-19', '2028-01-01']) {
+  await end.fill('2027-07-17');
+  await start.fill('2027-07-24');
+  for (const invalidEnd of ['2027-07-17', '2028-07-25']) {
     await end.fill(invalidEnd);
     const rejected = page.waitForResponse(
       (response) =>
@@ -149,23 +167,23 @@ test('#214 validates the recurrence end date before saving', async ({
       page.getByRole('alert').filter({ hasText: '確認' }),
     ).toBeVisible();
   }
-  await end.fill('2026-12-26');
+  await end.fill('2027-07-24');
   const created = page.waitForRequest(
     (request) =>
       request.method() === 'POST' &&
       new URL(request.url()).pathname === '/api/events',
   );
   await save.click();
-  expect((await created).postDataJSON().recurrence.endDate).toBe('2026-12-26');
+  expect((await created).postDataJSON().recurrence.endDate).toBe('2027-07-24');
   await expect(
     page.getByRole('heading', { name: title, exact: true }),
   ).toBeVisible();
 
   await page.goto('/admin/events/new');
   await page.getByLabel('予定名').fill(`${title} 単発`);
-  await start.fill('2026-12-26');
+  await start.fill('2027-07-24');
   await page.getByRole('radio', { name: '毎週', exact: true }).click();
-  await end.fill('2027-01-02');
+  await end.fill('2027-07-31');
   await page.getByRole('radio', { name: '繰り返さない', exact: true }).click();
   await expect(end).toHaveCount(0);
   const single = page.waitForRequest(
@@ -180,38 +198,56 @@ test('#214 validates the recurrence end date before saving', async ({
   ).toBeVisible();
 });
 
-for (const [frequency, weekday, expected] of [
-  ['隔週', '日曜日', ['2026-12-06', '2026-12-20']],
-  ['毎月（同じ順番の曜日）', '木曜日', ['2026-12-31']],
-] as const) {
-  test(`#214 registers ${frequency} events through the date field`, async ({
+for (const scenario of [
+  {
+    frequency: '隔週',
+    weekday: '日曜日',
+    start: '2027-06-06',
+    end: '2027-06-30',
+    months: ['2027-06'],
+    dates: ['2027-06-06', '2027-06-20'],
+  },
+  {
+    frequency: '毎月（同じ順番の曜日）',
+    weekday: '木曜日',
+    start: '2027-04-29',
+    end: '2027-07-29',
+    months: ['2027-04', '2027-05', '2027-06', '2027-07'],
+    dates: ['2027-04-29', '2027-07-29'],
+  },
+]) {
+  test(`#214 registers ${scenario.frequency} events through the date field`, async ({
     page,
   }, info) => {
     await login(page);
     await page.goto('/admin/events/new');
-    const title = `架空の${frequency} ${fixtureSuffix(info)}`;
+    const title = `架空の${scenario.frequency} ${fixtureSuffix(info)}`;
     await page.getByLabel('予定名').fill(title);
+    await page.getByLabel('開催日').fill(scenario.start);
     await page
-      .getByLabel('開催日')
-      .fill(frequency === '隔週' ? '2026-12-06' : '2026-10-29');
-    await page.getByRole('radio', { name: frequency, exact: true }).click();
-    await page.getByRole('checkbox', { name: weekday }).check();
-    await page.getByLabel('繰り返し終了日').fill('2026-12-31');
+      .getByRole('radio', { name: scenario.frequency, exact: true })
+      .click();
+    await page.getByRole('checkbox', { name: scenario.weekday }).check();
+    await page.getByLabel('繰り返し終了日').fill(scenario.end);
     await page.getByRole('button', { name: '予定を保存' }).click();
     await expect(
       page.getByRole('heading', { name: title, exact: true }),
     ).toBeVisible();
-    const month = await page.request.get('/api/events?month=2026-12');
-    expect(month.ok()).toBe(true);
-    const { data } = (await month.json()) as {
-      data: { events: { eventDate: string; title: string }[] };
-    };
-    expect(
-      data.events
-        .filter((event) => event.title === title)
-        .map((event) => event.eventDate)
-        .sort(),
-    ).toEqual(expected);
+
+    const dates: string[] = [];
+    for (const month of scenario.months) {
+      const response = await page.request.get(`/api/events?month=${month}`);
+      expect(response.ok()).toBe(true);
+      const { data } = (await response.json()) as {
+        data: { events: { eventDate: string; title: string }[] };
+      };
+      dates.push(
+        ...data.events
+          .filter((event) => event.title === title)
+          .map((event) => event.eventDate),
+      );
+    }
+    expect(dates.sort()).toEqual(scenario.dates);
   });
 }
 
