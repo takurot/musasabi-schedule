@@ -72,8 +72,10 @@ export function useSession() {
             previous.role !== value.role ||
             previous.personal !== value.personal ||
             previous.accountId !== value.accountId)
-        )
+        ) {
+          ++sessionAction.current;
           advanceSessionGeneration();
+        }
         update(value);
         setChecking(false);
         return 'active';

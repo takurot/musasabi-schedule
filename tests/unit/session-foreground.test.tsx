@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { App } from '../../src/client/App';
+import { useSession } from '../../src/client/hooks/use-session';
 
 const team = { teamId: 'fixture-team', role: 'admin' };
 const ok = (data: unknown) =>
@@ -148,4 +149,77 @@ it('discards a revoked account on a failed peer check and ignores notices for an
       'ログイン状態を確認できません',
     );
   });
+});
+
+it('keeps a replacement account visible when an earlier password change reaches the browser', async () => {
+  const first = { ...team, personal: true, accountId: 'fixture-account-a' };
+  const replacement = {
+    ...team,
+    personal: true,
+    accountId: 'fixture-account-b',
+  };
+  let finishChange!: (response: Response) => void;
+  const change = new Promise<Response>((resolve) => {
+    finishChange = resolve;
+  });
+  let finishRecheck!: (response: Response) => void;
+  const recheck = new Promise<Response>((resolve) => {
+    finishRecheck = resolve;
+  });
+  const me = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(ok(first))
+    .mockResolvedValueOnce(ok(replacement))
+    .mockReturnValueOnce(recheck);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('BroadcastChannel', undefined);
+  vi.stubGlobal('fetch', (path: string) =>
+    path === '/api/me' ? me() : change,
+  );
+  const visibility = vi
+    .spyOn(document, 'visibilityState', 'get')
+    .mockReturnValue('visible');
+  const host = document.body.appendChild(document.createElement('section'));
+  const root = createRoot(host);
+  let result: Promise<boolean> | undefined;
+  function Probe() {
+    const session = useSession();
+    return (
+      <>
+        <output>{session.session?.accountId}</output>
+        <button
+          onClick={() => {
+            result = session.changePassword(
+              first.accountId,
+              'fixture current password',
+              'fixture replacement password',
+            );
+          }}
+        >
+          変更
+        </button>
+      </>
+    );
+  }
+  try {
+    await act(async () => root.render(<Probe />));
+    await act(async () => host.querySelector('button')?.click());
+    await act(async () =>
+      document.dispatchEvent(new Event('visibilitychange')),
+    );
+    expect(host.querySelector('output')?.textContent).toBe(
+      replacement.accountId,
+    );
+    await act(async () => finishChange(ok({ changed: true })));
+    expect(host.querySelector('output')?.textContent).toBe(
+      replacement.accountId,
+    );
+    await act(async () => finishRecheck(ok(replacement)));
+    expect(await result).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    visibility.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
