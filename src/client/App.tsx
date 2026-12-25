@@ -140,7 +140,7 @@ function AppContent({
       {checking && verifying}
       <HomeNavigationContext value={homeGuard}>
         <AuthenticatedContent
-          key={`${session.teamId}:${session.role}:${!!session.personal}`}
+          key={`${session.teamId}:${session.role}:${session.accountId ?? ''}`}
           session={session}
           checking={checking}
           signedIn={signedIn}
@@ -230,7 +230,7 @@ function AuthenticatedContent({
       }}
     />
   );
-  const accountId = teams.data?.accountId;
+  const accountId = session.accountId;
   const passwordSettings = session.personal && accountId && (
     <PersonalPasswordSettings
       key={accountId}

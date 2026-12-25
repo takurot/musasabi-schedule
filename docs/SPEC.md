@@ -724,7 +724,7 @@ WHERE event_id = ? AND member_id = ? AND version = ?;
 | POST | `/api/auth/login` | ログイン（ログイン名・パスワード） |
 | POST | `/api/auth/logout` | ログアウト |
 | POST | `/api/auth/personal/signup` | 個人アカウント作成。公開の新規チーム登録には3.2の上限を適用 |
-| GET | `/api/me` | ログインユーザー取得 |
+| GET | `/api/me` | ログインユーザー取得。個人ログインの場合は本人の `accountId` を含む |
 | POST | `/api/account/teams` | チーム作成。3.2の作成試行数と所属数の上限を適用 |
 | GET | `/api/notifications` | チーム通知一覧 |
 | GET | `/api/events?month=2026-12` | 月間予定取得 |

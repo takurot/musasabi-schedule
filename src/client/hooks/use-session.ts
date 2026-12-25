@@ -39,19 +39,21 @@ export function useSession() {
 
   const check = useCallback(
     async (
-      kind: 'initial' | 'discard' | 'foreground' | 'refresh' = 'initial',
+      kind:
+        | 'initial'
+        | 'discard'
+        | 'foreground'
+        | 'refresh'
+        | 'revoked' = 'initial',
     ) => {
       if (signingOut.current) return;
       const background =
         (kind === 'foreground' || kind === 'refresh') && !!identity.current;
-      if (
-        kind === 'foreground' &&
-        background &&
-        foregroundEpoch.current === epoch.current
-      )
+      if (kind === 'foreground' && foregroundEpoch.current === epoch.current)
         return;
       const requestEpoch = ++epoch.current;
-      if (background) foregroundEpoch.current = requestEpoch;
+      if (background || kind === 'discard' || kind === 'revoked')
+        foregroundEpoch.current = requestEpoch;
       if (kind === 'discard') {
         advanceSessionGeneration();
         update(undefined);
@@ -68,7 +70,8 @@ export function useSession() {
           previous &&
           (previous.teamId !== value.teamId ||
             previous.role !== value.role ||
-            previous.personal !== value.personal)
+            previous.personal !== value.personal ||
+            previous.accountId !== value.accountId)
         )
           advanceSessionGeneration();
         update(value);
@@ -98,8 +101,9 @@ export function useSession() {
 
     if (channel)
       channel.onmessage = (event) => {
-        if (event.data === 'password-changed') {
-          void check('refresh');
+        if (typeof event.data?.passwordAccountId === 'string') {
+          if (event.data.passwordAccountId === identity.current?.accountId)
+            void check('revoked');
           return;
         }
         ++sessionAction.current;
@@ -163,12 +167,26 @@ export function useSession() {
     try {
       await api.changePersonalPassword(accountId, current, next);
     } catch (error) {
-      if (!isUnavailable(error)) await check('refresh');
+      if (!isUnavailable(error)) {
+        const result = await check(
+          action === sessionAction.current ? 'discard' : 'refresh',
+        );
+        if (result === 'active')
+          throw new Rejected(
+            'VERSION_CONFLICT',
+            null,
+            'ログイン状態が変わりました',
+          );
+      }
       throw error;
     }
-    channelRef.current?.postMessage('password-changed');
+    channelRef.current?.postMessage({ passwordAccountId: accountId });
     const result = await check(
-      action === sessionAction.current ? 'discard' : 'refresh',
+      action === sessionAction.current
+        ? 'discard'
+        : identity.current?.accountId === accountId
+          ? 'revoked'
+          : 'refresh',
     );
     if (
       action !== sessionAction.current ||

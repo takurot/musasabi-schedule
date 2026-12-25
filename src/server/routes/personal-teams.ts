@@ -58,7 +58,7 @@ const emptyInput = z.strictObject({});
 const accountBelowTeamLimit = `NOT EXISTS (
   SELECT 1 FROM account_team_memberships WHERE account_id=? LIMIT 1 OFFSET 9
 )`;
-export type TeamSession = { teamId: string; role: Role; personal?: true };
+type TeamSession = { teamId: string; role: Role; accountId: string };
 const json = (c: Ctx) => c.req.json().catch(() => null);
 
 const validInvitation =
@@ -361,6 +361,7 @@ export const signupPersonal =
     return finishActivation(c, session.token, {
       teamId: target.team,
       role: target.role,
+      accountId: account,
     });
   };
 
@@ -386,10 +387,7 @@ export async function readAccountTeams(c: Ctx) {
         FROM team_logins l JOIN teams t ON t.id=l.team_id WHERE l.id=?`,
         )
         .bind(actor.loginId);
-  return success(c, {
-    teams: (await query.all()).results,
-    ...(actor.accountId && { accountId: actor.accountId }),
-  });
+  return success(c, { teams: (await query.all()).results });
 }
 
 export const createAccountTeam =
@@ -437,7 +435,11 @@ export const createAccountTeam =
     if (!decision.results[0].underLimit) return failure(c, 'FORBIDDEN');
     if (created.meta.changes !== 1)
       throw new Error('Team creation did not commit');
-    return finishActivation(c, session.token, { teamId: team, role: 'admin' });
+    return finishActivation(c, session.token, {
+      teamId: team,
+      role: 'admin',
+      accountId: actor.accountId,
+    });
   };
 
 export const joinAccountTeam = (clock: () => number) => async (c: Ctx) => {
@@ -479,6 +481,7 @@ export const joinAccountTeam = (clock: () => number) => async (c: Ctx) => {
   return finishActivation(c, session.token, {
     teamId: target.team,
     role: 'general',
+    accountId: actor.accountId,
   });
 };
 
@@ -515,7 +518,11 @@ export const switchAccountTeam = (clock: () => number) => async (c: Ctx) => {
   if (!verified.results[0]?.active) return failure(c, 'UNAUTHORIZED');
   const role = target.results[0]?.role;
   if (!role) return failure(c, 'NOT_FOUND');
-  return finishActivation(c, session.token, { teamId, role });
+  return finishActivation(c, session.token, {
+    teamId,
+    role,
+    accountId: actor.accountId,
+  });
 };
 
 export const createTeamInvite = (clock: () => number) => async (c: Ctx) => {

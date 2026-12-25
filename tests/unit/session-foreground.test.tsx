@@ -15,6 +15,7 @@ async function withEditor(
     draft: HTMLInputElement;
     host: HTMLElement;
     foreground: () => Promise<void>;
+    announcePasswordChange: (accountId: string) => Promise<void>;
   }) => Promise<void>,
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -24,6 +25,15 @@ async function withEditor(
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
+  let channel: FixtureChannel | undefined;
+  class FixtureChannel {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    constructor() {
+      channel = this;
+    }
+    close() {}
+  }
+  vi.stubGlobal('BroadcastChannel', FixtureChannel);
   vi.stubGlobal('fetch', async (path: string) => {
     if (path === '/api/me') return me();
     if (path === '/api/account/teams')
@@ -55,7 +65,15 @@ async function withEditor(
       draft.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    await verify({ draft, host, foreground });
+    const announcePasswordChange = (accountId: string) =>
+      act(async () => {
+        channel?.onmessage?.(
+          new MessageEvent('message', {
+            data: { passwordAccountId: accountId },
+          }),
+        );
+      });
+    await verify({ draft, host, foreground, announcePasswordChange });
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -109,5 +127,26 @@ it('deduplicates foreground checks so a later transient response cannot mask a 4
     expect(draft.isConnected).toBe(false);
     expect(host.querySelector('h1')?.textContent).toBe('ログイン');
     expect(me).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('discards a revoked account on a failed peer check and ignores notices for another account', async () => {
+  const me = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(
+      ok({ ...team, personal: true, accountId: 'fixture-account' }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await withEditor(me, async ({ draft, host, announcePasswordChange }) => {
+    await announcePasswordChange('other-account');
+    expect(me).toHaveBeenCalledTimes(1);
+    expect(draft.isConnected).toBe(true);
+
+    await announcePasswordChange('fixture-account');
+    expect(me).toHaveBeenCalledTimes(2);
+    expect(draft.isConnected).toBe(false);
+    expect(host.querySelector('h1')?.textContent).toBe(
+      'ログイン状態を確認できません',
+    );
   });
 });

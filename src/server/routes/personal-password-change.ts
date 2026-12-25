@@ -6,7 +6,6 @@ import {
 import {
   failureCapacityAvailable,
   FailureCounterUnavailable,
-  lockedUntil,
   recordFailure,
 } from '../security/failure-limit';
 import { type Ctx, failure, success } from '../security/http';
@@ -22,6 +21,8 @@ const input = z.strictObject({
   currentPassword: currentPasswordInput,
   newPassword: personalPassword.refine((value) => !/[\r\n]/u.test(value)),
 });
+
+type WriteState = { active: number; lock: number | null; available: number };
 
 export const personalPasswordChange =
   (clock: () => number) => async (c: Ctx) => {
@@ -39,25 +40,27 @@ export const personalPasswordChange =
     const key = await digest(
       JSON.stringify(['personal-password-change', accountId]),
     );
-    const rateLimit = async (now: number) => {
-      const lock = await lockedUntil(db, key, now);
-      if (lock !== null) return rateLimited(c, (lock - now) / 1000);
-      const available = await db
-        .prepare(`SELECT ${failureCapacityAvailable} AS available`)
-        .bind(key, now)
-        .first('available');
-      return available ? null : rateLimited(c, 60);
+    const activeLock =
+      'SELECT expires_at FROM auth_failures WHERE key=? AND failures=5 AND expires_at>?';
+    const readState = (now: number) =>
+      db
+        .prepare(
+          `SELECT ${currentSession} AS active, (${activeLock}) AS lock,
+       ${failureCapacityAvailable} AS available`,
+        )
+        .bind(...sessionBindings(actor, now), key, now, key, now);
+    const rejected = (state: WriteState | null | undefined, now: number) => {
+      if (!state?.active) return failure(c, 'UNAUTHORIZED');
+      if (state.lock !== null) return rateLimited(c, (state.lock - now) / 1000);
+      return state.available ? null : rateLimited(c, 60);
     };
-    const blocked = await rateLimit(clock());
+    const checkedAt = clock();
+    const blocked = rejected(
+      await readState(checkedAt).first<WriteState>(),
+      checkedAt,
+    );
     if (blocked) return blocked;
 
-    const stale = async (now: number) => {
-      const active = await db
-        .prepare(`SELECT ${currentSession} AS active`)
-        .bind(...sessionBindings(actor, now))
-        .first('active');
-      return active ? rateLimit(now) : failure(c, 'UNAUTHORIZED');
-    };
     const credential = await db
       .prepare(
         `SELECT password_hash,salt,iterations FROM personal_accounts WHERE id=? AND ${currentSession}`,
@@ -84,19 +87,25 @@ export const personalPasswordChange =
         : rateLimited(c, (lock - now) / 1000);
     }
 
-    if (await matchesPassword(newPassword, credential))
-      return (await stale(clock())) ?? failure(c, 'INVALID_REQUEST');
+    if (await matchesPassword(newPassword, credential)) {
+      const now = clock();
+      return (
+        rejected(await readState(now).first<WriteState>(), now) ??
+        failure(c, 'INVALID_REQUEST')
+      );
+    }
     const proposed = await createCredential(newPassword);
     const now = clock();
     const identity = sessionBindings(actor, now);
     const receipt = crypto.randomUUID();
     const audited = 'EXISTS (SELECT 1 FROM audit_logs WHERE id=?)';
-    const [write] = await db.batch([
+    const [state, write] = await db.batch<WriteState>([
+      readState(now),
       db
         .prepare(
           `UPDATE personal_accounts SET password_hash=?,salt=?,iterations=?
        WHERE id=? AND password_hash=? AND salt=? AND iterations=? AND ${currentSession}
-       AND NOT EXISTS (SELECT 1 FROM auth_failures WHERE key=? AND failures=5 AND expires_at>?)
+       AND NOT EXISTS (${activeLock})
        AND ${failureCapacityAvailable}`,
         )
         .bind(
@@ -141,6 +150,6 @@ export const personalPasswordChange =
         .bind(accountId, proposed.salt, receipt, accountId),
     ]);
     if (write.meta.changes !== 1)
-      return (await stale(clock())) ?? failure(c, 'VERSION_CONFLICT');
+      return rejected(state.results[0], now) ?? failure(c, 'VERSION_CONFLICT');
     return success(c, { changed: true });
   };

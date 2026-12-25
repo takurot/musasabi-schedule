@@ -237,7 +237,9 @@ function createApp({
     const { teamId, role, accountId } = c.get('principal');
     return success(
       c,
-      accountId ? { teamId, role, personal: true } : { teamId, role },
+      accountId
+        ? { teamId, role, personal: true, accountId }
+        : { teamId, role },
     );
   });
   app.post('/api/auth/logout', protect, async (c) => {

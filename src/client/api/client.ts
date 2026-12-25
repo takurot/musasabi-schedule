@@ -196,6 +196,7 @@ const session = z.object({
   teamId: z.string(),
   role: z.enum(['admin', 'general']),
   personal: z.literal(true).optional(),
+  accountId: z.string().optional(),
 });
 const accountTeam = z.object({
   teamId: z.string(),
@@ -229,13 +230,7 @@ export const api = {
       body: { loginName, password, ...onboarding },
     }),
   accountTeams: () =>
-    request(
-      '/account/teams',
-      z.object({
-        teams: z.array(accountTeam),
-        accountId: z.string().optional(),
-      }),
-    ),
+    request('/account/teams', z.object({ teams: z.array(accountTeam) })),
   createTeam: (teamName: string) =>
     request('/account/teams', session, { method: 'POST', body: { teamName } }),
   joinTeam: (inviteCode: string) =>

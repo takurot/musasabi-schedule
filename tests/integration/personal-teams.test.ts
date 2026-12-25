@@ -674,13 +674,15 @@ it('does not leave an audit, promoted membership or revoked session if the promo
   ).toBeNull();
 });
 
-function beforeBatch(effect: () => Promise<void>) {
+function beforeBatch(effect: () => Promise<void>, after?: () => Promise<void>) {
   return new Proxy(env.DB, {
     get(database, property) {
       if (property === 'batch') {
         return async (statements: D1PreparedStatement[]) => {
           await effect();
-          return database.batch(statements);
+          const result = await database.batch(statements);
+          await after?.();
+          return result;
         };
       }
       const value: unknown = Reflect.get(database, property);
@@ -1293,15 +1295,9 @@ it('rolls back team creation when its owner insert fails on either entry point',
 const changedPassword = 'fixture changed personal password';
 async function rotationSession(response: Response) {
   const session = await loginResult(response);
-  const teams = await request(
-    '/account/teams',
-    'GET',
-    undefined,
-    session.cookie,
-    session.teamId,
-  );
-  expect(teams.status).toBe(200);
-  const { data } = await teams.json<{ data: { accountId?: string } }>();
+  const me = await request('/me', 'GET', undefined, session.cookie);
+  expect(me.status).toBe(200);
+  const { data } = await me.json<{ data: { accountId?: string } }>();
   return { ...session, accountId: data.accountId };
 }
 
@@ -1411,7 +1407,7 @@ it('changes a general member password across teams while preserving other accoun
   ).toBe(200);
   const beforeRotation = await rotationSession(await loginForRotation(name));
 
-  const replacement = '😀'.repeat(10);
+  const replacement = '😀'.repeat(1024);
   const response = await changePersonalPassword(general, password, replacement);
   expect(response.status).toBe(200);
   expect(response.headers.has('Set-Cookie')).toBe(false);
@@ -1696,5 +1692,20 @@ it('rejects reauthentication while the failure table has no room to track this a
   } finally {
     await clear();
   }
+  const refusedAtWrite = await changePersonalPassword(
+    actor,
+    password,
+    changedPassword,
+    beforeBatch(
+      async () => {
+        await fill();
+      },
+      async () => {
+        await clear();
+      },
+    ),
+  );
+  expect(refusedAtWrite.status).toBe(429);
+  expect(refusedAtWrite.headers.get('Retry-After')).toBe('60');
   expect((await changePersonalPassword(actor)).status).toBe(200);
 });
