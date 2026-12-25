@@ -118,6 +118,7 @@ function AppContent({
         {unavailable ? (
           <section role="alert">
             <Heading level={1}>ログイン状態を確認できません</Heading>
+            {passwordChanged && <Text>パスワードを変更しました。</Text>}
             <Button label="再読み込み" onClick={() => location.reload()} />
           </section>
         ) : session === undefined ? (

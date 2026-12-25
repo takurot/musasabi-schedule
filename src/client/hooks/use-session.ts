@@ -19,6 +19,7 @@ export function useSession() {
   const channelRef = useRef<BroadcastChannel | null>(null);
   const epoch = useRef(0);
   const sessionAction = useRef(0);
+  const foregroundEpoch = useRef<number | undefined>(undefined);
   const signingOut = useRef(false);
 
   const update = useCallback((value: Session | null | undefined) => {
@@ -36,22 +37,21 @@ export function useSession() {
     setUnavailable(false);
   }, [update]);
 
-  useEffect(() => {
-    const channel =
-      typeof window.BroadcastChannel === 'function'
-        ? new window.BroadcastChannel('musasabi:session-changed')
-        : null;
-    channelRef.current = channel;
-
-    let foregroundEpoch: number | undefined;
-    const check = async (
-      kind: 'initial' | 'discard' | 'foreground' = 'initial',
+  const check = useCallback(
+    async (
+      kind: 'initial' | 'discard' | 'foreground' | 'refresh' = 'initial',
     ) => {
       if (signingOut.current) return;
-      const background = kind === 'foreground' && !!identity.current;
-      if (background && foregroundEpoch === epoch.current) return;
+      const background =
+        (kind === 'foreground' || kind === 'refresh') && !!identity.current;
+      if (
+        kind === 'foreground' &&
+        background &&
+        foregroundEpoch.current === epoch.current
+      )
+        return;
       const requestEpoch = ++epoch.current;
-      if (background) foregroundEpoch = requestEpoch;
+      if (background) foregroundEpoch.current = requestEpoch;
       if (kind === 'discard') {
         advanceSessionGeneration();
         update(undefined);
@@ -73,18 +73,35 @@ export function useSession() {
           advanceSessionGeneration();
         update(value);
         setChecking(false);
+        return 'active';
       } catch (error) {
         if (requestEpoch !== epoch.current) return;
         const failed = isUnavailable(error);
         if (background && failed) return;
         invalidate();
         setUnavailable(failed);
+        return failed ? 'unavailable' : 'signed-out';
       } finally {
-        if (foregroundEpoch === requestEpoch) foregroundEpoch = undefined;
+        if (foregroundEpoch.current === requestEpoch)
+          foregroundEpoch.current = undefined;
       }
-    };
+    },
+    [invalidate, update],
+  );
+
+  useEffect(() => {
+    const channel =
+      typeof window.BroadcastChannel === 'function'
+        ? new window.BroadcastChannel('musasabi:session-changed')
+        : null;
+    channelRef.current = channel;
+
     if (channel)
-      channel.onmessage = () => {
+      channel.onmessage = (event) => {
+        if (event.data === 'password-changed') {
+          void check('refresh');
+          return;
+        }
         ++sessionAction.current;
         void check('discard');
       };
@@ -106,7 +123,7 @@ export function useSession() {
       window.removeEventListener('pageshow', restore);
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [invalidate, update]);
+  }, [check, invalidate]);
 
   const signedIn = (value: Session) => {
     ++sessionAction.current;
@@ -143,26 +160,23 @@ export function useSession() {
     next: string,
   ) => {
     const action = sessionAction.current;
-    await api.changePersonalPassword(accountId, current, next);
-    if (action !== sessionAction.current) return false;
     try {
-      const value = await api.me();
-      if (action === sessionAction.current && !identity.current) {
-        ++epoch.current;
-        advanceSessionGeneration();
-        update(value);
-        setUnavailable(false);
-        setChecking(false);
-      }
-      return false;
+      await api.changePersonalPassword(accountId, current, next);
     } catch (error) {
-      if (isUnavailable(error)) throw error;
-      if (action !== sessionAction.current) return false;
-      invalidate();
-      setPasswordChanged(true);
-      channelRef.current?.postMessage(null);
-      return true;
+      if (!isUnavailable(error)) await check('refresh');
+      throw error;
     }
+    channelRef.current?.postMessage('password-changed');
+    const result = await check(
+      action === sessionAction.current ? 'discard' : 'refresh',
+    );
+    if (
+      action !== sessionAction.current ||
+      (result !== 'signed-out' && result !== 'unavailable')
+    )
+      return false;
+    setPasswordChanged(true);
+    return result === 'signed-out';
   };
 
   return {

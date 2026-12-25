@@ -60,7 +60,9 @@ export function PersonalPasswordSettings({
                     'reason' in cause.details &&
                     cause.details.reason === 'current_password'
                     ? '現在のパスワードが正しくありません'
-                    : cause.message,
+                    : cause.code === 'VERSION_CONFLICT'
+                      ? 'ログイン状態が変わりました。再読み込みしてから変更してください。'
+                      : cause.message,
                 );
               } else {
                 setError(

@@ -5,6 +5,7 @@ import {
 } from '../../shared/personal-password';
 import {
   failureCapacityAvailable,
+  FailureCounterUnavailable,
   lockedUntil,
   recordFailure,
 } from '../security/failure-limit';
@@ -59,9 +60,9 @@ export const personalPasswordChange =
     };
     const credential = await db
       .prepare(
-        'SELECT password_hash,salt,iterations FROM personal_accounts WHERE id=?',
+        `SELECT password_hash,salt,iterations FROM personal_accounts WHERE id=? AND ${currentSession}`,
       )
-      .bind(accountId)
+      .bind(accountId, ...sessionBindings(actor, clock()))
       .first<Credential>();
     if (!credential) return failure(c, 'UNAUTHORIZED');
     if (!(await matchesPassword(currentPassword, credential))) {
@@ -71,7 +72,12 @@ export const personalPasswordChange =
         key,
         now,
         sessionBindings(actor, now),
-      );
+      ).catch((error: unknown) => {
+        if (error instanceof FailureCounterUnavailable)
+          return 'capacity' as const;
+        throw error;
+      });
+      if (lock === 'capacity') return rateLimited(c, 60);
       if (lock === 'unauthorized') return failure(c, 'UNAUTHORIZED');
       return lock === null
         ? failure(c, 'FORBIDDEN', { reason: 'current_password' })

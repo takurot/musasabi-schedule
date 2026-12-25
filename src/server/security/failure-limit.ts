@@ -17,6 +17,8 @@ export async function lockedUntil(db: D1Database, key: string, now: number) {
 
 import { currentSession, type sessionBindings } from './session';
 
+export class FailureCounterUnavailable extends Error {}
+
 export function recordFailure(
   db: D1Database,
   key: string,
@@ -64,7 +66,8 @@ export async function recordFailure(
   const row = inserted.results[0];
   if (row) return row.failures === 5 ? row.expires_at : null;
   const lock = await lockedUntil(db, key, now);
-  if (lock === null) throw new Error('Failure counter unavailable');
+  if (lock === null)
+    throw new FailureCounterUnavailable('Failure counter unavailable');
   return lock;
 }
 

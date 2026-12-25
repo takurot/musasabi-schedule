@@ -1656,15 +1656,21 @@ it('rejects reauthentication while the failure table has no room to track this a
   const actor = await rotationSession(
     await signup(name, { teamName: '架空制限容量検証' }),
   );
-  await env.DB.prepare(
-    `WITH RECURSIVE slots(n) AS (
+  const fill = () =>
+    env.DB.prepare(
+      `WITH RECURSIVE slots(n) AS (
        VALUES(1) UNION ALL SELECT n+1 FROM slots WHERE n<100000
      )
      INSERT INTO auth_failures(key,failures,expires_at)
      SELECT 'rotation-capacity-fixture-' || n,1,? FROM slots`,
-  )
-    .bind(now + 60_000)
-    .run();
+    )
+      .bind(now + 60_000)
+      .run();
+  const clear = () =>
+    env.DB.prepare(
+      "DELETE FROM auth_failures WHERE key LIKE 'rotation-capacity-fixture-%'",
+    ).run();
+  await fill();
   try {
     expect((await changePersonalPassword(actor)).status).toBe(429);
     expect(
@@ -1674,9 +1680,21 @@ it('rejects reauthentication while the failure table has no room to track this a
       200,
     );
   } finally {
-    await env.DB.prepare(
-      "DELETE FROM auth_failures WHERE key LIKE 'rotation-capacity-fixture-%'",
-    ).run();
+    await clear();
+  }
+  try {
+    const refused = await changePersonalPassword(
+      actor,
+      'wrong fixture password',
+      changedPassword,
+      beforeBatch(async () => {
+        await fill();
+      }),
+    );
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('Retry-After')).toBe('60');
+  } finally {
+    await clear();
   }
   expect((await changePersonalPassword(actor)).status).toBe(200);
 });
