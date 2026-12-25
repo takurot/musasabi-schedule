@@ -41,6 +41,7 @@ import {
   readTeamMemberships,
 } from './routes/team-memberships';
 import { passwordChange } from './routes/password-change';
+import { personalPasswordChange } from './routes/personal-password-change';
 import {
   createEvent,
   deleteEvent,
@@ -174,6 +175,7 @@ function createApp({
   events.get('/:id/display/photos/:slot', readEventPhoto);
   events.put('/:id/display/photos/:slot', writeEventPhoto(now, 'put'));
   events.delete('/:id/display/photos/:slot', writeEventPhoto(now, 'delete'));
+  app.put('/api/account/password', protect, personalPasswordChange(now));
   app.get('/api/account/teams', protect, readAccountTeams);
   app.post('/api/account/teams', protect, createAccountTeam(now, ip));
   app.post('/api/account/teams/join', protect, joinAccountTeam(now));

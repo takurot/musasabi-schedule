@@ -54,6 +54,7 @@ async function request<T extends z.ZodType>(
     file?: File;
     ifMatch?: string;
     operationId?: string;
+    acceptAfterSessionChange?: boolean;
   },
   team = activeTeamId(),
 ): Promise<z.infer<T>> {
@@ -81,7 +82,11 @@ async function request<T extends z.ZodType>(
   const body: unknown = await response.json().catch(() => undefined);
   const sessionBound = path !== '/me' && !path.startsWith('/auth/');
   if (response.ok) {
-    if (generation !== sessionGeneration && sessionBound)
+    if (
+      generation !== sessionGeneration &&
+      sessionBound &&
+      !options?.acceptAfterSessionChange
+    )
       throw new Error('ログイン状態が変わりました');
     const result = successEnvelope(schema).safeParse(body);
     if (result.success) return (result.data as { data: z.infer<T> }).data;
@@ -421,6 +426,12 @@ export const api = {
     tracked(path, z.object({ count: z.number() }), {
       method: 'POST',
       body: { preview: false, confirmation },
+    }),
+  changePersonalPassword: (currentPassword: string, newPassword: string) =>
+    request('/account/password', z.object({ changed: z.literal(true) }), {
+      method: 'PUT',
+      body: { currentPassword, newPassword },
+      acceptAfterSessionChange: true,
     }),
   changePassword: (
     role: Session['role'],

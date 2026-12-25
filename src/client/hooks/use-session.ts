@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   advanceSessionGeneration,
+  currentSessionGeneration,
   api,
   Rejected,
   type Session,
@@ -13,6 +14,7 @@ const isUnavailable = (error: unknown) =>
 export function useSession() {
   const [session, setSession] = useState<Session | null>();
   const [checking, setChecking] = useState(false);
+  const [passwordChanged, setPasswordChanged] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const identity = useRef<Session | null | undefined>(undefined);
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -23,7 +25,16 @@ export function useSession() {
     identity.current = value;
     setActiveTeam(value?.teamId);
     setSession(value);
+    if (value) setPasswordChanged(false);
   }, []);
+
+  const invalidate = useCallback(() => {
+    ++epoch.current;
+    advanceSessionGeneration();
+    update(null);
+    setChecking(false);
+    setUnavailable(false);
+  }, [update]);
 
   useEffect(() => {
     const channel =
@@ -31,14 +42,6 @@ export function useSession() {
         ? new window.BroadcastChannel('musasabi:session-changed')
         : null;
     channelRef.current = channel;
-
-    const invalidate = () => {
-      ++epoch.current;
-      advanceSessionGeneration();
-      update(null);
-      setChecking(false);
-      setUnavailable(false);
-    };
 
     let foregroundEpoch: number | undefined;
     const check = async (
@@ -99,7 +102,7 @@ export function useSession() {
       window.removeEventListener('pageshow', restore);
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [update]);
+  }, [invalidate, update]);
 
   const signedIn = (value: Session) => {
     ++epoch.current;
@@ -128,5 +131,25 @@ export function useSession() {
     }
   };
 
-  return { session, checking, unavailable, signedIn, signOut };
+  const confirmPasswordChange = (generation: number) => {
+    channelRef.current?.postMessage(null);
+    if (
+      signingOut.current ||
+      (generation !== currentSessionGeneration() && identity.current !== null)
+    )
+      return false;
+    invalidate();
+    setPasswordChanged(true);
+    return true;
+  };
+
+  return {
+    session,
+    checking,
+    unavailable,
+    signedIn,
+    signOut,
+    confirmPasswordChange,
+    passwordChanged,
+  };
 }

@@ -14,6 +14,7 @@ import { useResource } from './hooks/useResource';
 import { useSession } from './hooks/use-session';
 import { Login } from './pages/Login';
 import { AdminSettings } from './pages/AdminSettings';
+import { PersonalPasswordSettings } from './pages/PersonalPasswordSettings';
 import { MyTeams } from './pages/Teams';
 import { AuditLogs } from './pages/AuditLogs';
 import { ManageEvent } from './pages/ManageEvent';
@@ -98,7 +99,15 @@ function AppContent({
   mode: Mode;
   setMode: (mode: Mode) => void;
 }) {
-  const { session, checking, unavailable, signedIn, signOut } = useSession();
+  const {
+    session,
+    checking,
+    unavailable,
+    signedIn,
+    signOut,
+    confirmPasswordChange,
+    passwordChanged,
+  } = useSession();
   const homeGuard = useRef<HomeNavigationGuard>(null);
   const verifying = (
     <output aria-live="polite">ログイン状態を確認しています…</output>
@@ -115,6 +124,7 @@ function AppContent({
           verifying
         ) : (
           <Login
+            passwordChanged={passwordChanged}
             onLogin={(value) => {
               if (location.pathname === '/login')
                 history.replaceState(null, '', '/');
@@ -134,6 +144,10 @@ function AppContent({
           checking={checking}
           signedIn={signedIn}
           signOut={signOut}
+          onPasswordChanged={(generation) => {
+            if (confirmPasswordChange(generation))
+              history.replaceState(null, '', '/login');
+          }}
           mode={mode}
           setMode={setMode}
         />
@@ -147,10 +161,12 @@ function AuthenticatedContent({
   checking,
   signedIn,
   signOut,
+  onPasswordChanged,
   mode,
   setMode,
 }: Pick<ReturnType<typeof useSession>, 'checking' | 'signedIn' | 'signOut'> & {
   session: Session;
+  onPasswordChanged: (generation: number) => void;
   mode: Mode;
   setMode: (mode: Mode) => void;
 }) {
@@ -209,6 +225,9 @@ function AuthenticatedContent({
       }}
     />
   );
+  const passwordSettings = session.personal && (
+    <PersonalPasswordSettings onChanged={onPasswordChanged} />
+  );
   const subpage =
     path === '/help' ? (
       <Help />
@@ -233,11 +252,13 @@ function AuthenticatedContent({
         teamId={session.teamId}
         teamName={active?.teamName}
         teams={teamSettings}
+        passwordSettings={passwordSettings}
       />
     ) : personalSettings ? (
       <section className="grid gap-4">
         <Heading level={1}>個人設定</Heading>
         {teamSettings}
+        {passwordSettings}
       </section>
     ) : path === '/reports' ? (
       <MonthlyReport canExport={admin} />

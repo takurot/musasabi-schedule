@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { personalPassword } from '../../shared/personal-password';
 import { type Ctx, failure, success } from '../security/http';
 import {
   createCredential,
@@ -33,7 +34,6 @@ const loginName = z
   .max(320)
   .transform(normalizeLoginName)
   .pipe(z.string().regex(loginNamePattern));
-const loginPassword = z.string().min(1).max(1024);
 const teamName = z
   .string()
   .max(240)
@@ -46,13 +46,11 @@ const teamName = z
   );
 const inviteCode = z.string().regex(/^[a-f0-9]{64}$/);
 const teamId = z.string().regex(/^[-_a-zA-Z0-9]{1,80}$/);
-const credentials = { loginName, password: loginPassword };
-const signup = z
-  .union([
-    z.strictObject({ ...credentials, teamName }),
-    z.strictObject({ ...credentials, inviteCode }),
-  ])
-  .refine(({ password }) => [...password].length >= 10);
+const credentials = { loginName, password: personalPassword };
+const signup = z.union([
+  z.strictObject({ ...credentials, teamName }),
+  z.strictObject({ ...credentials, inviteCode }),
+]);
 const teamInput = z.strictObject({ teamName });
 const inviteInput = z.strictObject({ inviteCode });
 const switchInput = z.strictObject({ teamId });
