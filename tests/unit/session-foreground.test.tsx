@@ -25,11 +25,10 @@ async function withEditor(
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
-  let channel: FixtureChannel | undefined;
+  let receive: ((event: MessageEvent) => void) | undefined;
   class FixtureChannel {
-    onmessage: ((event: MessageEvent) => void) | null = null;
-    constructor() {
-      channel = this;
+    set onmessage(listener: (event: MessageEvent) => void) {
+      receive = listener;
     }
     close() {}
   }
@@ -67,7 +66,7 @@ async function withEditor(
 
     const announcePasswordChange = (accountId: string) =>
       act(async () => {
-        channel?.onmessage?.(
+        receive?.(
           new MessageEvent('message', {
             data: { passwordAccountId: accountId },
           }),
