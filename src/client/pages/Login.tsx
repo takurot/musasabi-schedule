@@ -7,7 +7,13 @@ import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { api, Rejected, type Session } from '../api/client';
 
-export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
+export function Login({
+  onLogin,
+  passwordChanged,
+}: {
+  onLogin: (session: Session) => void;
+  passwordChanged?: boolean;
+}) {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [mode, setMode] = useState<'login' | 'signup'>('login');
@@ -53,6 +59,11 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                 <Heading level={1}>
                   {mode === 'signup' ? 'アカウント作成' : 'ログイン'}
                 </Heading>
+                {mode === 'login' && passwordChanged && (
+                  <output>
+                    パスワードを変更しました。新しいパスワードでログインしてください。
+                  </output>
+                )}
                 {mode === 'signup' && (
                   <Text>
                     所属がなくなった場合は、以前のログイン名とパスワードで再参加できます。

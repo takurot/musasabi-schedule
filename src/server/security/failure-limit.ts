@@ -1,5 +1,10 @@
 export const failureWindow = 15 * 60_000;
 const capacity = 100_000;
+export const failureCapacityAvailable = `(
+  EXISTS (SELECT 1 FROM auth_failures WHERE key=?)
+  OR EXISTS (SELECT 1 FROM auth_failures WHERE expires_at<=?)
+  OR (SELECT count(*) FROM auth_failures)<${capacity}
+)`;
 
 export async function lockedUntil(db: D1Database, key: string, now: number) {
   return db
@@ -11,6 +16,8 @@ export async function lockedUntil(db: D1Database, key: string, now: number) {
 }
 
 import { currentSession, type sessionBindings } from './session';
+
+export class FailureCounterUnavailable extends Error {}
 
 export function recordFailure(
   db: D1Database,
@@ -59,7 +66,8 @@ export async function recordFailure(
   const row = inserted.results[0];
   if (row) return row.failures === 5 ? row.expires_at : null;
   const lock = await lockedUntil(db, key, now);
-  if (lock === null) throw new Error('Failure counter unavailable');
+  if (lock === null)
+    throw new FailureCounterUnavailable('Failure counter unavailable');
   return lock;
 }
 

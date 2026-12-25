@@ -12,11 +12,13 @@ export function AdminSettings({
   teamId,
   teamName,
   teams,
+  passwordSettings,
 }: {
   personal?: true;
   teamId?: string;
   teamName?: string;
   teams?: ReactNode;
+  passwordSettings?: ReactNode;
 }) {
   return (
     <Layout>
@@ -33,7 +35,7 @@ export function AdminSettings({
               promotionTeamName={personal ? teamName : undefined}
             />
           )}
-          {!personal && <SharedPasswordSettings />}
+          {personal ? passwordSettings : <SharedPasswordSettings />}
         </VStack>
       </LayoutContent>
     </Layout>

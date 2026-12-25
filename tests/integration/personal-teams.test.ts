@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { beforeAll, beforeEach, expect, it } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/server/index';
 import { createCredential } from '../../src/server/security/password';
 import { digest } from '../../src/server/security/session';
@@ -26,6 +26,7 @@ const request = (
   team?: string,
   operation?: string,
   database = env.DB,
+  accountContext?: string,
 ) =>
   app.request(
     origin + '/api' + path,
@@ -37,6 +38,7 @@ const request = (
         ...(cookie ? { Cookie: cookie } : {}),
         ...(team ? { 'X-Team-Context': team } : {}),
         ...(operation ? { 'X-Operation-Id': operation } : {}),
+        ...(accountContext ? { 'If-Match': `"${accountContext}"` } : {}),
       },
       body: body && JSON.stringify(body),
     },
@@ -672,13 +674,15 @@ it('does not leave an audit, promoted membership or revoked session if the promo
   ).toBeNull();
 });
 
-function beforeBatch(effect: () => Promise<void>) {
+function beforeBatch(effect: () => Promise<void>, after?: () => Promise<void>) {
   return new Proxy(env.DB, {
     get(database, property) {
       if (property === 'batch') {
         return async (statements: D1PreparedStatement[]) => {
           await effect();
-          return database.batch(statements);
+          const result = await database.batch(statements);
+          await after?.();
+          return result;
         };
       }
       const value: unknown = Reflect.get(database, property);
@@ -1286,4 +1290,422 @@ it('rolls back team creation when its owner insert fails on either entry point',
   expect((await request('/me', 'GET', undefined, actor.cookie)).status).toBe(
     200,
   );
+});
+
+const changedPassword = 'fixture changed personal password';
+async function rotationSession(response: Response) {
+  const session = await loginResult(response);
+  const me = await request('/me', 'GET', undefined, session.cookie);
+  expect(me.status).toBe(200);
+  const { data } = await me.json<{ data: { accountId?: string } }>();
+  return { ...session, accountId: data.accountId };
+}
+
+const changePersonalPassword = (
+  session?: Awaited<ReturnType<typeof rotationSession>>,
+  currentPassword = password,
+  newPassword = changedPassword,
+  database = env.DB,
+) =>
+  request(
+    '/account/password',
+    'PUT',
+    { currentPassword, newPassword },
+    session?.cookie,
+    session?.teamId,
+    undefined,
+    database,
+    session?.accountId,
+  );
+
+const loginForRotation = (
+  loginName: string,
+  candidate = password,
+  database = env.DB,
+) =>
+  request(
+    '/auth/login',
+    'POST',
+    { loginName, password: candidate },
+    undefined,
+    undefined,
+    undefined,
+    database,
+  );
+
+it('changes a general member password across teams while preserving other accounts and shared sessions', async () => {
+  const name = 'rotation-general';
+  const shared = await rotationSession(
+    await loginForRotation('fixture-shared'),
+  );
+  const owner = await rotationSession(
+    await signup('rotation-owner', { teamName: '架空チーム' }),
+  );
+  const general = await rotationSession(
+    await signup(name, { inviteCode: await invite(shared) }),
+  );
+  const peer = await rotationSession(
+    await signup('rotation-peer', { inviteCode: await invite(shared) }),
+  );
+  expect(peer.teamId).toBe(general.teamId);
+  expect(peer.role).toBe(general.role);
+  const second = await rotationSession(await loginForRotation(name));
+  const anotherTeam = await rotationSession(
+    await write('/account/teams/join', second, {
+      inviteCode: await invite(owner),
+    }),
+  );
+  expect(anotherTeam.teamId).not.toBe(general.teamId);
+  expect(general.role).toBe('general');
+
+  expect((await changePersonalPassword()).status).toBe(401);
+  expect((await changePersonalPassword(shared)).status).toBe(403);
+  expect(
+    (await changePersonalPassword({ ...general, accountId: peer.accountId }))
+      .status,
+  ).toBe(409);
+  expect(
+    (
+      await request(
+        '/account/password',
+        'PUT',
+        {
+          currentPassword: password,
+          newPassword: changedPassword,
+          accountId: 'someone-else',
+        },
+        general.cookie,
+        general.teamId,
+        undefined,
+        env.DB,
+        general.accountId,
+      )
+    ).status,
+  ).toBe(400);
+  expect(
+    (await changePersonalPassword(general, password, password)).status,
+  ).toBe(400);
+  expect(
+    (await changePersonalPassword(general, password, '😀'.repeat(9))).status,
+  ).toBe(400);
+  expect(
+    (await changePersonalPassword(general, password, '😀'.repeat(1025))).status,
+  ).toBe(400);
+  expect(
+    (await changePersonalPassword(general, password, changedPassword + '\n'))
+      .status,
+  ).toBe(400);
+  for (const session of [general, anotherTeam, general, anotherTeam])
+    expect(
+      (await changePersonalPassword(session, 'wrong fixture password')).status,
+    ).toBe(403);
+  expect((await request('/me', 'GET', undefined, general.cookie)).status).toBe(
+    200,
+  );
+  expect(
+    (await request('/me', 'GET', undefined, anotherTeam.cookie)).status,
+  ).toBe(200);
+  const beforeRotation = await rotationSession(await loginForRotation(name));
+
+  const replacement = '😀'.repeat(1024);
+  const response = await changePersonalPassword(general, password, replacement);
+  expect(response.status).toBe(200);
+  expect(response.headers.has('Set-Cookie')).toBe(false);
+  expect(await response.json()).toMatchObject({ data: { changed: true } });
+  for (const session of [general, anotherTeam, beforeRotation])
+    expect(
+      (await request('/me', 'GET', undefined, session.cookie)).status,
+    ).toBe(401);
+  for (const session of [peer, owner, shared])
+    expect(
+      (await request('/me', 'GET', undefined, session.cookie)).status,
+    ).toBe(200);
+  expect((await loginForRotation(name)).status).toBe(401);
+  const updated = await rotationSession(
+    await loginForRotation(name, replacement),
+  );
+  expect(
+    (await changePersonalPassword(updated, 'wrong fixture password')).status,
+  ).toBe(403);
+
+  const audit = await request(
+    '/admin/audit-logs?entityType=personal_account',
+    'GET',
+    undefined,
+    shared.cookie,
+    shared.teamId,
+  );
+  expect(audit.status).toBe(200);
+  expect(await audit.json()).toMatchObject({
+    data: {
+      entries: [
+        {
+          action: 'password_change',
+          entityType: 'personal_account',
+          entityId: await accountId(name),
+          operatorName: name,
+        },
+      ],
+    },
+  });
+});
+
+it('shares a reauthentication lock across sessions and lets the owner retry after expiry', async () => {
+  const name = 'rotation-locked';
+  const owner = await rotationSession(
+    await signup(name, { teamName: '架空ロック検証' }),
+  );
+  const peer = await rotationSession(
+    await signup('rotation-lock-peer', { inviteCode: await invite(owner) }),
+  );
+  const peerTeam = await rotationSession(
+    await signup('rotation-lock-other', { teamName: 'ロック範囲検証' }),
+  );
+  const second = await rotationSession(
+    await write(
+      '/account/teams/join',
+      await rotationSession(await loginForRotation(name)),
+      { inviteCode: await invite(peerTeam) },
+    ),
+  );
+  expect(second.teamId).not.toBe(owner.teamId);
+  for (const session of [owner, second, owner, second])
+    expect(
+      (await changePersonalPassword(session, 'wrong fixture password')).status,
+    ).toBe(403);
+  const locked = await changePersonalPassword(owner, 'wrong fixture password');
+  expect(locked.status).toBe(429);
+  expect(locked.headers.get('Retry-After')).toBe('900');
+  expect((await changePersonalPassword(second)).status).toBe(429);
+  expect((await changePersonalPassword(peer)).status).toBe(200);
+  expect((await request('/me', 'GET', undefined, second.cookie)).status).toBe(
+    200,
+  );
+  expect((await loginForRotation(name)).status).toBe(200);
+  now += 15 * 60_000;
+  try {
+    expect((await changePersonalPassword(second)).status).toBe(200);
+  } finally {
+    now -= 15 * 60_000;
+  }
+});
+
+it('rejects a stale rotation and an old-password login that reaches its write after rotation', async () => {
+  const name = 'rotation-race';
+  const owner = await rotationSession(
+    await signup(name, { teamName: '架空競合検証' }),
+  );
+  const second = await rotationSession(await loginForRotation(name));
+  let batches = 0;
+  const oldLogin = await loginForRotation(
+    name,
+    password,
+    beforeBatch(async () => {
+      if (++batches !== 2) return;
+      const stale = await changePersonalPassword(
+        second,
+        password,
+        'fixture stale password',
+        beforeBatch(async () => {
+          expect((await changePersonalPassword(owner)).status).toBe(200);
+        }),
+      );
+      expect(stale.status).toBe(401);
+      expect(stale.headers.has('Set-Cookie')).toBe(false);
+    }),
+  );
+  expect(oldLogin.status).toBe(401);
+  expect(oldLogin.headers.has('Set-Cookie')).toBe(false);
+  expect((await request('/me', 'GET', undefined, second.cookie)).status).toBe(
+    401,
+  );
+  expect((await loginForRotation(name, 'fixture stale password')).status).toBe(
+    401,
+  );
+  expect((await loginForRotation(name, changedPassword)).status).toBe(200);
+  expect(
+    await env.DB.prepare(
+      "SELECT count(*) AS n FROM audit_logs WHERE entity_id=? AND action='password_change'",
+    )
+      .bind(await accountId(name))
+      .first('n'),
+  ).toBe(1);
+});
+
+it('rolls back the credential and audit when session revocation cannot complete', async () => {
+  const name = 'rotation-rollback';
+  const owner = await rotationSession(
+    await signup(name, { teamName: '架空ロールバック検証' }),
+  );
+  const id = await accountId(name);
+  await env.DB.prepare(
+    `CREATE TRIGGER fixture_rotation_revoke BEFORE DELETE ON sessions
+     WHEN OLD.account_id IS NOT NULL BEGIN SELECT RAISE(IGNORE); END`,
+  ).run();
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const response = await changePersonalPassword(owner);
+    expect(response.status).toBe(500);
+    expect(response.headers.has('Set-Cookie')).toBe(false);
+    const body = await response.json<{
+      error: { details: { correlationId: string } };
+    }>();
+    const { correlationId } = body.error.details;
+    expect(correlationId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(logged.mock.calls).toEqual([
+      [
+        {
+          code: 'INTERNAL_ERROR',
+          correlationId,
+          errorType: 'Error',
+          source: 'http',
+          route: '/api/account/password',
+        },
+      ],
+    ]);
+  } finally {
+    logged.mockRestore();
+    await env.DB.prepare('DROP TRIGGER fixture_rotation_revoke').run();
+  }
+  expect((await request('/me', 'GET', undefined, owner.cookie)).status).toBe(
+    200,
+  );
+  expect((await loginForRotation(name)).status).toBe(200);
+  expect((await loginForRotation(name, changedPassword)).status).toBe(401);
+  expect(
+    await env.DB.prepare(
+      "SELECT id FROM audit_logs WHERE entity_id=? AND action='password_change'",
+    )
+      .bind(id)
+      .first(),
+  ).toBeNull();
+});
+
+it('rejects different strings that encode to the existing personal password', async () => {
+  const loginName = 'rotation-equivalent';
+  const current = password + '\uFFFD';
+  const owner = await rotationSession(
+    await request('/auth/personal/signup', 'POST', {
+      loginName,
+      teamName: '架空文字検証',
+      password: current,
+    }),
+  );
+  expect(
+    (await changePersonalPassword(owner, current, password + '\uD800')).status,
+  ).toBe(400);
+  expect((await request('/me', 'GET', undefined, owner.cookie)).status).toBe(
+    200,
+  );
+  expect(
+    await env.DB.prepare(
+      "SELECT id FROM audit_logs WHERE entity_id=? AND action='password_change'",
+    )
+      .bind(owner.accountId)
+      .first(),
+  ).toBeNull();
+});
+
+it.each(['session', 'lock'] as const)(
+  'rechecks the acting %s before changing the personal password',
+  async (guard) => {
+    const name = 'rotation-write-' + guard;
+    const actor = await rotationSession(
+      await signup(name, { teamName: '架空確定時検証' }),
+    );
+    const other = await rotationSession(await loginForRotation(name));
+    if (guard === 'lock') {
+      for (let attempt = 0; attempt < 4; attempt++)
+        expect(
+          (await changePersonalPassword(other, 'wrong fixture password'))
+            .status,
+        ).toBe(403);
+    }
+    const response = await changePersonalPassword(
+      actor,
+      password,
+      changedPassword,
+      beforeBatch(async () => {
+        if (guard === 'session') {
+          expect(
+            (await request('/auth/logout', 'POST', {}, actor.cookie)).status,
+          ).toBe(200);
+        } else {
+          expect(
+            (await changePersonalPassword(other, 'wrong fixture password'))
+              .status,
+          ).toBe(429);
+        }
+      }),
+    );
+    expect(response.status).toBe(guard === 'session' ? 401 : 429);
+    expect((await request('/me', 'GET', undefined, other.cookie)).status).toBe(
+      200,
+    );
+    expect((await loginForRotation(name)).status).toBe(200);
+    expect((await loginForRotation(name, changedPassword)).status).toBe(401);
+  },
+);
+
+it('rejects reauthentication while the failure table has no room to track this account', async () => {
+  const name = 'rotation-capacity';
+  const actor = await rotationSession(
+    await signup(name, { teamName: '架空制限容量検証' }),
+  );
+  const fill = () =>
+    env.DB.prepare(
+      `WITH RECURSIVE slots(n) AS (
+       VALUES(1) UNION ALL SELECT n+1 FROM slots WHERE n<100000
+     )
+     INSERT INTO auth_failures(key,failures,expires_at)
+     SELECT 'rotation-capacity-fixture-' || n,1,? FROM slots`,
+    )
+      .bind(now + 60_000)
+      .run();
+  const clear = () =>
+    env.DB.prepare(
+      "DELETE FROM auth_failures WHERE key LIKE 'rotation-capacity-fixture-%'",
+    ).run();
+  await fill();
+  try {
+    expect((await changePersonalPassword(actor)).status).toBe(429);
+    expect(
+      (await changePersonalPassword(actor, 'wrong fixture password')).status,
+    ).toBe(429);
+    expect((await request('/me', 'GET', undefined, actor.cookie)).status).toBe(
+      200,
+    );
+  } finally {
+    await clear();
+  }
+  try {
+    const refused = await changePersonalPassword(
+      actor,
+      'wrong fixture password',
+      changedPassword,
+      beforeBatch(async () => {
+        await fill();
+      }),
+    );
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('Retry-After')).toBe('60');
+  } finally {
+    await clear();
+  }
+  const refusedAtWrite = await changePersonalPassword(
+    actor,
+    password,
+    changedPassword,
+    beforeBatch(
+      async () => {
+        await fill();
+      },
+      async () => {
+        await clear();
+      },
+    ),
+  );
+  expect(refusedAtWrite.status).toBe(429);
+  expect(refusedAtWrite.headers.get('Retry-After')).toBe('60');
+  expect((await changePersonalPassword(actor)).status).toBe(200);
 });

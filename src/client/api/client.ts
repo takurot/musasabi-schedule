@@ -54,6 +54,7 @@ async function request<T extends z.ZodType>(
     file?: File;
     ifMatch?: string;
     operationId?: string;
+    changesSession?: boolean;
   },
   team = activeTeamId(),
 ): Promise<z.infer<T>> {
@@ -79,7 +80,8 @@ async function request<T extends z.ZodType>(
       : {}),
   });
   const body: unknown = await response.json().catch(() => undefined);
-  const sessionBound = path !== '/me' && !path.startsWith('/auth/');
+  const sessionBound =
+    path !== '/me' && !path.startsWith('/auth/') && !options?.changesSession;
   if (response.ok) {
     if (generation !== sessionGeneration && sessionBound)
       throw new Error('ログイン状態が変わりました');
@@ -194,6 +196,7 @@ const session = z.object({
   teamId: z.string(),
   role: z.enum(['admin', 'general']),
   personal: z.literal(true).optional(),
+  accountId: z.string().optional(),
 });
 const accountTeam = z.object({
   teamId: z.string(),
@@ -421,6 +424,17 @@ export const api = {
     tracked(path, z.object({ count: z.number() }), {
       method: 'POST',
       body: { preview: false, confirmation },
+    }),
+  changePersonalPassword: (
+    accountId: string,
+    currentPassword: string,
+    newPassword: string,
+  ) =>
+    request('/account/password', z.object({ changed: z.literal(true) }), {
+      method: 'PUT',
+      body: { currentPassword, newPassword },
+      ifMatch: `"${accountId}"`,
+      changesSession: true,
     }),
   changePassword: (
     role: Session['role'],
