@@ -3,7 +3,11 @@ import {
   currentPasswordInput,
   personalPassword,
 } from '../../shared/personal-password';
-import { lockedUntil, recordFailure } from '../security/failure-limit';
+import {
+  failureCapacityAvailable,
+  lockedUntil,
+  recordFailure,
+} from '../security/failure-limit';
 import { type Ctx, failure, success } from '../security/http';
 import {
   createCredential,
@@ -15,7 +19,7 @@ import { rateLimited } from './login';
 
 const input = z.strictObject({
   currentPassword: currentPasswordInput,
-  newPassword: personalPassword,
+  newPassword: personalPassword.refine((value) => !/[\r\n]/u.test(value)),
 });
 
 export const personalPasswordChange =
@@ -23,15 +27,36 @@ export const personalPasswordChange =
     const actor = c.get('principal');
     const accountId = actor.accountId;
     if (!accountId) return failure(c, 'FORBIDDEN');
+    if (c.req.header('If-Match') !== `"${accountId}"`)
+      return failure(c, 'VERSION_CONFLICT');
     const parsed = input.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return failure(c, 'INVALID_REQUEST');
+    const { currentPassword, newPassword } = parsed.data;
+    if (currentPassword === newPassword) return failure(c, 'INVALID_REQUEST');
 
     const db = c.env.DB;
     const key = await digest(
       JSON.stringify(['personal-password-change', accountId]),
     );
-    const locked = await lockedUntil(db, key, clock());
-    if (locked !== null) return rateLimited(c, (locked - clock()) / 1000);
+    const rateLimit = async (now: number) => {
+      const lock = await lockedUntil(db, key, now);
+      if (lock !== null) return rateLimited(c, (lock - now) / 1000);
+      const available = await db
+        .prepare(`SELECT ${failureCapacityAvailable} AS available`)
+        .bind(key, now)
+        .first('available');
+      return available ? null : rateLimited(c, 60);
+    };
+    const blocked = await rateLimit(clock());
+    if (blocked) return blocked;
+
+    const stale = async (now: number) => {
+      const active = await db
+        .prepare(`SELECT ${currentSession} AS active`)
+        .bind(...sessionBindings(actor, now))
+        .first('active');
+      return active ? rateLimit(now) : failure(c, 'UNAUTHORIZED');
+    };
     const credential = await db
       .prepare(
         'SELECT password_hash,salt,iterations FROM personal_accounts WHERE id=?',
@@ -39,7 +64,7 @@ export const personalPasswordChange =
       .bind(accountId)
       .first<Credential>();
     if (!credential) return failure(c, 'UNAUTHORIZED');
-    if (!(await matchesPassword(parsed.data.currentPassword, credential))) {
+    if (!(await matchesPassword(currentPassword, credential))) {
       const now = clock();
       const lock = await recordFailure(
         db,
@@ -49,13 +74,13 @@ export const personalPasswordChange =
       );
       if (lock === 'unauthorized') return failure(c, 'UNAUTHORIZED');
       return lock === null
-        ? failure(c, 'FORBIDDEN')
+        ? failure(c, 'FORBIDDEN', { reason: 'current_password' })
         : rateLimited(c, (lock - now) / 1000);
     }
 
-    if (parsed.data.currentPassword === parsed.data.newPassword)
-      return failure(c, 'INVALID_REQUEST');
-    const proposed = await createCredential(parsed.data.newPassword);
+    if (await matchesPassword(newPassword, credential))
+      return (await stale(clock())) ?? failure(c, 'INVALID_REQUEST');
+    const proposed = await createCredential(newPassword);
     const now = clock();
     const identity = sessionBindings(actor, now);
     const receipt = crypto.randomUUID();
@@ -65,7 +90,8 @@ export const personalPasswordChange =
         .prepare(
           `UPDATE personal_accounts SET password_hash=?,salt=?,iterations=?
        WHERE id=? AND password_hash=? AND salt=? AND iterations=? AND ${currentSession}
-       AND NOT EXISTS (SELECT 1 FROM auth_failures WHERE key=? AND failures=5 AND expires_at>?)`,
+       AND NOT EXISTS (SELECT 1 FROM auth_failures WHERE key=? AND failures=5 AND expires_at>?)
+       AND ${failureCapacityAvailable}`,
         )
         .bind(
           proposed.passwordHash,
@@ -76,6 +102,8 @@ export const personalPasswordChange =
           credential.salt,
           credential.iterations,
           ...identity,
+          key,
+          now,
           key,
           now,
         ),
@@ -106,16 +134,7 @@ export const personalPasswordChange =
         )
         .bind(accountId, proposed.salt, receipt, accountId),
     ]);
-    if (write.meta.changes !== 1) {
-      const active = await db
-        .prepare(`SELECT ${currentSession} AS active`)
-        .bind(...identity)
-        .first('active');
-      if (!active) return failure(c, 'UNAUTHORIZED');
-      const lock = await lockedUntil(db, key, now);
-      return lock === null
-        ? failure(c, 'VERSION_CONFLICT')
-        : rateLimited(c, (lock - now) / 1000);
-    }
+    if (write.meta.changes !== 1)
+      return (await stale(clock())) ?? failure(c, 'VERSION_CONFLICT');
     return success(c, { changed: true });
   };

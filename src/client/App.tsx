@@ -105,7 +105,7 @@ function AppContent({
     unavailable,
     signedIn,
     signOut,
-    confirmPasswordChange,
+    changePassword,
     passwordChanged,
   } = useSession();
   const homeGuard = useRef<HomeNavigationGuard>(null);
@@ -144,8 +144,8 @@ function AppContent({
           checking={checking}
           signedIn={signedIn}
           signOut={signOut}
-          onPasswordChanged={(generation) => {
-            if (confirmPasswordChange(generation))
+          changePassword={async (accountId, current, next) => {
+            if (await changePassword(accountId, current, next))
               history.replaceState(null, '', '/login');
           }}
           mode={mode}
@@ -161,12 +161,16 @@ function AuthenticatedContent({
   checking,
   signedIn,
   signOut,
-  onPasswordChanged,
+  changePassword,
   mode,
   setMode,
 }: Pick<ReturnType<typeof useSession>, 'checking' | 'signedIn' | 'signOut'> & {
   session: Session;
-  onPasswordChanged: (generation: number) => void;
+  changePassword: (
+    accountId: string,
+    current: string,
+    next: string,
+  ) => Promise<void>;
   mode: Mode;
   setMode: (mode: Mode) => void;
 }) {
@@ -225,8 +229,14 @@ function AuthenticatedContent({
       }}
     />
   );
-  const passwordSettings = session.personal && (
-    <PersonalPasswordSettings onChanged={onPasswordChanged} />
+  const accountId = teams.data?.accountId;
+  const passwordSettings = session.personal && accountId && (
+    <PersonalPasswordSettings
+      key={accountId}
+      changePassword={(current, next) =>
+        changePassword(accountId, current, next)
+      }
+    />
   );
   const subpage =
     path === '/help' ? (

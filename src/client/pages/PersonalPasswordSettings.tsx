@@ -7,12 +7,12 @@ import {
   currentPasswordInput,
   personalPassword,
 } from '../../shared/personal-password';
-import { api, currentSessionGeneration, Rejected } from '../api/client';
+import { Rejected } from '../api/client';
 
 export function PersonalPasswordSettings({
-  onChanged,
+  changePassword,
 }: {
-  onChanged: (generation: number) => void;
+  changePassword: (current: string, next: string) => Promise<void>;
 }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -46,17 +46,19 @@ export function PersonalPasswordSettings({
               setError('現在と異なるパスワードを入力してください');
               return;
             }
-            const generation = currentSessionGeneration();
             submitting.current = true;
             setPending(true);
             setError('');
             try {
-              await api.changePersonalPassword(current, next);
-              onChanged(generation);
+              await changePassword(current, next);
             } catch (cause) {
               if (cause instanceof Rejected) {
                 setError(
-                  cause.code === 'FORBIDDEN'
+                  cause.code === 'FORBIDDEN' &&
+                    cause.details !== null &&
+                    typeof cause.details === 'object' &&
+                    'reason' in cause.details &&
+                    cause.details.reason === 'current_password'
                     ? '現在のパスワードが正しくありません'
                     : cause.message,
                 );

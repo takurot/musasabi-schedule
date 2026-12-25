@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   advanceSessionGeneration,
-  currentSessionGeneration,
   api,
   Rejected,
   type Session,
@@ -19,6 +18,7 @@ export function useSession() {
   const identity = useRef<Session | null | undefined>(undefined);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const epoch = useRef(0);
+  const sessionAction = useRef(0);
   const signingOut = useRef(false);
 
   const update = useCallback((value: Session | null | undefined) => {
@@ -83,7 +83,11 @@ export function useSession() {
         if (foregroundEpoch === requestEpoch) foregroundEpoch = undefined;
       }
     };
-    if (channel) channel.onmessage = () => void check('discard');
+    if (channel)
+      channel.onmessage = () => {
+        ++sessionAction.current;
+        void check('discard');
+      };
     const visibility = () => {
       if (document.visibilityState === 'visible') void check('foreground');
     };
@@ -105,6 +109,7 @@ export function useSession() {
   }, [invalidate, update]);
 
   const signedIn = (value: Session) => {
+    ++sessionAction.current;
     ++epoch.current;
     advanceSessionGeneration();
     update(value);
@@ -115,6 +120,7 @@ export function useSession() {
 
   const signOut = async () => {
     signingOut.current = true;
+    ++sessionAction.current;
     ++epoch.current;
     advanceSessionGeneration();
     update(undefined);
@@ -131,16 +137,32 @@ export function useSession() {
     }
   };
 
-  const confirmPasswordChange = (generation: number) => {
-    channelRef.current?.postMessage(null);
-    if (
-      signingOut.current ||
-      (generation !== currentSessionGeneration() && identity.current !== null)
-    )
+  const changePassword = async (
+    accountId: string,
+    current: string,
+    next: string,
+  ) => {
+    const action = sessionAction.current;
+    await api.changePersonalPassword(accountId, current, next);
+    if (action !== sessionAction.current) return false;
+    try {
+      const value = await api.me();
+      if (action === sessionAction.current && !identity.current) {
+        ++epoch.current;
+        advanceSessionGeneration();
+        update(value);
+        setUnavailable(false);
+        setChecking(false);
+      }
       return false;
-    invalidate();
-    setPasswordChanged(true);
-    return true;
+    } catch (error) {
+      if (isUnavailable(error)) throw error;
+      if (action !== sessionAction.current) return false;
+      invalidate();
+      setPasswordChanged(true);
+      channelRef.current?.postMessage(null);
+      return true;
+    }
   };
 
   return {
@@ -149,7 +171,7 @@ export function useSession() {
     unavailable,
     signedIn,
     signOut,
-    confirmPasswordChange,
+    changePassword,
     passwordChanged,
   };
 }

@@ -749,7 +749,7 @@ WHERE event_id = ? AND member_id = ? AND version = ?;
 | POST | `/api/events/:id/lunch-menus/refresh` | 受付中のスナップショット再取得（管理者） |
 | GET | `/api/reports/monthly?month=2026-12` | JSTの対象月（`YYYY-MM`）の月間集計 |
 | GET | `/api/reports/export?month=2026-12&type=summary` | 月間CSV（`attendance` / `summary`） |
-| PUT | `/api/account/password` | セッション本人の個人パスワードを変更。本文は `currentPassword` と `newPassword` |
+| PUT | `/api/account/password` | セッション本人の個人パスワードを変更。設定画面が取得した本人のアカウントIDを `If-Match` に引用符付きで指定し、現在のセッションと照合する。本文は `currentPassword` と `newPassword` |
 | PUT | `/api/admin/logins/:role/password` | 共有パスワード変更（role: admin / general） |
 | GET | `/api/admin/settings` | チーム設定取得 |
 | PATCH | `/api/admin/settings` | チーム設定更新 |

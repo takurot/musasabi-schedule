@@ -386,7 +386,10 @@ export async function readAccountTeams(c: Ctx) {
         FROM team_logins l JOIN teams t ON t.id=l.team_id WHERE l.id=?`,
         )
         .bind(actor.loginId);
-  return success(c, { teams: (await query.all()).results });
+  return success(c, {
+    teams: (await query.all()).results,
+    ...(actor.accountId && { accountId: actor.accountId }),
+  });
 }
 
 export const createAccountTeam =

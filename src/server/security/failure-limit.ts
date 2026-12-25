@@ -1,5 +1,10 @@
 export const failureWindow = 15 * 60_000;
 const capacity = 100_000;
+export const failureCapacityAvailable = `(
+  EXISTS (SELECT 1 FROM auth_failures WHERE key=?)
+  OR EXISTS (SELECT 1 FROM auth_failures WHERE expires_at<=?)
+  OR (SELECT count(*) FROM auth_failures)<${capacity}
+)`;
 
 export async function lockedUntil(db: D1Database, key: string, now: number) {
   return db
