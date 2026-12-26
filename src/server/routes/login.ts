@@ -112,7 +112,6 @@ export function loginHandler(
     const session = await newSession();
     const now = clock();
     const usedAt = new Date(now).toISOString();
-    const personal = Boolean(account);
     const insert = account
       ? db
           .prepare(
@@ -179,7 +178,7 @@ export function loginHandler(
     return success(c, {
       teamId: login.team_id,
       role: login.role,
-      ...(personal && { personal: true }),
+      ...(account && { personal: true, accountId: account.id }),
     });
   };
 }

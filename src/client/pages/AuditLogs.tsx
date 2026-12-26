@@ -28,6 +28,7 @@ const labels = {
   report: '帳票',
   team_settings: 'チーム設定',
   team_login: '共有ログイン',
+  personal_account: '個人アカウント',
   team_membership: 'チーム所属',
   lunch_menu: '弁当メニュー',
 };
@@ -66,6 +67,11 @@ const columns = [
       if (row.action === 'team_membership.demote') return '管理権限の解除';
       if (row.action === 'team_membership.transfer')
         return 'オーナーの引き継ぎ';
+      if (
+        row.action === 'password_change' &&
+        row.entityType === 'personal_account'
+      )
+        return '個人パスワードの変更';
       if (row.action === 'team_membership.remove') return 'チーム所属の解除';
       return row.action;
     },

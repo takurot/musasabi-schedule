@@ -11,6 +11,84 @@ async function chooseMenu(page: Page, name: string) {
   await page.getByRole('menuitem', { name, exact: true }).click();
 }
 
+async function rotatePersonalPassword(
+  page: Page,
+  name: string,
+  verifyRejection = false,
+  current = 'synthetic personal password',
+) {
+  const replacement =
+    current === 'synthetic personal password'
+      ? 'synthetic changed personal password'
+      : 'synthetic final personal password';
+  const settings = page.getByRole('region', { name: '個人パスワードの変更' });
+  const submit = async (old: string, next: string) => {
+    await settings.getByLabel('現在のパスワード').fill(old);
+    await settings.getByLabel('新しいパスワード').fill(next);
+    await settings.getByRole('button', { name: 'パスワードを変更' }).click();
+  };
+  if (verifyRejection) {
+    await submit('wrong fixture password', replacement);
+    await expect(settings.getByRole('alert')).toHaveText(
+      '現在のパスワードが正しくありません',
+    );
+    expect((await page.request.get('/api/me')).status()).toBe(200);
+    await submit(current, 'short');
+    await expect(settings.getByRole('alert')).toHaveText(
+      '新しいパスワードは10文字以上1024文字以内で入力してください',
+    );
+    expect((await page.request.get('/api/me')).status()).toBe(200);
+    await submit(current, current);
+    await expect(settings.getByRole('alert')).toHaveText(
+      '現在と異なるパスワードを入力してください',
+    );
+    expect((await page.request.get('/api/me')).status()).toBe(200);
+
+    await page.route(
+      '**/api/account/password',
+      async (route) => {
+        const response = await route.fetch();
+        try {
+          expect(response.status()).toBe(200);
+          await page.evaluate(() =>
+            document.dispatchEvent(new Event('visibilitychange')),
+          );
+          await expect(
+            page.getByRole('heading', { name: 'ログイン', exact: true }),
+          ).toBeVisible();
+        } finally {
+          await route.fulfill({ response });
+        }
+      },
+      { times: 1 },
+    );
+  }
+  await submit(current, replacement);
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(
+    page.getByRole('status').filter({
+      hasText:
+        'パスワードを変更しました。新しいパスワードでログインしてください。',
+    }),
+  ).toBeVisible();
+  expect((await page.request.get('/api/me')).status()).toBe(401);
+  const loginWith = async (password: string) => {
+    await page.getByLabel('ログイン名').fill(name);
+    await page.getByLabel(/^パスワード/).fill(password);
+    await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+  };
+  if (verifyRejection) {
+    await loginWith(current);
+    await expect(page.getByRole('alert')).toContainText(
+      'ログイン名またはパスワードが正しくありません',
+    );
+  }
+  await loginWith(replacement);
+  await expect(
+    page.getByRole('button', { name: 'メニュー', exact: true }),
+  ).toBeVisible();
+}
+
 test.use({
   launchOptions: { ignoreDefaultArgs: ['--disable-back-forward-cache'] },
 });
@@ -316,6 +394,8 @@ test('personal onboarding and team switching preserve membership roles', async (
     await chooseMenu(joined, '個人設定');
     await expect(joined.getByText('架空チーム青（一般）')).toBeVisible();
     await expect(joined.getByText('架空チーム緑（管理）')).toHaveCount(0);
+    await rotatePersonalPassword(joined, guestName, true);
+    await chooseMenu(joined, '個人設定');
     await joined.getByLabel('新しいチーム名').fill(white);
     await joined
       .getByRole('button', { name: 'チームを作成', exact: true })
@@ -426,7 +506,9 @@ test('personal onboarding and team switching preserve membership roles', async (
     expect((await joined.request.get('/api/me')).status()).toBe(401);
     await joined.goto('/settings');
     await joined.getByLabel('ログイン名').fill(guestName);
-    await joined.getByLabel(/^パスワード/).fill('synthetic personal password');
+    await joined
+      .getByLabel(/^パスワード/)
+      .fill('synthetic changed personal password');
     await joined.getByRole('button', { name: 'ログイン', exact: true }).click();
     await expect(
       joined.getByRole('heading', { name: '設定', exact: true }),
@@ -489,6 +571,26 @@ test('personal onboarding and team switching preserve membership roles', async (
     await expect(
       audit.getByText('オーナーの引き継ぎ', { exact: true }),
     ).toBeVisible();
+    await chooseMenu(page, '設定');
+    await rotatePersonalPassword(page, name);
+    await joined.goto('/settings');
+    const guestSession = await joined.request.get('/api/me');
+    expect([200, 401]).toContain(guestSession.status());
+    if (guestSession.status() === 401) {
+      await joined.getByLabel('ログイン名').fill(guestName);
+      await joined
+        .getByLabel(/^パスワード/)
+        .fill('synthetic changed personal password');
+      await joined
+        .getByRole('button', { name: 'ログイン', exact: true })
+        .click();
+    }
+    await rotatePersonalPassword(
+      joined,
+      guestName,
+      false,
+      'synthetic changed personal password',
+    );
   } finally {
     await guest.close();
   }
