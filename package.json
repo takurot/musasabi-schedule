@@ -59,7 +59,7 @@
     "@types/react-dom": "19.3.0",
     "drizzle-kit": "0.31.11",
     "@cloudflare/vitest-plugin": "1.11.1",
-    "jsdom": "31.0.1",
+    "jsdom": "31.3.0",
     "@eslint/js": "10.0.1",
     "eslint-plugin-jsx-a11y-x": "0.2.1",
     "eslint-plugin-react-hooks": "7.1.1",
