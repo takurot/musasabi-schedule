@@ -14,6 +14,7 @@ import { useResource } from './hooks/useResource';
 import { useSession } from './hooks/use-session';
 import { Login } from './pages/Login';
 import { AdminSettings } from './pages/AdminSettings';
+import { PersonalPasswordSettings } from './pages/PersonalPasswordSettings';
 import { MyTeams } from './pages/Teams';
 import { AuditLogs } from './pages/AuditLogs';
 import { ManageEvent } from './pages/ManageEvent';
@@ -98,7 +99,15 @@ function AppContent({
   mode: Mode;
   setMode: (mode: Mode) => void;
 }) {
-  const { session, checking, unavailable, signedIn, signOut } = useSession();
+  const {
+    session,
+    checking,
+    unavailable,
+    signedIn,
+    signOut,
+    changePassword,
+    passwordChanged,
+  } = useSession();
   const homeGuard = useRef<HomeNavigationGuard>(null);
   const verifying = (
     <output aria-live="polite">ログイン状態を確認しています…</output>
@@ -109,12 +118,14 @@ function AppContent({
         {unavailable ? (
           <section role="alert">
             <Heading level={1}>ログイン状態を確認できません</Heading>
+            {passwordChanged && <Text>パスワードを変更しました。</Text>}
             <Button label="再読み込み" onClick={() => location.reload()} />
           </section>
         ) : session === undefined ? (
           verifying
         ) : (
           <Login
+            passwordChanged={passwordChanged}
             onLogin={(value) => {
               if (location.pathname === '/login')
                 history.replaceState(null, '', '/');
@@ -129,11 +140,15 @@ function AppContent({
       {checking && verifying}
       <HomeNavigationContext value={homeGuard}>
         <AuthenticatedContent
-          key={`${session.teamId}:${session.role}:${!!session.personal}`}
+          key={`${session.teamId}:${session.role}:${session.accountId ?? ''}`}
           session={session}
           checking={checking}
           signedIn={signedIn}
           signOut={signOut}
+          changePassword={async (accountId, current, next) => {
+            if (await changePassword(accountId, current, next))
+              history.replaceState(null, '', '/login');
+          }}
           mode={mode}
           setMode={setMode}
         />
@@ -147,10 +162,16 @@ function AuthenticatedContent({
   checking,
   signedIn,
   signOut,
+  changePassword,
   mode,
   setMode,
 }: Pick<ReturnType<typeof useSession>, 'checking' | 'signedIn' | 'signOut'> & {
   session: Session;
+  changePassword: (
+    accountId: string,
+    current: string,
+    next: string,
+  ) => Promise<void>;
   mode: Mode;
   setMode: (mode: Mode) => void;
 }) {
@@ -209,6 +230,15 @@ function AuthenticatedContent({
       }}
     />
   );
+  const accountId = session.accountId;
+  const passwordSettings = session.personal && accountId && (
+    <PersonalPasswordSettings
+      key={accountId}
+      changePassword={(current, next) =>
+        changePassword(accountId, current, next)
+      }
+    />
+  );
   const subpage =
     path === '/help' ? (
       <Help />
@@ -233,11 +263,13 @@ function AuthenticatedContent({
         teamId={session.teamId}
         teamName={active?.teamName}
         teams={teamSettings}
+        passwordSettings={passwordSettings}
       />
     ) : personalSettings ? (
       <section className="grid gap-4">
         <Heading level={1}>個人設定</Heading>
         {teamSettings}
+        {passwordSettings}
       </section>
     ) : path === '/reports' ? (
       <MonthlyReport canExport={admin} />

@@ -286,7 +286,7 @@ function Editor({
     !id || (initialMenus?.editAllowed === true && draft.status === 'scheduled');
   const [frequency, setFrequency] = useState<Frequency | 'none'>('none');
   const [weekdays, setWeekdays] = useState<string[]>([]);
-  const [endDate, setEndDate] = useState('');
+  const [endDate, setEndDate] = useState<ISODateString>();
   const [scope, setScope] = useState<EditScope>('single');
   const bulkEdit = scope !== 'single';
   const lunchEnabled = id
@@ -589,10 +589,11 @@ function Editor({
                   />
                 ))}
               </CheckboxList>
-              <TextInput
-                label="繰り返し終了日（YYYY-MM-DD）"
+              <DateInput
+                label="繰り返し終了日"
                 value={endDate}
                 onChange={setEndDate}
+                presentation="native"
                 size="lg"
                 isRequired
               />
