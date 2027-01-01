@@ -741,6 +741,18 @@ for (const role of ['admin', 'general'] as const) {
     await expect(
       page.getByRole('link', { name: '12月6日の予定に戻る' }),
     ).toHaveAttribute('href', '/schedule/2026-12-06?type=practice_game');
+    await page.goto(
+      firstEvent +
+        '?day=2026-12-06&kind=practice_game&month=2026-12&view=calendar',
+    );
+    await page.getByRole('link', { name: '12月6日の予定に戻る' }).click();
+    await expect(
+      page.getByRole('link').filter({ hasText: '午後練習' }),
+    ).toHaveCount(0);
+    await page.getByRole('link', { name: '戻る', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: '予定種別' })).toHaveValue(
+      'practice_game',
+    );
     await page.goto(firstEvent);
     await expect(page.getByRole('heading', { name: '回答一覧' })).toBeVisible();
     await expect(
