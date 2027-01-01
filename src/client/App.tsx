@@ -41,6 +41,7 @@ import {
 } from './components/HomeLink';
 import { PwaUpdate } from './pwa/PwaUpdate';
 import { validScheduleDate } from '../shared/jst';
+import { scheduleReturn } from './lib/schedule-return';
 
 function HomeIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -194,6 +195,9 @@ function AuthenticatedContent({
   }, [atLogin]);
   const edit = /^\/admin\/events\/([A-Za-z0-9_-]+)$/.exec(path);
   const match = /^\/events\/([A-Za-z0-9_-]+)$/.exec(path);
+  const monthlyReturn = match
+    ? scheduleReturn(new URLSearchParams(location.search))
+    : undefined;
   const day = /^\/schedule\/([^/]*)$/.exec(path)?.[1];
   const invalidDate = day !== undefined && !validScheduleDate(day);
   const admin = session.role === 'admin';
@@ -363,7 +367,11 @@ function AuthenticatedContent({
       <section className="mx-auto max-w-6xl px-2 pb-4 md:px-4">
         {subpage ? (
           <>
-            <HomeLink />
+            {monthlyReturn ? (
+              <HomeLink href={`/?${monthlyReturn}`} label="戻る" />
+            ) : (
+              <HomeLink />
+            )}
             {subpage}
           </>
         ) : (

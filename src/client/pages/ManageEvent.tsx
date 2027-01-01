@@ -37,7 +37,11 @@ import {
   defaultLunchMenuNumbers,
   lunchMenuNumbers,
 } from '../../shared/lunch-menu';
-import { dayDifference, previewDeadlines } from '../../shared/recurrence';
+import {
+  dayDifference,
+  occurrenceDates,
+  previewDeadlines,
+} from '../../shared/recurrence';
 import {
   emptyLunchChoice,
   EventLunchEditor,
@@ -53,6 +57,7 @@ import {
   useHomeNavigation,
 } from '../components/HomeLink';
 import { ScheduleFormDialog } from '../components/ScheduleFormDialog';
+import { scheduleReturn } from '../lib/schedule-return';
 
 type Draft = z.infer<typeof eventInput>;
 type ManagedDraft = z.infer<typeof managedEventInput>;
@@ -107,8 +112,17 @@ export function ManageEvent({ id }: { id?: string }) {
   const dayQuery = new URLSearchParams();
   if (dayContext) dayQuery.set('day', dayContext);
   if (dayContext && kind) dayQuery.set('kind', kind);
-  const eventUrl = (id: string) =>
-    `/events/${encodeURIComponent(id)}${dayContext ? `?${dayQuery}` : ''}`;
+  const eventUrl = (eventId: string, savedDate?: string) => {
+    const params = new URLSearchParams(dayQuery);
+    const monthlyReturn =
+      !id && savedDate
+        ? new URLSearchParams(kind ? { type: kind } : {})
+        : scheduleReturn(query);
+    if (savedDate) monthlyReturn?.set('month', savedDate.slice(0, 7));
+    monthlyReturn?.forEach((value, name) => params.set(name, value));
+    const search = params.toString();
+    return `/events/${encodeURIComponent(eventId)}${search ? `?${search}` : ''}`;
+  };
   const dayUrl = dayContext
     ? `/schedule/${dayContext}${kind ? `?${new URLSearchParams({ type: kind })}` : ''}`
     : undefined;
@@ -135,7 +149,9 @@ export function ManageEvent({ id }: { id?: string }) {
                     }
               }
               initialMenus={resource.data.menus}
-              onSaved={(eventId) => location.assign(eventUrl(eventId))}
+              onSaved={(eventId, savedDate) =>
+                location.assign(eventUrl(eventId, savedDate))
+              }
               cancelUrl={id ? eventUrl(id) : dayUrl}
               cancelLabel={cancelLabel}
             />
@@ -161,7 +177,7 @@ export function ScheduleRegistration({
   dismiss,
 }: {
   date?: string;
-  onSaved: (id: string) => void;
+  onSaved: (id: string, date: string) => void;
   dismiss: (pendingDate?: string) => void;
 }) {
   return (
@@ -272,7 +288,7 @@ function Editor({
   id?: string;
   initialValue: ManagedDraft;
   initialMenus: EditorData['menus'];
-  onSaved: (eventId: string) => void;
+  onSaved: (eventId: string, date: string) => void;
   cancelUrl?: string;
   cancelLabel: string;
   dismiss?: (pendingDate?: string) => void;
@@ -437,6 +453,11 @@ function Editor({
       setReview({ kind: 'prices', choices: priceChanges });
       return;
     }
+    const eventDate = validated.data.eventDate;
+    const firstOccurrence = recurrence
+      ? occurrenceDates(eventDate, recurrence)?.[0]
+      : undefined;
+    const savedDate = firstOccurrence ?? eventDate;
     pending.current = true;
     setBusy(true);
     setError('');
@@ -460,10 +481,9 @@ function Editor({
         },
         id,
       );
-      onSaved(result.id);
+      onSaved(result.id, savedDate);
     } catch (cause) {
-      if (!id && !(cause instanceof Rejected))
-        setUncertainDate(draft.eventDate);
+      if (!id && !(cause instanceof Rejected)) setUncertainDate(savedDate);
       if (cause instanceof Rejected && cause.code === 'VERSION_CONFLICT') {
         if (bulkEdit) {
           setError(

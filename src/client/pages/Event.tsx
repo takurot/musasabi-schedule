@@ -51,6 +51,7 @@ import { initialFilters, visibleRows } from '../hooks/filters';
 import { SaveQueue } from '../hooks/saveQueue';
 import { useResource } from '../hooks/useResource';
 import { eventResponseState } from '../lib/event-response';
+import { scheduleReturn } from '../lib/schedule-return';
 import {
   PhotoPreparationError,
   prepareEventPhoto,
@@ -277,7 +278,13 @@ function Editor({
   const day = params.get('day');
   const kind = params.get('kind');
   const dayContext = !!day && validScheduleDate(day);
-  const editPath = `/admin/events/${encodeURIComponent(event.id)}${dayContext ? `?${new URLSearchParams({ day, ...(kind ? { kind } : {}) })}` : ''}`;
+  const editQuery = new URLSearchParams(scheduleReturn(params));
+  if (dayContext) {
+    editQuery.set('day', day);
+    if (kind) editQuery.set('kind', kind);
+  }
+  const editSearch = editQuery.toString();
+  const editPath = `/admin/events/${encodeURIComponent(event.id)}${editSearch ? `?${editSearch}` : ''}`;
   const response = eventResponseState(event, Date.now());
 
   useEffect(() => {

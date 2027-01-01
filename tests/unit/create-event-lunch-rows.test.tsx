@@ -99,7 +99,7 @@ it('adds and removes lunch rows while submitting stable sequential numbers', asy
       [5, true],
       [6, true],
     ]);
-    expect(onSaved).toHaveBeenCalledWith('fixture');
+    expect(onSaved).toHaveBeenCalledWith('fixture', '2026-12-09');
   } finally {
     await act(async () => root.unmount());
     host.remove();
