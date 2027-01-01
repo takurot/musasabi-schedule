@@ -29,6 +29,8 @@ Playwrightはビルド済み画面をループバックで起動し、実行ご�
 
 `npm run lint` は TypeScript と JavaScript を検査します。画面の JSX には React Hooks とアクセシビリティのルールを適用します。`npm run typecheck` はブラウザー、Cloudflare Workers、Service Worker、Node.js、ユニットテスト、D1 テスト、Playwright を個別の設定で検査します。Node.js の JavaScript は JSDoc と推論で型を検査し、既存の未注釈パラメーターには暗黙の `any` を許容します。
 
+`npm run typecheck` は `@typescript/native` に割り当てた TypeScript 7 の `tsc` を使います。`typescript` は TypeScript 6 の互換パッケージを指し、typescript-eslint などが使うコンパイラ API を提供します。
+
 DB再現・分離とアクセス制限付き検証の方針は [検証環境の手順](docs/deployment.md)、TDDとTCの対応は [実装証跡](docs/verification.md) を参照してください。
 
 PR と `main` への push で CI が実行されます。`npm run test:scripts` で Node のスクリプトテストを検出し、`npm run db:check` で Drizzle のスキーマとマイグレーション履歴を検証します。SQL をインメモリ SQLite に適用し、テーブル・列・外部キー・インデックスをスキーマ定義と照合します。ビルド後は staging と production の Worker 配信設定・バックアップ設定をローカル dry-run で検証します。CIでは `npm audit --omit=dev --audit-level=high` も実行します。npm依存関係とGitHub Actionsの更新は週次のDependabot PRで確認します。CIのActionsはコミットSHAで固定し、同じPRに新しいpushがあると実行中の旧CIをキャンセルします。開発依存関係を含めて調べる場合は `npm audit` を使います。
