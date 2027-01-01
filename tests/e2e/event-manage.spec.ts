@@ -724,6 +724,21 @@ for (const role of ['admin', 'general'] as const) {
         await back.click();
         await expect(month).toContainText('2027年3月');
         await expect(event).toBeVisible();
+
+        await page.goto(
+          '/schedule/2027-02-04?month=2027-03&type=practice&view=calendar',
+        );
+        await page
+          .getByRole('link')
+          .filter({ hasText: `${title} 午前` })
+          .click();
+        await page.getByRole('link', { name: '予定を編集' }).click();
+        await page.getByLabel('予定名').fill(`${title} 午前変更`);
+        await page.getByRole('button', { name: '予定を保存' }).click();
+        await back.click();
+        await expect(month).toContainText('2027年3月');
+        await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+        await expect(kind).toHaveValue('practice');
       }
     } finally {
       for (const id of ids) {
