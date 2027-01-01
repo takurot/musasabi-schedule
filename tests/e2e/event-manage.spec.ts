@@ -610,3 +610,113 @@ test('#224 moves the highlight at midnight JST without reopening the calendar', 
   await expect(sunday).not.toHaveAttribute('aria-current', 'date');
   await expect(monday.getByText('今日', { exact: true })).toBeVisible();
 });
+
+for (const role of ['admin', 'general'] as const) {
+  test(`#218 restores monthly schedule navigation for ${role}`, async ({
+    page,
+    browser,
+    baseURL,
+  }, info) => {
+    const setup = await browser.newPage({ baseURL });
+    const ids: string[] = [];
+    const title = `架空の2月練習 ${fixtureSuffix(info)}`;
+    try {
+      await login(setup);
+      for (const [day, name] of [
+        ['03', title],
+        ['04', `${title} 午前`],
+        ['04', `${title} 午後`],
+      ]) {
+        ids.push(
+          await createEvent(setup, {
+            title: name,
+            eventDate: `2027-02-${day}`,
+            eventType: 'practice',
+            targetType: 'all',
+          }),
+        );
+      }
+
+      await page.clock.setFixedTime(new Date('2027-01-15T12:00:00+09:00'));
+      await login(page, role);
+      const month = page.getByRole('region', { name: '表示する月' });
+      const kind = page.getByRole('combobox', { name: '予定種別' });
+      const calendar = page.getByRole('button', {
+        name: 'カレンダー',
+        exact: true,
+      });
+      const list = page.getByRole('button', { name: '一覧', exact: true });
+      const back = page.getByRole('link', { name: '戻る', exact: true });
+      const single = page.getByRole('link', { name: '3日 1件', exact: true });
+      const multiple = page.getByRole('link', { name: '4日 2件', exact: true });
+
+      await expect(month).toContainText('2027年1月');
+      await page.getByRole('button', { name: '翌月' }).click();
+      await kind.selectOption('practice');
+      const event = page.getByRole('link').filter({ hasText: title }).first();
+      await event.click();
+      await expect(
+        page.getByRole('heading', { name: title, exact: true }),
+      ).toBeVisible();
+      await page.reload();
+      await back.click();
+      await expect(month).toContainText('2027年2月');
+      await expect(list).toHaveAttribute('aria-pressed', 'true');
+      await expect(kind).toHaveValue('practice');
+      await expect(event).toBeVisible();
+
+      await calendar.click();
+      await single.click();
+      await back.click();
+      await expect(month).toContainText('2027年2月');
+      await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+      await expect(kind).toHaveValue('practice');
+
+      await multiple.click();
+      await back.click();
+      await expect(month).toContainText('2027年2月');
+      await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+      await expect(kind).toHaveValue('practice');
+
+      for (const viaDay of [false, true]) {
+        await multiple.click();
+        await page
+          .getByRole('link')
+          .filter({ hasText: `${title} 午前` })
+          .click();
+        if (viaDay) {
+          await page.getByRole('link', { name: '2月4日の予定に戻る' }).click();
+          await expect(
+            page.getByRole('heading', { name: '2月4日（木）の予定' }),
+          ).toBeVisible();
+        }
+        await back.click();
+        await expect(month).toContainText('2027年2月');
+        await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+        await expect(kind).toHaveValue('practice');
+      }
+
+      await page.goto('/schedule/2027-02-04?type=practice');
+      await page
+        .getByRole('link', { name: 'ホームに戻る', exact: true })
+        .click();
+      await expect(month).toContainText('2027年2月');
+      await expect(list).toHaveAttribute('aria-pressed', 'true');
+      await expect(kind).toHaveValue('practice');
+
+      await page.goto(`/events/${ids[0]}`);
+      await page
+        .getByRole('link', { name: 'ホームに戻る', exact: true })
+        .click();
+      await expect(month).toContainText('2027年1月');
+    } finally {
+      for (const id of ids) {
+        const removed = await setup.request.delete(`/api/events/${id}`, {
+          headers: { Origin: new URL(setup.url()).origin },
+        });
+        expect(removed.ok()).toBe(true);
+      }
+      await setup.close();
+    }
+  });
+}
