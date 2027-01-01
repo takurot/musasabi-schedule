@@ -279,9 +279,11 @@ function Editor({
   const kind = params.get('kind');
   const dayContext = !!day && validScheduleDate(day);
   const monthlyReturn = scheduleReturn(params);
-  const daySearch =
-    monthlyReturn?.toString() ??
-    (kind ? new URLSearchParams({ type: kind }).toString() : '');
+  const dayQuery = new URLSearchParams(monthlyReturn);
+  if (!dayQuery.has('type') && kind && (kind === 'all' || isEventType(kind))) {
+    dayQuery.set('type', kind);
+  }
+  const daySearch = dayQuery.toString();
   const editQuery = new URLSearchParams(monthlyReturn);
   if (dayContext) {
     editQuery.set('day', day);

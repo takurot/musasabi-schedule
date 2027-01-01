@@ -27,6 +27,7 @@ import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList';
 import {
   eventRecurrenceInput,
   eventTypeLabels,
+  isEventType,
   targets,
   eventInput,
   type managedEventInput,
@@ -124,7 +125,9 @@ export function ManageEvent({ id }: { id?: string }) {
         savedMonth !== resource.data?.event.eventDate.slice(0, 7))
     ) {
       params.set('month', savedMonth);
-      if (!monthlyReturn && kind) params.set('type', kind);
+      if (!params.has('type') && kind && isEventType(kind)) {
+        params.set('type', kind);
+      }
     }
     const search = params.toString();
     return `/events/${encodeURIComponent(eventId)}${search ? `?${search}` : ''}`;

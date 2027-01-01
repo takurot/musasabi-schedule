@@ -747,6 +747,9 @@ for (const role of ['admin', 'general'] as const) {
     );
     await page.getByRole('link', { name: '12月6日の予定に戻る' }).click();
     await expect(
+      page.getByRole('link').filter({ hasText: '練習試合' }),
+    ).toBeVisible();
+    await expect(
       page.getByRole('link').filter({ hasText: '午後練習' }),
     ).toHaveCount(0);
     await page.getByRole('link', { name: '戻る', exact: true }).click();
