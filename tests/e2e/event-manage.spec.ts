@@ -500,3 +500,87 @@ test('#192 reflects a duty assignment and its removal in the monthly list', asyn
   await page.goto(month);
   await expect(row.getByText('当番：-', { exact: true })).toBeVisible();
 });
+
+test('#224 highlights schedule dates in both views and themes', async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date('2026-09-20T15:00:00Z'));
+  await login(page);
+  for (const day of [19, 20, 21, 22, 24]) {
+    await createEvent(page, {
+      title: `架空の祝日確認 ${fixtureSuffix(info)} ${day}`,
+      eventType: 'practice',
+      eventDate: `2026-09-${day}`,
+      targetType: 'all',
+    });
+  }
+  const headings = [19, 20, 21, 22, 24].map((day) =>
+    page.getByRole('heading', { level: 2, name: new RegExp(`^9月${day}日`) }),
+  );
+  const cell = (date: string) =>
+    page
+      .getByRole('list', { name: '月間カレンダー' })
+      .locator(`time[datetime="${date}"]`)
+      .locator('..');
+  const calendar = page.getByRole('button', {
+    name: 'カレンダー',
+    exact: true,
+  });
+  const list = page.getByRole('button', { name: '一覧', exact: true });
+  await page.goto('/?month=2026-09');
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await list.click();
+    const [blue, pink, green, neutral] =
+      colorScheme === 'light'
+        ? [
+            'rgb(232, 242, 252)',
+            'rgb(252, 236, 241)',
+            'rgb(230, 245, 233)',
+            'rgb(255, 255, 255)',
+          ]
+        : [
+            'rgb(32, 53, 74)',
+            'rgb(65, 42, 54)',
+            'rgb(21, 53, 30)',
+            'rgb(30, 30, 30)',
+          ];
+    const colors = [blue, pink, green, pink, neutral];
+    for (const [index, heading] of headings.entries()) {
+      await expect(heading).toHaveCSS('background-color', colors[index]);
+      await assertRenderedContrast(
+        heading,
+        `${colorScheme} list date ${index}`,
+      );
+    }
+    await expect(headings[2]).toHaveAttribute('aria-current', 'date');
+    await expect(headings[3]).toContainText('祝日');
+
+    await calendar.click();
+    for (const [index, day] of [19, 20, 21, 22, 24].entries()) {
+      const target = cell(`2026-09-${day}`);
+      await expect(target).toHaveRole('link');
+      await expect(target).toHaveCSS('background-color', colors[index]);
+      await assertRenderedContrast(
+        target,
+        `${colorScheme} calendar date ${day}`,
+      );
+    }
+    await expect(cell('2026-09-21')).toHaveAttribute('aria-current', 'date');
+    await expect(cell('2026-09-22')).toHaveAccessibleName(/祝日/);
+    await expect(cell('2026-09-23')).toHaveCSS('background-color', pink);
+    await expect(cell('2026-09-23')).toContainText('祝');
+  }
+
+  for (const [month, holiday] of [
+    ['2027-03', '2027-03-22'],
+    ['2023-04', '2023-04-29'],
+  ]) {
+    await page.goto(`/?month=${month}`);
+    await calendar.click();
+    await expect(cell(holiday)).toHaveCSS(
+      'background-color',
+      'rgb(65, 42, 54)',
+    );
+  }
+});

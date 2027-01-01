@@ -24,6 +24,9 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
 
   const detailUrl = page.url();
+  await page.getByRole('link', { name: '戻る', exact: true }).click();
+  await expect(page).toHaveURL(/\?month=2026-12&type=practice$/);
+  await page.goto(detailUrl);
   const eventPath = new URL(detailUrl).pathname;
   const menusPath = `/api${eventPath}/lunch-menus`;
   const initial = await page.request.get(menusPath);
@@ -619,3 +622,49 @@ test('compresses a large photo and keeps the saved preview after a failed replac
   await expect(preview).toHaveAttribute('src', savedSource!);
   await expect.poll(thumbnailWidth).toBeGreaterThan(0);
 });
+
+for (const registration of ['single', 'weekly'] as const) {
+  test(`#224 returns to the saved month from the new ${registration} event detail`, async ({
+    page,
+  }, info) => {
+    await login(page);
+    const title = `架空の翌月予定 ${registration} ${fixtureSuffix(info)}`;
+    await page.goto('/?month=2026-12&type=other');
+    const calendar = page.getByRole('button', {
+      name: 'カレンダー',
+      exact: true,
+    });
+    await calendar.click();
+    await page.getByRole('button', { name: '予定を登録', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '予定登録' });
+    await dialog.getByLabel('予定名').fill(title);
+    await dialog
+      .getByLabel('開催日')
+      .fill(registration === 'weekly' ? '2026-12-31' : '2027-01-16');
+    if (registration === 'weekly') {
+      await dialog.getByRole('radio', { name: '毎週', exact: true }).click();
+      await dialog
+        .getByRole('checkbox', { name: '土曜日', exact: true })
+        .check();
+      await dialog.getByLabel('繰り返し終了日').fill('2027-01-09');
+    }
+    await dialog.getByRole('button', { name: '予定を保存' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByRole('region', { name: '表示する月' }),
+    ).toContainText('2027年1月');
+
+    await page.getByRole('link', { name: '登録した予定を開く' }).click();
+    await expect(
+      page.getByRole('heading', { name: title, exact: true }),
+    ).toBeVisible();
+    await page.getByRole('link', { name: '戻る', exact: true }).click();
+    await expect(
+      page.getByRole('region', { name: '表示する月' }),
+    ).toContainText('2027年1月');
+    await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('combobox', { name: '予定種別' })).toHaveValue(
+      'other',
+    );
+  });
+}

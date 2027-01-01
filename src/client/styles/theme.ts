@@ -17,6 +17,8 @@ export const palette = {
   answerPresent: ['#1E56A0', '#244E90'],
   answerAbsent: ['#A1202B', '#9B2733'],
   answerLunch: ['#DBF2FA', '#204152'],
+  scheduleSaturday: ['#E8F2FC', '#20354A'],
+  scheduleHoliday: ['#FCECF1', '#412A36'],
 } satisfies Record<string, [string, string]>;
 
 export const musasabiTheme = defineTheme({
@@ -42,6 +44,8 @@ export const musasabiTheme = defineTheme({
     '--musasabi-answer-present': palette.answerPresent,
     '--musasabi-answer-absent': palette.answerAbsent,
     '--musasabi-answer-lunch': palette.answerLunch,
+    '--musasabi-schedule-saturday': palette.scheduleSaturday,
+    '--musasabi-schedule-holiday': palette.scheduleHoliday,
     '--musasabi-tap': '2.75rem',
     '--musasabi-kpi': '"JetBrains Mono", ui-monospace, monospace',
   },

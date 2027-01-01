@@ -3,8 +3,10 @@ const jst = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Tokyo',
   year: 'numeric',
   month: '2-digit',
+  day: '2-digit',
 });
-export const currentMonth = (now = new Date()) => jst.format(now).slice(0, 7);
+export const currentDate = (now = new Date()) => jst.format(now);
+export const currentMonth = (now = new Date()) => currentDate(now).slice(0, 7);
 export const validMonth = (value: string) => monthPattern.test(value);
 export function validScheduleDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !validMonth(value.slice(0, 7)))
