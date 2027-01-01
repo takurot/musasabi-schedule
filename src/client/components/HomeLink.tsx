@@ -33,7 +33,13 @@ export function useHomeNavigation() {
   };
 }
 
-export function HomeLink({ href = '/' }: { href?: string }) {
+export function HomeLink({
+  href = '/',
+  label = 'ホームに戻る',
+}: {
+  href?: string;
+  label?: string;
+}) {
   const onClick = useHomeNavigation();
   return (
     <a
@@ -41,7 +47,7 @@ export function HomeLink({ href = '/' }: { href?: string }) {
       onClick={onClick}
       className="flex min-h-tap w-fit items-center rounded-lg text-accent underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
     >
-      ホームに戻る
+      {label}
     </a>
   );
 }

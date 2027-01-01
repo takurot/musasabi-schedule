@@ -15,11 +15,17 @@ import {
 } from '../../shared/answer-counts';
 import { attendanceLabels } from '../../shared/answer-options';
 import { eventTypeLabels, isEventType } from '../../shared/event-input';
-import { currentMonth, moveMonth, validMonth } from '../../shared/jst';
+import {
+  currentDate,
+  currentMonth,
+  moveMonth,
+  validMonth,
+} from '../../shared/jst';
 import type { MonthlyEvent } from '../../shared/schemas';
 import { api } from '../api/client';
 import { HomeLink } from '../components/HomeLink';
 import { useResource } from '../hooks/useResource';
+import { isJapaneseHoliday } from '../lib/japanese-holidays';
 import { ScheduleRegistration } from './ManageEvent';
 
 const readCreationMonth = (date: string) =>
@@ -28,10 +34,32 @@ const readCreationMonth = (date: string) =>
 const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
 const dayLabel = (date: string) =>
   `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日（${weekdays[new Date(`${date}T00:00:00Z`).getUTCDay()]}）`;
-const eventPath = (id: string, day?: string, kind = 'all') => {
+const eventPath = (
+  id: string,
+  day?: string,
+  kind = 'all',
+  monthlyReturn?: URLSearchParams,
+) => {
+  const params = new URLSearchParams(monthlyReturn);
+  if (day) {
+    params.set('day', day);
+    params.set('kind', kind);
+  }
   const path = `/events/${encodeURIComponent(id)}`;
-  return day ? `${path}?${new URLSearchParams({ day, kind })}` : path;
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
 };
+
+function scheduleDay(date: string, today: string) {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  const holiday = isJapaneseHoliday(date);
+  const current = date === today ? 'date' : undefined;
+  let background;
+  if (current) background = 'bg-schedule-success-surface';
+  else if (holiday || weekday === 0) background = 'bg-schedule-holiday';
+  else if (weekday === 6) background = 'bg-schedule-saturday';
+  return { current, holiday, background } as const;
+}
 const links =
   'min-h-tap rounded-lg text-primary focus-visible:outline-2 focus-visible:outline-accent';
 const statusLabels = { scheduled: '予定', cancelled: '中止', finished: '終了' };
@@ -115,10 +143,12 @@ function EventList({
   events,
   date,
   kind,
+  today,
 }: {
   events: MonthlyEvent[];
   date?: string;
   kind: string;
+  today: string;
 }) {
   if (date) return <EventRows events={events} day={date} kind={kind} />;
 
@@ -130,18 +160,28 @@ function EventList({
   }
   return (
     <VStack gap={3}>
-      {[...byDate].map(([day, rows]) => (
-        <section key={day} aria-labelledby={`schedule-${day}`}>
-          <Heading
-            level={2}
-            id={`schedule-${day}`}
-            className="border-b border-border bg-surface px-2 py-1"
-          >
-            <time dateTime={day}>{dayLabel(day)}</time>
-          </Heading>
-          <EventRows events={rows} kind={kind} />
-        </section>
-      ))}
+      {[...byDate].map(([day, rows]) => {
+        const { current, holiday, background } = scheduleDay(day, today);
+        return (
+          <section key={day} aria-labelledby={`schedule-${day}`}>
+            <Heading
+              level={2}
+              id={`schedule-${day}`}
+              aria-current={current}
+              className={`border-b border-border px-2 py-1 ${background ?? 'bg-surface'}`}
+            >
+              <time dateTime={day}>{dayLabel(day)}</time>
+              {holiday && ' 祝日'}
+              {current && (
+                <small className="ms-2" aria-hidden="true">
+                  今日
+                </small>
+              )}
+            </Heading>
+            <EventRows events={rows} kind={kind} />
+          </section>
+        );
+      })}
     </VStack>
   );
 }
@@ -149,10 +189,12 @@ function CalendarGrid({
   month,
   events,
   kind,
+  today,
 }: {
   month: string;
   events: MonthlyEvent[];
   kind: string;
+  today: string;
 }) {
   const first = new Date(`${month}-01T00:00:00Z`);
   const days =
@@ -178,19 +220,40 @@ function CalendarGrid({
           entries.length === 1
             ? eventPath(entries[0].id, date, kind)
             : `/schedule/${date}?type=${encodeURIComponent(kind)}`;
+        const { current, holiday, background } = scheduleDay(date, today);
+        const label = (
+          <>
+            <time dateTime={date}>
+              {day}
+              {holiday && (
+                <>
+                  <small aria-hidden="true">祝</small>
+                  <small className="sr-only"> 祝日</small>
+                </>
+              )}
+            </time>
+            {current && <small aria-hidden="true">今日</small>}
+          </>
+        );
         return (
           <li key={day} className="min-w-0 text-center">
             {entries.length ? (
               <a
-                aria-label={`${day}日 ${entries.length}件`}
+                aria-label={`${day}日${holiday ? ' 祝日' : ''} ${entries.length}件`}
+                aria-current={current}
                 href={path}
-                className={`grid content-center border border-border bg-surface ${links}`}
+                className={`grid h-full content-center border border-border ${background ?? 'bg-surface'} ${links}`}
               >
-                {day}
+                {label}
                 <small>{entries.length}件</small>
               </a>
             ) : (
-              <p className="grid min-h-tap content-center">{day}</p>
+              <p
+                aria-current={current}
+                className={`grid h-full min-h-tap content-center rounded-lg ${background ?? ''}`}
+              >
+                {label}
+              </p>
             )}
           </li>
         );
@@ -223,7 +286,28 @@ export function Dashboard({
       (requested && validMonth(requested) ? requested : currentMonth())
     );
   });
-  const [calendar, setCalendar] = useState(false);
+  const [calendar, setCalendar] = useState(
+    () =>
+      !date && new URLSearchParams(location.search).get('view') === 'calendar',
+  );
+  const [today, setToday] = useState(currentDate);
+  useEffect(() => {
+    let timer: number | undefined;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      const date = currentDate(now);
+      setToday(date);
+      const midnight = Date.parse(`${date}T00:00:00+09:00`) + 86_400_000;
+      timer = window.setTimeout(refresh, midnight - now.getTime());
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
   const [kind, setKind] = useState(() => {
     const requested = new URLSearchParams(location.search).get('type') ?? 'all';
     return isEventType(requested) ? requested : 'all';
@@ -252,7 +336,7 @@ export function Dashboard({
   }, [date]);
 
   const [registering, setRegistering] = useState(false);
-  const [createdEvent, setCreatedEvent] = useState<string>();
+  const [createdEventPath, setCreatedEventPath] = useState<string>();
   const [pendingCreation, setPendingCreation] = useState<string>();
   const creationReadback = useResource(
     pendingCreation ?? '',
@@ -368,7 +452,7 @@ export function Dashboard({
                     isDisabled={!!pendingCreation && !creationReadback.data}
                     onClick={() => {
                       setRegistering(true);
-                      setCreatedEvent(undefined);
+                      setCreatedEventPath(undefined);
                       setPendingCreation(undefined);
                     }}
                     className="md:ms-auto"
@@ -401,13 +485,10 @@ export function Dashboard({
                   )}
                 </section>
               )}
-              {createdEvent && (
+              {createdEventPath && (
                 <p role="status">
                   予定を登録しました。{' '}
-                  <a
-                    href={eventPath(createdEvent, date, kind)}
-                    className={links}
-                  >
+                  <a href={createdEventPath} className={links}>
                     登録した予定を開く
                   </a>
                 </p>
@@ -420,9 +501,19 @@ export function Dashboard({
               ) : !data ? (
                 <p role="status">予定を読み込み中…</p>
               ) : calendar ? (
-                <CalendarGrid month={month} events={events} kind={kind} />
+                <CalendarGrid
+                  month={month}
+                  events={events}
+                  kind={kind}
+                  today={today}
+                />
               ) : events.length > 0 ? (
-                <EventList events={events} date={date} kind={kind} />
+                <EventList
+                  events={events}
+                  date={date}
+                  kind={kind}
+                  today={today}
+                />
               ) : null}
             </VStack>
           </section>
@@ -436,10 +527,17 @@ export function Dashboard({
                   retry();
                 }
               }}
-              onSaved={(id) => {
+              onSaved={(id, savedDate) => {
+                const savedMonth = savedDate.slice(0, 7);
                 setRegistering(false);
-                setCreatedEvent(id);
-                retry();
+                const monthlyReturn = new URLSearchParams({
+                  month: savedMonth,
+                  type: kind,
+                  ...(calendar && { view: 'calendar' }),
+                });
+                setCreatedEventPath(eventPath(id, date, kind, monthlyReturn));
+                if (!date && savedMonth !== month) setMonth(savedMonth);
+                else retry();
               }}
             />
           )}
