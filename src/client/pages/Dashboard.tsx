@@ -46,20 +46,18 @@ const eventPath = (
     params.set('kind', kind);
   }
   const path = `/events/${encodeURIComponent(id)}`;
-  return params.size ? `${path}?${params}` : path;
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
 };
 
 function scheduleDay(date: string, today: string) {
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
   const holiday = isJapaneseHoliday(date);
   const current = date === today ? 'date' : undefined;
-  const background = current
-    ? 'bg-schedule-success-surface'
-    : holiday || weekday === 0
-      ? 'bg-schedule-holiday'
-      : weekday === 6
-        ? 'bg-schedule-saturday'
-        : undefined;
+  let background;
+  if (current) background = 'bg-schedule-success-surface';
+  else if (holiday || weekday === 0) background = 'bg-schedule-holiday';
+  else if (weekday === 6) background = 'bg-schedule-saturday';
   return { current, holiday, background } as const;
 }
 const links =
@@ -174,6 +172,11 @@ function EventList({
             >
               <time dateTime={day}>{dayLabel(day)}</time>
               {holiday && ' 祝日'}
+              {current && (
+                <small className="ms-2" aria-hidden="true">
+                  今日
+                </small>
+              )}
             </Heading>
             <EventRows events={rows} kind={kind} />
           </section>
@@ -219,15 +222,18 @@ function CalendarGrid({
             : `/schedule/${date}?type=${encodeURIComponent(kind)}`;
         const { current, holiday, background } = scheduleDay(date, today);
         const label = (
-          <time dateTime={date}>
-            {day}
-            {holiday && (
-              <>
-                <small aria-hidden="true">祝</small>
-                <small className="sr-only"> 祝日</small>
-              </>
-            )}
-          </time>
+          <>
+            <time dateTime={date}>
+              {day}
+              {holiday && (
+                <>
+                  <small aria-hidden="true">祝</small>
+                  <small className="sr-only"> 祝日</small>
+                </>
+              )}
+            </time>
+            {current && <small aria-hidden="true">今日</small>}
+          </>
         );
         return (
           <li key={day} className="min-w-0 text-center">
@@ -236,7 +242,7 @@ function CalendarGrid({
                 aria-label={`${day}日${holiday ? ' 祝日' : ''} ${entries.length}件`}
                 aria-current={current}
                 href={path}
-                className={`grid content-center border border-border ${background ?? 'bg-surface'} ${links}`}
+                className={`grid h-full content-center border border-border ${background ?? 'bg-surface'} ${links}`}
               >
                 {label}
                 <small>{entries.length}件</small>
@@ -244,7 +250,7 @@ function CalendarGrid({
             ) : (
               <p
                 aria-current={current}
-                className={`grid min-h-tap content-center rounded-lg ${background ?? ''}`}
+                className={`grid h-full min-h-tap content-center rounded-lg ${background ?? ''}`}
               >
                 {label}
               </p>
@@ -284,7 +290,24 @@ export function Dashboard({
     () =>
       !date && new URLSearchParams(location.search).get('view') === 'calendar',
   );
-  const today = currentDate();
+  const [today, setToday] = useState(currentDate);
+  useEffect(() => {
+    let timer: number | undefined;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      const date = currentDate(now);
+      setToday(date);
+      const midnight = Date.parse(`${date}T00:00:00+09:00`) + 86_400_000;
+      timer = window.setTimeout(refresh, midnight - now.getTime());
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
   const [kind, setKind] = useState(() => {
     const requested = new URLSearchParams(location.search).get('type') ?? 'all';
     return isEventType(requested) ? requested : 'all';
@@ -313,10 +336,7 @@ export function Dashboard({
   }, [date]);
 
   const [registering, setRegistering] = useState(false);
-  const [createdEvent, setCreatedEvent] = useState<{
-    id: string;
-    month: string;
-  }>();
+  const [createdEventPath, setCreatedEventPath] = useState<string>();
   const [pendingCreation, setPendingCreation] = useState<string>();
   const creationReadback = useResource(
     pendingCreation ?? '',
@@ -432,7 +452,7 @@ export function Dashboard({
                     isDisabled={!!pendingCreation && !creationReadback.data}
                     onClick={() => {
                       setRegistering(true);
-                      setCreatedEvent(undefined);
+                      setCreatedEventPath(undefined);
                       setPendingCreation(undefined);
                     }}
                     className="md:ms-auto"
@@ -465,22 +485,10 @@ export function Dashboard({
                   )}
                 </section>
               )}
-              {createdEvent && (
+              {createdEventPath && (
                 <p role="status">
                   予定を登録しました。{' '}
-                  <a
-                    href={eventPath(
-                      createdEvent.id,
-                      date,
-                      kind,
-                      new URLSearchParams({
-                        month: createdEvent.month,
-                        type: kind,
-                        ...(calendar && { view: 'calendar' }),
-                      }),
-                    )}
-                    className={links}
-                  >
+                  <a href={createdEventPath} className={links}>
                     登録した予定を開く
                   </a>
                 </p>
@@ -522,7 +530,12 @@ export function Dashboard({
               onSaved={(id, savedDate) => {
                 const savedMonth = savedDate.slice(0, 7);
                 setRegistering(false);
-                setCreatedEvent({ id, month: savedMonth });
+                const monthlyReturn = new URLSearchParams({
+                  month: savedMonth,
+                  type: kind,
+                  ...(calendar && { view: 'calendar' }),
+                });
+                setCreatedEventPath(eventPath(id, date, kind, monthlyReturn));
                 if (!date && savedMonth !== month) setMonth(savedMonth);
                 else retry();
               }}

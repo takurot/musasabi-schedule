@@ -37,7 +37,7 @@ export const musasabiTheme = {
     "--musasabi-answer-present": "light-dark(#1E56A0, #244E90)",
     "--musasabi-answer-absent": "light-dark(#A1202B, #9B2733)",
     "--musasabi-answer-lunch": "light-dark(#DBF2FA, #204152)",
-    "--musasabi-schedule-saturday": "light-dark(#E8F2FC, #20354A)",
+    "--musasabi-schedule-saturday": "light-dark(#E8F2FC, #203247)",
     "--musasabi-schedule-holiday": "light-dark(#FCECF1, #412A36)",
     "--musasabi-tap": "2.75rem",
     "--musasabi-kpi": "\"JetBrains Mono\", ui-monospace, monospace"

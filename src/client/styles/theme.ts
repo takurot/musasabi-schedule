@@ -17,7 +17,7 @@ export const palette = {
   answerPresent: ['#1E56A0', '#244E90'],
   answerAbsent: ['#A1202B', '#9B2733'],
   answerLunch: ['#DBF2FA', '#204152'],
-  scheduleSaturday: ['#E8F2FC', '#20354A'],
+  scheduleSaturday: ['#E8F2FC', '#203247'],
   scheduleHoliday: ['#FCECF1', '#412A36'],
 } satisfies Record<string, [string, string]>;
 

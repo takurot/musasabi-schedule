@@ -112,16 +112,16 @@ export function ManageEvent({ id }: { id?: string }) {
   const dayQuery = new URLSearchParams();
   if (dayContext) dayQuery.set('day', dayContext);
   if (dayContext && kind) dayQuery.set('kind', kind);
-  const eventUrl = (id: string, savedDate?: string) => {
+  const eventUrl = (eventId: string, savedDate?: string) => {
     const params = new URLSearchParams(dayQuery);
-    const monthlyReturn = savedDate
-      ? new URLSearchParams({
-          month: savedDate.slice(0, 7),
-          ...(kind && { type: kind }),
-        })
-      : scheduleReturn(query);
+    const monthlyReturn =
+      !id && savedDate
+        ? new URLSearchParams(kind ? { type: kind } : {})
+        : scheduleReturn(query);
+    if (savedDate) monthlyReturn?.set('month', savedDate.slice(0, 7));
     monthlyReturn?.forEach((value, name) => params.set(name, value));
-    return `/events/${encodeURIComponent(id)}${params.size ? `?${params}` : ''}`;
+    const search = params.toString();
+    return `/events/${encodeURIComponent(eventId)}${search ? `?${search}` : ''}`;
   };
   const dayUrl = dayContext
     ? `/schedule/${dayContext}${kind ? `?${new URLSearchParams({ type: kind })}` : ''}`
@@ -150,7 +150,7 @@ export function ManageEvent({ id }: { id?: string }) {
               }
               initialMenus={resource.data.menus}
               onSaved={(eventId, savedDate) =>
-                location.assign(eventUrl(eventId, id ? undefined : savedDate))
+                location.assign(eventUrl(eventId, savedDate))
               }
               cancelUrl={id ? eventUrl(id) : dayUrl}
               cancelLabel={cancelLabel}
@@ -453,6 +453,11 @@ function Editor({
       setReview({ kind: 'prices', choices: priceChanges });
       return;
     }
+    const eventDate = validated.data.eventDate;
+    const firstOccurrence = recurrence
+      ? occurrenceDates(eventDate, recurrence)?.[0]
+      : undefined;
+    const savedDate = firstOccurrence ?? eventDate;
     pending.current = true;
     setBusy(true);
     setError('');
@@ -476,13 +481,9 @@ function Editor({
         },
         id,
       );
-      const firstOccurrence = recurrence
-        ? occurrenceDates(input.eventDate, recurrence)?.[0]
-        : undefined;
-      onSaved(result.id, firstOccurrence ?? input.eventDate);
+      onSaved(result.id, savedDate);
     } catch (cause) {
-      if (!id && !(cause instanceof Rejected))
-        setUncertainDate(draft.eventDate);
+      if (!id && !(cause instanceof Rejected)) setUncertainDate(savedDate);
       if (cause instanceof Rejected && cause.code === 'VERSION_CONFLICT') {
         if (bulkEdit) {
           setError(

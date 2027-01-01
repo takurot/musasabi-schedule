@@ -283,7 +283,8 @@ function Editor({
     editQuery.set('day', day);
     if (kind) editQuery.set('kind', kind);
   }
-  const editPath = `/admin/events/${encodeURIComponent(event.id)}${editQuery.size ? `?${editQuery}` : ''}`;
+  const editSearch = editQuery.toString();
+  const editPath = `/admin/events/${encodeURIComponent(event.id)}${editSearch ? `?${editSearch}` : ''}`;
   const response = eventResponseState(event, Date.now());
 
   useEffect(() => {

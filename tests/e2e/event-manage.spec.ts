@@ -540,7 +540,7 @@ test('#224 highlights schedule dates in both views and themes', async ({
             'rgb(255, 255, 255)',
           ]
         : [
-            'rgb(32, 53, 74)',
+            'rgb(32, 50, 71)',
             'rgb(65, 42, 54)',
             'rgb(21, 53, 30)',
             'rgb(30, 30, 30)',
@@ -554,6 +554,7 @@ test('#224 highlights schedule dates in both views and themes', async ({
       );
     }
     await expect(headings[2]).toHaveAttribute('aria-current', 'date');
+    await expect(headings[2].getByText('今日', { exact: true })).toBeVisible();
     await expect(headings[3]).toContainText('祝日');
 
     await calendar.click();
@@ -565,8 +566,15 @@ test('#224 highlights schedule dates in both views and themes', async ({
         target,
         `${colorScheme} calendar date ${day}`,
       );
+      await assertRenderedContrast(
+        target.getByText(/^\d+件$/),
+        `${colorScheme} calendar count ${day}`,
+      );
     }
     await expect(cell('2026-09-21')).toHaveAttribute('aria-current', 'date');
+    await expect(
+      cell('2026-09-21').getByText('今日', { exact: true }),
+    ).toBeVisible();
     await expect(cell('2026-09-22')).toHaveAccessibleName(/祝日/);
     await expect(cell('2026-09-23')).toHaveCSS('background-color', pink);
     await expect(cell('2026-09-23')).toContainText('祝');
@@ -583,4 +591,22 @@ test('#224 highlights schedule dates in both views and themes', async ({
       'rgb(65, 42, 54)',
     );
   }
+});
+
+test('#224 moves the highlight at midnight JST without reopening the calendar', async ({
+  page,
+}) => {
+  await login(page);
+  await page.clock.install({ time: new Date('2027-05-09T14:59:00Z') });
+  await page.clock.pauseAt(new Date('2027-05-09T14:59:30Z'));
+  await page.goto('/?month=2027-05&view=calendar');
+  const calendar = page.getByRole('list', { name: '月間カレンダー' });
+  const sunday = calendar.locator('time[datetime="2027-05-09"]').locator('..');
+  const monday = calendar.locator('time[datetime="2027-05-10"]').locator('..');
+  await expect(sunday).toHaveAttribute('aria-current', 'date');
+
+  await page.clock.fastForward(30_000);
+  await expect(monday).toHaveAttribute('aria-current', 'date');
+  await expect(sunday).not.toHaveAttribute('aria-current', 'date');
+  await expect(monday.getByText('今日', { exact: true })).toBeVisible();
 });

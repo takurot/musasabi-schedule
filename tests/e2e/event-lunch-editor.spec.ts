@@ -1,7 +1,13 @@
 import { e2eNow } from './clock';
 import { login } from './login';
 import { fixtureSuffix } from './fixture-name';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
+
+async function fillWeeklyRegistration(dialog: Locator) {
+  await dialog.getByRole('radio', { name: '毎週', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: '土曜日', exact: true }).check();
+  await dialog.getByLabel('繰り返し終了日').fill('2027-01-09');
+}
 
 test.beforeEach(async ({ page }) => page.clock.setFixedTime(new Date(e2eNow)));
 
@@ -271,55 +277,62 @@ test('registers without leaving the calendar and guards unsaved input', async ({
   ).toBeVisible();
 });
 
-test('reconciles an unknown registration against the submitted month before reopening', async ({
-  page,
-}, info) => {
-  await login(page);
-  await page.goto('/?month=2026-12');
+for (const registration of ['single', 'weekly'] as const) {
+  test(`#224 reconciles an unknown ${registration} registration against the saved month before reopening`, async ({
+    page,
+  }, info) => {
+    await login(page);
+    await page.goto('/?month=2026-12');
 
-  let releaseReadback!: () => void;
-  const readback = new Promise<void>((resolve) => {
-    releaseReadback = resolve;
-  });
-  await page.route('**/api/admin/operations/*', (route) => route.abort());
-  await page.route('**/api/events?month=2027-01', async (route) => {
-    await readback;
-    await route.continue();
-  });
-  await page.route('**/api/events', async (route) => {
-    const committed = await route.fetch();
-    expect(committed.status()).toBe(200);
-    await route.abort();
-  });
+    let releaseReadback!: () => void;
+    const readback = new Promise<void>((resolve) => {
+      releaseReadback = resolve;
+    });
+    await page.route('**/api/admin/operations/*', (route) => route.abort());
+    await page.route('**/api/events?month=2027-01', async (route) => {
+      await readback;
+      await route.continue();
+    });
+    await page.route('**/api/events', async (route) => {
+      const committed = await route.fetch();
+      expect(committed.status()).toBe(200);
+      await route.abort();
+    });
 
-  const open = page.getByRole('button', { name: '予定を登録', exact: true });
-  const title = `結果を再確認する架空予定 ${fixtureSuffix(info)}`;
-  try {
-    await open.click();
-    const dialog = page.getByRole('dialog', { name: '予定登録' });
-    await dialog.getByLabel('予定名').fill(title);
-    await dialog.getByLabel('開催日').fill('2027-01-02');
-    await dialog.getByRole('button', { name: '予定を保存' }).click();
-    await expect(dialog.getByText(/保存結果を確認できません/)).toBeVisible();
-    await expect(
-      dialog.getByRole('button', { name: '予定を保存' }),
-    ).toBeDisabled();
-    await dialog
-      .getByRole('button', { name: 'キャンセル', exact: true })
-      .click();
-    const discard = dialog.getByRole('button', { name: '破棄する' });
-    await expect(discard).toBeVisible();
-    await discard.click();
-    await expect(dialog).toHaveCount(0);
-    await expect(open).toBeDisabled();
-    await expect(page.getByText('登録先の予定を取得しています…')).toBeVisible();
-  } finally {
-    releaseReadback();
-  }
-  await expect(open).toBeEnabled();
-  await page.getByRole('link', { name: /1月2日.*の予定/ }).click();
-  await expect(page.getByRole('link', { name: title })).toBeVisible();
-});
+    const open = page.getByRole('button', { name: '予定を登録', exact: true });
+    const title = `結果を再確認する架空予定 ${registration} ${fixtureSuffix(info)}`;
+    try {
+      await open.click();
+      const dialog = page.getByRole('dialog', { name: '予定登録' });
+      await dialog.getByLabel('予定名').fill(title);
+      await dialog
+        .getByLabel('開催日')
+        .fill(registration === 'weekly' ? '2026-12-31' : '2027-01-02');
+      if (registration === 'weekly') await fillWeeklyRegistration(dialog);
+      await dialog.getByRole('button', { name: '予定を保存' }).click();
+      await expect(dialog.getByText(/保存結果を確認できません/)).toBeVisible();
+      await expect(
+        dialog.getByRole('button', { name: '予定を保存' }),
+      ).toBeDisabled();
+      await dialog
+        .getByRole('button', { name: 'キャンセル', exact: true })
+        .click();
+      const discard = dialog.getByRole('button', { name: '破棄する' });
+      await expect(discard).toBeVisible();
+      await discard.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(open).toBeDisabled();
+      await expect(
+        page.getByText('登録先の予定を取得しています…'),
+      ).toBeVisible();
+    } finally {
+      releaseReadback();
+    }
+    await expect(open).toBeEnabled();
+    await page.getByRole('link', { name: /1月2日.*の予定/ }).click();
+    await expect(page.getByRole('link', { name: title })).toBeVisible();
+  });
+}
 
 test('registers only checked lunch numbers and reflects them in answers and totals', async ({
   page,
@@ -627,6 +640,11 @@ for (const registration of ['single', 'weekly'] as const) {
   test(`#224 returns to the saved month from the new ${registration} event detail`, async ({
     page,
   }, info) => {
+    if (registration === 'single') {
+      await page.addInitScript(() => {
+        Reflect.deleteProperty(URLSearchParams.prototype, 'size');
+      });
+    }
     await login(page);
     const title = `架空の翌月予定 ${registration} ${fixtureSuffix(info)}`;
     await page.goto('/?month=2026-12&type=other');
@@ -641,30 +659,45 @@ for (const registration of ['single', 'weekly'] as const) {
     await dialog
       .getByLabel('開催日')
       .fill(registration === 'weekly' ? '2026-12-31' : '2027-01-16');
-    if (registration === 'weekly') {
-      await dialog.getByRole('radio', { name: '毎週', exact: true }).click();
-      await dialog
-        .getByRole('checkbox', { name: '土曜日', exact: true })
-        .check();
-      await dialog.getByLabel('繰り返し終了日').fill('2027-01-09');
-    }
+    if (registration === 'weekly') await fillWeeklyRegistration(dialog);
     await dialog.getByRole('button', { name: '予定を保存' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(
       page.getByRole('region', { name: '表示する月' }),
     ).toContainText('2027年1月');
 
+    await page.getByRole('button', { name: '一覧', exact: true }).click();
+    const filter = page.getByRole('combobox', { name: '予定種別' });
+    await filter.selectOption('practice');
+
     await page.getByRole('link', { name: '登録した予定を開く' }).click();
     await expect(
       page.getByRole('heading', { name: title, exact: true }),
     ).toBeVisible();
+    const detail = page.url();
     await page.getByRole('link', { name: '戻る', exact: true }).click();
     await expect(
       page.getByRole('region', { name: '表示する月' }),
     ).toContainText('2027年1月');
     await expect(calendar).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('combobox', { name: '予定種別' })).toHaveValue(
-      'other',
-    );
+    await expect(filter).toHaveValue('other');
+
+    if (registration === 'single') {
+      await page.goto(detail);
+      await page.getByRole('link', { name: '予定を編集' }).click();
+      await page.getByLabel('開催日').fill('2027-02-16');
+      await page
+        .getByRole('button', { name: '予定を保存', exact: true })
+        .click();
+      await expect(
+        page.getByRole('heading', { name: title, exact: true }),
+      ).toBeVisible();
+      await page.getByRole('link', { name: '戻る', exact: true }).click();
+      await expect(
+        page.getByRole('region', { name: '表示する月' }),
+      ).toContainText('2027年2月');
+      await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+      await expect(filter).toHaveValue('other');
+    }
   });
 }
