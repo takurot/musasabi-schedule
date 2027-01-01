@@ -17,7 +17,7 @@
     "test:e2e": "playwright test",
     "format:check": "prettier --check .",
     "lint": "eslint .",
-    "typecheck": "tsc -b --noEmit",
+    "typecheck": "node ./node_modules/@typescript/native/bin/tsc -b --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:check": "node scripts/check-migrations.mjs",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
