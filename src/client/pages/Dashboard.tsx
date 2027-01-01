@@ -26,6 +26,7 @@ import { api } from '../api/client';
 import { HomeLink } from '../components/HomeLink';
 import { useResource } from '../hooks/useResource';
 import { isJapaneseHoliday } from '../lib/japanese-holidays';
+import { scheduleReturn } from '../lib/schedule-return';
 import { ScheduleRegistration } from './ManageEvent';
 
 const readCreationMonth = (date: string) =>
@@ -78,10 +79,12 @@ function EventRows({
   events,
   day,
   kind,
+  monthlyReturn,
 }: {
   events: MonthlyEvent[];
   day?: string;
   kind: string;
+  monthlyReturn?: URLSearchParams;
 }) {
   return (
     <List density="compact" edge="flush" hasDividers aria-label="予定一覧">
@@ -91,7 +94,7 @@ function EventRows({
           label={
             <a
               className={`grid min-w-0 content-center grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 p-2 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-start ${links}`}
-              href={eventPath(event.id, day, kind)}
+              href={eventPath(event.id, day, kind, monthlyReturn)}
             >
               <Text color="secondary" className="whitespace-nowrap">
                 {day
@@ -144,13 +147,23 @@ function EventList({
   date,
   kind,
   today,
+  monthlyReturn,
 }: {
   events: MonthlyEvent[];
   date?: string;
   kind: string;
   today: string;
+  monthlyReturn?: URLSearchParams;
 }) {
-  if (date) return <EventRows events={events} day={date} kind={kind} />;
+  if (date)
+    return (
+      <EventRows
+        events={events}
+        day={date}
+        kind={kind}
+        monthlyReturn={monthlyReturn}
+      />
+    );
 
   const byDate = new Map<string, MonthlyEvent[]>();
   for (const event of events) {
@@ -178,7 +191,11 @@ function EventList({
                 </small>
               )}
             </Heading>
-            <EventRows events={rows} kind={kind} />
+            <EventRows
+              events={rows}
+              kind={kind}
+              monthlyReturn={monthlyReturn}
+            />
           </section>
         );
       })}
@@ -190,11 +207,13 @@ function CalendarGrid({
   events,
   kind,
   today,
+  monthlyReturn,
 }: {
   month: string;
   events: MonthlyEvent[];
   kind: string;
   today: string;
+  monthlyReturn: URLSearchParams;
 }) {
   const first = new Date(`${month}-01T00:00:00Z`);
   const days =
@@ -218,8 +237,8 @@ function CalendarGrid({
           entries = events.filter((e) => e.eventDate === date);
         const path =
           entries.length === 1
-            ? eventPath(entries[0].id, date, kind)
-            : `/schedule/${date}?type=${encodeURIComponent(kind)}`;
+            ? eventPath(entries[0].id, date, kind, monthlyReturn)
+            : `/schedule/${date}?${monthlyReturn}`;
         const { current, holiday, background } = scheduleDay(date, today);
         const label = (
           <>
@@ -342,7 +361,14 @@ export function Dashboard({
     pendingCreation ?? '',
     readCreationMonth,
   );
-  const monthPath = `/?${new URLSearchParams({ month, type: kind })}`;
+  const displayedMonth = new URLSearchParams({
+    month,
+    type: kind,
+    ...(calendar && { view: 'calendar' }),
+  });
+  const monthlyReturn = date
+    ? scheduleReturn(new URLSearchParams(location.search))
+    : displayedMonth;
 
   return (
     <Layout>
@@ -368,7 +394,10 @@ export function Dashboard({
             />
           )}
           {date ? (
-            <HomeLink href={monthPath} />
+            <HomeLink
+              href={`/?${monthlyReturn ?? displayedMonth}`}
+              label={monthlyReturn ? '戻る' : undefined}
+            />
           ) : (
             <HStack gap={2} vAlign="center" wrap="wrap">
               <HStack
@@ -506,6 +535,7 @@ export function Dashboard({
                   events={events}
                   kind={kind}
                   today={today}
+                  monthlyReturn={displayedMonth}
                 />
               ) : events.length > 0 ? (
                 <EventList
@@ -513,6 +543,7 @@ export function Dashboard({
                   date={date}
                   kind={kind}
                   today={today}
+                  monthlyReturn={monthlyReturn}
                 />
               ) : null}
             </VStack>
@@ -530,12 +561,11 @@ export function Dashboard({
               onSaved={(id, savedDate) => {
                 const savedMonth = savedDate.slice(0, 7);
                 setRegistering(false);
-                const monthlyReturn = new URLSearchParams({
-                  month: savedMonth,
-                  type: kind,
-                  ...(calendar && { view: 'calendar' }),
-                });
-                setCreatedEventPath(eventPath(id, date, kind, monthlyReturn));
+                const savedReturn = new URLSearchParams(
+                  monthlyReturn ?? displayedMonth,
+                );
+                savedReturn.set('month', savedMonth);
+                setCreatedEventPath(eventPath(id, date, kind, savedReturn));
                 if (!date && savedMonth !== month) setMonth(savedMonth);
                 else retry();
               }}

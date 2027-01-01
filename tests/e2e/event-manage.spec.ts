@@ -46,7 +46,7 @@ test('v0.5.2 displays event metadata and keeps an unsaved admin draft', async ({
   await expect(eventName).toHaveValue('架空の未保存名');
   await page.getByRole('link', { name: '回答に戻る' }).click();
   await page.getByRole('button', { name: '破棄する' }).click();
-  await expect(page).toHaveURL(new RegExp(`/events/${id}$`));
+  await expect(page).toHaveURL(new RegExp(`/events/${id}\\?`));
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
 });
 
@@ -409,7 +409,7 @@ test('NTF-001 retains the notification API without requesting it from schedules'
     page
       .getByRole('list', { name: '予定一覧' })
       .getByRole('link', { name: title })
-      .and(page.locator(`a[href="/events/${id}"]`))
+      .and(page.locator(`a[href^="/events/${id}?"]`))
       .locator('xpath=ancestor::li[1]');
   await expect(card(openId, openTitle)).toBeVisible();
   await expect(card(closedId, closedTitle)).toBeVisible();
@@ -422,7 +422,10 @@ test('NTF-001 retains the notification API without requesting it from schedules'
   ).toBeVisible();
   await page.getByRole('button', { name: '一覧', exact: true }).click();
   const openLink = card(openId, openTitle).getByRole('link');
-  await expect(openLink).toHaveAttribute('href', `/events/${openId}`);
+  await expect(openLink).toHaveAttribute(
+    'href',
+    new RegExp(`^/events/${openId}\\?`),
+  );
   await assertRenderedContrast(openLink, 'schedule link');
   await openLink.focus();
   await expect(openLink).toBeFocused();
@@ -653,12 +656,15 @@ for (const role of ['admin', 'general'] as const) {
       await expect(month).toContainText('2027年1月');
       await page.getByRole('button', { name: '翌月' }).click();
       await kind.selectOption('practice');
-      const event = page.getByRole('link').filter({ hasText: title }).first();
+      const event = page.getByRole('link').filter({
+        has: page.getByText(title, { exact: true }),
+      });
       await event.click();
       await expect(
         page.getByRole('heading', { name: title, exact: true }),
       ).toBeVisible();
       await page.reload();
+      await expect(back).toBeVisible();
       await back.click();
       await expect(month).toContainText('2027年2月');
       await expect(list).toHaveAttribute('aria-pressed', 'true');
@@ -709,6 +715,16 @@ for (const role of ['admin', 'general'] as const) {
         .getByRole('link', { name: 'ホームに戻る', exact: true })
         .click();
       await expect(month).toContainText('2027年1月');
+
+      if (role === 'admin') {
+        await page.goto(`/events/${ids[0]}`);
+        await page.getByRole('link', { name: '予定を編集' }).click();
+        await page.getByLabel('開催日').fill('2027-03-03');
+        await page.getByRole('button', { name: '予定を保存' }).click();
+        await back.click();
+        await expect(month).toContainText('2027年3月');
+        await expect(event).toBeVisible();
+      }
     } finally {
       for (const id of ids) {
         const removed = await setup.request.delete(`/api/events/${id}`, {

@@ -664,7 +664,7 @@ for (const role of ['admin', 'general'] as const) {
     await expect(menu).toHaveAttribute('aria-expanded', 'false');
     await expect(menu).toBeFocused();
 
-    const monthlyFixture = page.locator('a[href="/events/demo-event-01"]');
+    const monthlyFixture = page.locator('a[href^="/events/demo-event-01?"]');
     await expect(
       monthlyFixture.getByText('集合未定', { exact: true }),
     ).toBeVisible();
@@ -732,8 +732,8 @@ for (const role of ['admin', 'general'] as const) {
     }
 
     await expect(
-      page.getByRole('link', { name: 'ホームに戻る' }),
-    ).toHaveAttribute('href', '/?month=2026-12&type=all');
+      page.getByRole('link', { name: '戻る', exact: true }),
+    ).toBeVisible();
     await page.goto(firstEvent + '?day=2026-12-06&kind=practice_game');
     await expect(
       page.getByRole('link', { name: 'ホームに戻る' }),
