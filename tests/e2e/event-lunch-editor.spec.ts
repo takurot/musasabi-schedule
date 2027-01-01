@@ -17,7 +17,9 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
   const title = `架空の弁当受付 ${fixtureSuffix(info)}`;
   await login(page);
 
-  await page.goto('/admin/events/new?date=2026-12-11&kind=practice');
+  await page.goto(
+    '/admin/events/new?date=2026-12-11&kind=practice&month=2026-12&view=calendar',
+  );
   await expect(page.getByLabel('開催日')).toHaveValue('2026-12-11');
   await expect(
     page.getByRole('link', { name: '12月11日の予定に戻る' }),
@@ -31,7 +33,12 @@ test('予定から弁当の価格と受付状態を変更し、停止した注�
 
   const detailUrl = page.url();
   await page.getByRole('link', { name: '戻る', exact: true }).click();
-  await expect(page).toHaveURL(/\?month=2026-12&type=practice$/);
+  await expect(page.getByRole('combobox', { name: '予定種別' })).toHaveValue(
+    'practice',
+  );
+  await expect(
+    page.getByRole('button', { name: 'カレンダー', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
   await page.goto(detailUrl);
   const eventPath = new URL(detailUrl).pathname;
   const menusPath = `/api${eventPath}/lunch-menus`;

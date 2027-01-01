@@ -206,10 +206,10 @@ it('shows the schedule, month changes, controls, filtered empty state and retrie
   );
   await mount('/');
   expect(host.textContent).toContain('架空の予定');
-  expect(host.querySelector('a[href="/events/e"]')?.textContent).toContain(
+  expect(host.querySelector('a[href^="/events/e?"]')?.textContent).toContain(
     '当番：-',
   );
-  expect(host.querySelector('a[href="/events/b"]')?.textContent).toContain(
+  expect(host.querySelector('a[href^="/events/b?"]')?.textContent).toContain(
     '当番：架空',
   );
   await click('カレンダー');
@@ -259,13 +259,13 @@ it.each([
       'その他',
     ]);
     expect(filter.value).toBe(kind);
-    expect(host.querySelector('a[href="/events/e"]')?.textContent).toContain(
+    expect(host.querySelector('a[href^="/events/e?"]')?.textContent).toContain(
       label,
     );
-    expect(host.querySelector('a[href="/events/other"]')).toBeNull();
+    expect(host.querySelector('a[href^="/events/other?"]')).toBeNull();
     await pick(filter, 'other');
     expect(host.textContent).toContain('別の予定');
-    expect(host.querySelector('a[href="/events/e"]')).toBeNull();
+    expect(host.querySelector('a[href^="/events/e?"]')).toBeNull();
   },
 );
 

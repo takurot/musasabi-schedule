@@ -82,7 +82,7 @@ const fetchWithFeed = (
   return fetcher;
 };
 const row = (id: string) =>
-  host.querySelector(`a[href="/events/${id}"]`)?.closest('li');
+  host.querySelector(`a[href^="/events/${id}?"]`)?.closest('li');
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -160,14 +160,20 @@ it('keeps single- and multi-event calendar links and ordinary team counts', asyn
   await render();
   await click('カレンダー');
   const calendar = host.querySelector('ol[aria-label="月間カレンダー"]')!;
-  const multi = calendar.querySelector(
-    'a[href="/schedule/2026-12-11?type=all"]',
-  );
+  const multi = calendar.querySelector('a[href^="/schedule/2026-12-11?"]');
   expect(multi?.getAttribute('aria-label')).toBe('11日 2件');
   expect(calendar.textContent).not.toContain('自分の子供');
-  expect(
-    calendar.querySelector('a[aria-label="12日 1件"]')?.getAttribute('href'),
-  ).toBe('/events/closed?day=2026-12-12&kind=all');
+  const single = calendar.querySelector<HTMLAnchorElement>(
+    'a[aria-label="12日 1件"]',
+  )!;
+  const url = new URL(single.href);
+  expect(url.pathname).toBe('/events/closed');
+  expect(Object.fromEntries(url.searchParams)).toMatchObject({
+    month: '2026-12',
+    view: 'calendar',
+    day: '2026-12-12',
+    kind: 'all',
+  });
 });
 
 it('groups and follows each of 100 monthly rows without dropping same-time entries', async () => {
@@ -187,9 +193,9 @@ it('groups and follows each of 100 monthly rows without dropping same-time entri
   expect(headlines).toEqual(['12月11日（金）', '12月12日（土）']);
   const rows = [...host.querySelectorAll('a[href^="/events/day-"]')];
   expect(rows).toHaveLength(100);
-  expect(rows.map((entry) => entry.getAttribute('href'))).toEqual(
-    events.map((event) => `/events/${event.id}`),
-  );
+  expect(
+    rows.map((entry) => entry.getAttribute('href')?.split('?')[0]),
+  ).toEqual(events.map((event) => `/events/${event.id}`));
   expect(rows[0].textContent).toContain('集合 08:30');
   expect(rows[0].textContent).not.toContain('09:00');
   expect(rows[1].textContent).toContain('集合 08:30');

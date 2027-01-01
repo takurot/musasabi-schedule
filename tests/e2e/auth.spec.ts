@@ -664,7 +664,7 @@ for (const role of ['admin', 'general'] as const) {
     await expect(menu).toHaveAttribute('aria-expanded', 'false');
     await expect(menu).toBeFocused();
 
-    const monthlyFixture = page.locator('a[href="/events/demo-event-01"]');
+    const monthlyFixture = page.locator('a[href^="/events/demo-event-01?"]');
     await expect(
       monthlyFixture.getByText('集合未定', { exact: true }),
     ).toBeVisible();
@@ -732,8 +732,8 @@ for (const role of ['admin', 'general'] as const) {
     }
 
     await expect(
-      page.getByRole('link', { name: 'ホームに戻る' }),
-    ).toHaveAttribute('href', '/?month=2026-12&type=all');
+      page.getByRole('link', { name: '戻る', exact: true }),
+    ).toBeVisible();
     await page.goto(firstEvent + '?day=2026-12-06&kind=practice_game');
     await expect(
       page.getByRole('link', { name: 'ホームに戻る' }),
@@ -741,6 +741,21 @@ for (const role of ['admin', 'general'] as const) {
     await expect(
       page.getByRole('link', { name: '12月6日の予定に戻る' }),
     ).toHaveAttribute('href', '/schedule/2026-12-06?type=practice_game');
+    await page.goto(
+      firstEvent +
+        '?day=2026-12-06&kind=practice_game&month=2026-12&view=calendar',
+    );
+    await page.getByRole('link', { name: '12月6日の予定に戻る' }).click();
+    await expect(
+      page.getByRole('link').filter({ hasText: '練習試合' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('link').filter({ hasText: '午後練習' }),
+    ).toHaveCount(0);
+    await page.getByRole('link', { name: '戻る', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: '予定種別' })).toHaveValue(
+      'practice_game',
+    );
     await page.goto(firstEvent);
     await expect(page.getByRole('heading', { name: '回答一覧' })).toBeVisible();
     await expect(

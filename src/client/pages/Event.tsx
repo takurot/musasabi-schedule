@@ -278,7 +278,13 @@ function Editor({
   const day = params.get('day');
   const kind = params.get('kind');
   const dayContext = !!day && validScheduleDate(day);
-  const editQuery = new URLSearchParams(scheduleReturn(params));
+  const monthlyReturn = scheduleReturn(params);
+  const dayQuery = new URLSearchParams(monthlyReturn);
+  if (!dayQuery.has('type') && kind && (kind === 'all' || isEventType(kind))) {
+    dayQuery.set('type', kind);
+  }
+  const daySearch = dayQuery.toString();
+  const editQuery = new URLSearchParams(monthlyReturn);
   if (dayContext) {
     editQuery.set('day', day);
     if (kind) editQuery.set('kind', kind);
@@ -596,7 +602,7 @@ function Editor({
       {dayContext && (
         <a
           className="flex min-h-tap items-center text-accent focus-visible:outline-2 focus-visible:outline-accent"
-          href={`/schedule/${day}${kind ? `?type=${encodeURIComponent(kind)}` : ''}`}
+          href={`/schedule/${day}${daySearch ? `?${daySearch}` : ''}`}
         >
           {`${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日の予定に戻る`}
         </a>
