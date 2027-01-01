@@ -117,15 +117,18 @@ export function ManageEvent({ id }: { id?: string }) {
   const eventUrl = (eventId: string, savedDate?: string) => {
     const params = new URLSearchParams(dayQuery);
     monthlyReturn?.forEach((value, name) => params.set(name, value));
-    const savedMonth = savedDate?.slice(0, 7);
-    if (
-      savedMonth &&
-      (monthlyReturn ||
-        !id ||
-        savedMonth !== resource.data?.event.eventDate.slice(0, 7))
-    ) {
-      params.set('month', savedMonth);
-      if (!params.has('type') && kind && isEventType(kind)) {
+    if (savedDate) {
+      const savedMonth = savedDate.slice(0, 7);
+      const originalMonth = resource.data?.event.eventDate.slice(0, 7);
+      if (!id || savedMonth !== originalMonth) {
+        params.set('month', savedMonth);
+      }
+      if (
+        params.has('month') &&
+        !params.has('type') &&
+        kind &&
+        isEventType(kind)
+      ) {
         params.set('type', kind);
       }
     }
