@@ -79,6 +79,7 @@ async function expectChoiceFits(choice: Locator) {
 
 test('edits distinct answer fields and keeps numbered lunch orders through reload', async ({
   page,
+  context,
 }, info) => {
   const width = info.project.name === 'mobile' ? 320 : 1280;
   const dark = info.project.name === 'desktop';
@@ -148,12 +149,28 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
     await carpool.locator('option:not(:disabled)').allTextContents(),
   ).toEqual(['行き', '帰り', '往復', '-']);
   await expect(carpool.locator('option')).toHaveCount(4);
+  const lunch = row.getByRole('button', { name: /のお弁当を編集/ });
+  const meal = page.getByRole('dialog', { name: 'お弁当の注文', exact: true });
   await expectInputSurface(carpool);
+  await expectInputSurface(lunch);
+  await context.setOffline(true);
+  try {
+    await expect(carpool).toBeDisabled();
+    await expect(carpool).toHaveCSS('background-color', gray);
+    await expect(lunch).toBeDisabled();
+    await expect(lunch).toHaveCSS('background-color', gray);
+    await lunch.press('Enter');
+    await expect(meal).toHaveCount(0);
+  } finally {
+    await context.setOffline(false);
+  }
+  await expectInputSurface(carpool);
+  await expectInputSurface(lunch);
+  await expect(carpool).toHaveValue('not_required');
+  await expect(lunch).toHaveText('-');
   await carpool.selectOption('round_trip');
   await expect(row.getByText('保存済み')).toBeVisible();
   await expect(carpool).toHaveCSS('background-color', green);
-  const lunch = row.getByRole('button', { name: /のお弁当を編集/ });
-  const meal = page.getByRole('dialog', { name: 'お弁当の注文', exact: true });
   const close = meal.getByRole('button', { name: '閉じる', exact: true });
   const quantity = (number: number) =>
     meal.getByRole('combobox', { name: `${number}番の個数`, exact: true });
@@ -166,6 +183,11 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await expect(lunch).toHaveCSS('border-top-style', 'solid');
   await expect(lunch).toHaveCSS('border-top-width', '1px');
   await assertRenderedContrast(lunch, 'editable lunch without orders');
+  await assertRenderedContrast(
+    lunch,
+    'editable lunch button boundary',
+    'border-top-color',
+  );
   const controlBounds = async () =>
     Promise.all(
       [attendanceInput, carpool, lunch, remarks].map((control) =>

@@ -423,11 +423,9 @@ export function AnswerRow({
           {state}
         </Text>
       );
-    const appearance = disabled
-      ? 'bg-muted!'
-      : showOrder
-        ? 'bg-answer-lunch!'
-        : 'border! border-border! bg-surface!';
+    let appearance = 'border! border-secondary! bg-surface!';
+    if (disabled) appearance = 'bg-muted!';
+    else if (showOrder) appearance = 'bg-answer-lunch!';
     return (
       <Button
         label={`${row.name}のお弁当を編集（${state}）`}
