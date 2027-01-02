@@ -277,6 +277,20 @@ for (const colorScheme of ['light', 'dark'] as const) {
           row.getByRole('combobox', { name: /の出欠$/ }),
         ).toHaveCount(0);
         await expect(row).toContainText('出席');
+        const muted =
+          colorScheme === 'dark' ? 'rgb(37, 37, 37)' : 'rgb(238, 240, 244)';
+        await expect(
+          row.getByRole('combobox', { name: /の乗合$/ }),
+        ).toHaveCount(0);
+        await expect(
+          row.getByRole('button', { name: /のお弁当を編集/ }),
+        ).toHaveCount(0);
+        for (const value of ['往復', 'あり']) {
+          await expect(row.getByText(value, { exact: true })).toHaveCSS(
+            'background-color',
+            muted,
+          );
+        }
 
         await page.bringToFront();
         const correction = page.getByRole('combobox', {

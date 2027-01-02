@@ -108,6 +108,12 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   const expectInactiveFields = async () => {
     await expect(carpool).toBeDisabled();
     await expect(carpool).toHaveCSS('background-color', gray);
+    expect(
+      await carpool.evaluate(
+        (element) =>
+          getComputedStyle(element.parentElement!, '::after').content,
+      ),
+    ).toBe('none');
     await expect(inactiveLunch).toHaveCSS('background-color', gray);
   };
   await expectInactiveFields();
@@ -216,7 +222,7 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
     await route.fulfill({ response });
   });
   try {
-    await lunch.click();
+    await lunch.press('Enter');
     await expect(meal.getByText('架空 選手01', { exact: true })).toBeVisible();
     await expect(meal.getByRole('combobox')).toHaveCount(5);
     for (const number of [1, 2, 3, 4, 5])
