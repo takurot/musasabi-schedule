@@ -104,7 +104,21 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   const carpool = row.getByRole('combobox', { name: /の乗合$/ });
   await expect(remarks).toHaveAttribute('maxlength', '500');
   await expect(row.getByRole('button', { name: '備考を保存' })).toHaveCount(0);
-  await expect(carpool).toBeDisabled();
+  const inactiveLunch = row.locator('p').filter({ hasText: /^-$/ });
+  const expectInactiveFields = async () => {
+    await expect(carpool).toBeDisabled();
+    await expect(carpool).toHaveCSS('background-color', gray);
+    await expect(inactiveLunch).toHaveCSS('background-color', gray);
+  };
+  await expectInactiveFields();
+  const expectInputSurface = async (control: Locator) => {
+    await expect(control).toBeEnabled();
+    const background = await remarks.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    expect(background).not.toBe(gray);
+    await expect(control).toHaveCSS('background-color', background);
+  };
   await expect(attendanceInput).toHaveValue('unanswered');
   expect(await attendanceInput.locator('option').allTextContents()).toEqual([
     '',
@@ -128,7 +142,7 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
     await carpool.locator('option:not(:disabled)').allTextContents(),
   ).toEqual(['行き', '帰り', '往復', '-']);
   await expect(carpool.locator('option')).toHaveCount(4);
-  await expect(carpool).toHaveCSS('background-color', gray);
+  await expectInputSurface(carpool);
   await carpool.selectOption('round_trip');
   await expect(row.getByText('保存済み')).toBeVisible();
   await expect(carpool).toHaveCSS('background-color', green);
@@ -142,7 +156,10 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await remarks.fill('架空の未保存の備考');
   await attendanceInput.focus();
   await expect(row.getByText('保存済み')).toBeVisible();
-  await expect(lunch).toHaveCSS('background-color', gray);
+  await expectInputSurface(lunch);
+  await expect(lunch).toHaveCSS('border-top-style', 'solid');
+  await expect(lunch).toHaveCSS('border-top-width', '1px');
+  await assertRenderedContrast(lunch, 'editable lunch without orders');
   const controlBounds = async () =>
     Promise.all(
       [attendanceInput, carpool, lunch, remarks].map((control) =>
@@ -262,6 +279,8 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
     await expect(attendanceInput).toHaveValue(value);
     await expect(carpool).toHaveValue('round_trip');
     await expect(lunch).toHaveText('あり');
+    await expect(carpool).toBeEnabled();
+    await expect(lunch).toBeEnabled();
   }
   await lunch.click();
   await expect(quantity(1)).toHaveValue('1');
@@ -280,6 +299,12 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await quantity(1).selectOption('0');
   await expect(meal.getByText(/保存結果を確認できません/)).toBeVisible();
   await expect(quantity(3)).toBeDisabled();
+  await expect(carpool).toBeDisabled();
+  await expect(carpool).toHaveValue('round_trip');
+  await expect(carpool).toHaveCSS('background-color', gray);
+  await expect(lunch).toBeDisabled();
+  await expect(lunch).toHaveText('あり');
+  await expect(lunch).toHaveCSS('background-color', gray);
   await meal.getByRole('button', { name: '最新値を再取得' }).click();
   await meal.getByRole('button', { name: '確認を閉じる' }).click();
   await expect(quantity(1)).toHaveValue('0');
@@ -288,7 +313,7 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await expect(meal.getByText('保存済み', { exact: true })).toBeVisible();
   await close.click();
   await expect(lunch).toHaveText('-');
-  await expect(lunch).toHaveCSS('background-color', gray);
+  await expectInputSurface(lunch);
   await attendanceInput.selectOption('absent');
   const confirmation = page.getByRole('dialog', { name: '回答の変更を確認' });
   await confirmation.getByRole('button', { name: '取消' }).click();
@@ -299,7 +324,7 @@ test('edits distinct answer fields and keeps numbered lunch orders through reloa
   await expect(row.getByText('保存済み')).toBeVisible();
   await expect(attendanceInput).toHaveCSS('background-color', red);
   await assertRenderedContrast(attendanceInput, 'red attendance');
-  await expect(carpool).toBeDisabled();
+  await expectInactiveFields();
   await expect(lunch).toHaveCount(0);
   await remarks.fill('');
   await attendanceInput.focus();
