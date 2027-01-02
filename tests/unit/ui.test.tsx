@@ -1186,17 +1186,17 @@ it('keeps an unknown lunch menu neutral and still displays a saved order', async
   );
   try {
     await mount('/events/waiting-lunch');
-    const answerStatus = (memberId: string, background: string) =>
-      host.querySelector(
-        `[data-answer-row="${memberId}"] [class~="${background}"]`,
-      )?.textContent;
-    expect(answerStatus('m', 'bg-answer-lunch!')).toBe('あり');
-    expect(answerStatus('other', 'bg-muted!')).toBe('-');
-    expect(
-      host.querySelector(
-        '[data-answer-row="other"] button[aria-haspopup="dialog"]',
-      ),
-    ).toBeNull();
+    for (const [memberId, value] of [
+      ['m', 'あり'],
+      ['other', '-'],
+    ]) {
+      const answer = host.querySelector(`[data-answer-row="${memberId}"]`)!;
+      const lunchStatus = Array.from(answer.querySelectorAll('p')).find(
+        (element) => element.textContent === value,
+      );
+      expect(lunchStatus?.classList.contains('bg-muted!')).toBe(true);
+      expect(answer.querySelector('button[aria-haspopup="dialog"]')).toBeNull();
+    }
   } finally {
     await act(async () => {
       finish(ok({ menus: [], refreshAllowed: false, editAllowed: true }));

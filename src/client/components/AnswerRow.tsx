@@ -343,16 +343,18 @@ export function AnswerRow({
     const isAttendance = item === 'attendance';
     const name = isAttendance ? '出欠' : '乗合';
     const available = isAttendance || attending;
+    const choiceDisabled = disabled || !available;
     const legacyRide = available && !isAttendance && value === 'required';
     let background = '';
-    if (available) {
+    if (!isAttendance && choiceDisabled) {
+      background = 'bg-muted!';
+    } else {
       if (value === 'present') background = 'bg-answer-present! text-white!';
       else if (!isAttendance && isRideRequested(carpool.parse(value)))
         background = 'bg-schedule-success-surface!';
       else if (value === 'late' || value === 'early')
         background = 'bg-schedule-warning/15!';
       else if (value === 'absent') background = 'bg-answer-absent! text-white!';
-      else if (value === 'not_required') background = 'bg-muted!';
     }
     if (!row.editable)
       return (
@@ -361,16 +363,17 @@ export function AnswerRow({
         </Text>
       );
     const lightChevron = value === 'present' || value === 'absent';
+    const showChevron = isAttendance || !choiceDisabled;
     return (
       <label
-        className={`relative block min-w-0 ${available ? selectChevron : ''} ${lightChevron ? 'text-white' : 'text-primary'}`}
+        className={`relative block min-w-0 ${showChevron ? selectChevron : ''} ${lightChevron ? 'text-white' : 'text-primary'}`}
       >
         <select
           ref={isAttendance ? attendanceInput : carpoolInput}
           className={`${rowControl} block appearance-none rounded-md! ${legacyRide ? 'pr-3.5 pl-1 text-xs sm:pr-4 sm:pl-2' : 'pr-4 pl-1.5 text-sm sm:pl-2 sm:text-base'} ${background}`}
           aria-label={`${row.name}の${name}`}
           aria-describedby={legacyRide ? legacyRideHintId : undefined}
-          disabled={disabled || !available}
+          disabled={choiceDisabled}
           value={!available || legacyRide ? '' : value}
           onChange={(event) => onChange(event.target.value)}
         >
@@ -411,19 +414,22 @@ export function AnswerRow({
     const available = attending && !!menus;
     const showOrder = attending && orders.length > 0;
     const state = showOrder ? 'あり' : '-';
-    const color = showOrder
-      ? 'bg-answer-lunch! text-primary!'
-      : 'bg-muted! text-primary!';
     if (!row.editable || !available)
       return (
-        <Text as="p" className={`${readOnlyValueClass} ${color}`}>
+        <Text
+          as="p"
+          className={`${readOnlyValueClass} bg-muted! text-primary!`}
+        >
           {state}
         </Text>
       );
+    let appearance = 'border! border-secondary! bg-surface!';
+    if (disabled) appearance = 'bg-muted!';
+    else if (showOrder) appearance = 'bg-answer-lunch!';
     return (
       <Button
         label={`${row.name}のお弁当を編集（${state}）`}
-        className={`min-h-tap w-full min-w-0 px-0! text-xs! sm:text-base! ${color}`}
+        className={`min-h-tap w-full min-w-0 px-0! text-xs! text-primary! sm:text-base! ${appearance}`}
         ref={lunchTrigger}
         aria-haspopup="dialog"
         aria-expanded={editing}
